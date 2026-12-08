@@ -42,7 +42,7 @@ Android 入口为原生 Kotlin 页面；Windows 成员客户端有可分发的 e
 
 到期公约由存储层统一视为 `expired` 并清空生效指针，不会出现「已过期却挡着加成员」的状态；提醒由宿主机定时器在静音时段起点触发一次，迟到超过 15 分钟只记录「已错过」，不补发过期文案。同机四个窗口通过 `/api/demo/seat` 领取 7 天座席会话，权限与配对设备一致，不能执行加成员、改模型或设备授权等管理操作。
 
-`prepare_model.py` 下载并校验官方 Ollama 运行包，模型位于根目录 `output/runtime/ollama/models`。运行时只监听 127.0.0.1:11434，不注册系统服务或修改 PATH。宿主业务服务通过 `OLLAMA_BASE_URL` 连接模型。模型候选名称可在设置修改，`GET /api/models` 检查实际已安装名称。
+`prepare_model.py` 下载并校验官方 Ollama 运行包。Windows 自带运行文件和新模型放在 `%LOCALAPPDATA%\Soulband\ollama`，旧版 `output/runtime/ollama/models` 中的模型可继续复用。运行时只监听 127.0.0.1:11434，不注册系统服务或修改 PATH。宿主业务服务通过 `OLLAMA_BASE_URL` 连接模型。模型名称可在设置修改。
 
 下载 Ollama 时保留系统默认可信 CA，并补充 `certifi` 公共证书库，以兼容 Anaconda 环境；GitHub 跳转和运行包下载均校验证书和主机名。证书校验错误不会触发关闭校验或切换模拟模式。
 

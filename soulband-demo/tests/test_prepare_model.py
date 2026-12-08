@@ -1,6 +1,8 @@
 """Download TLS regressions with a local HTTPS server, without model downloads."""
 from datetime import datetime, timedelta, timezone
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 from pathlib import Path
 import ssl
 import sys
@@ -8,7 +10,8 @@ import tempfile
 import threading
 import unittest
 import urllib.error
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+import zipfile
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -17,6 +20,50 @@ from cryptography.x509.oid import NameOID
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import prepare_model
+
+
+class RuntimeSetupTests(unittest.TestCase):
+    def test_verified_legacy_archive_is_extracted_to_user_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory) / "user-runtime"
+            legacy = Path(directory) / "project-runtime"
+            runtime.mkdir()
+            legacy.mkdir()
+            archive = legacy / prepare_model.ARCHIVE_NAME
+            with zipfile.ZipFile(archive, "w") as zipped:
+                zipped.writestr("ollama.exe", "test executable")
+                zipped.writestr("lib/test.dll", "test dependency")
+            (legacy / "source.json").write_text(json.dumps({"version": "v1.2.3"}), encoding="utf-8")
+            checked = "https://example.invalid/verified.zip", hashlib.sha256(archive.read_bytes()).hexdigest()
+            with patch.multiple(prepare_model, RUNTIME=runtime, PROJECT_RUNTIME=legacy), \
+                    patch.object(prepare_model, "release_archive", return_value=checked) as release, \
+                    patch.object(prepare_model, "open_download") as download:
+                prepare_model.install_runtime()
+            release.assert_called_once_with("v1.2.3")
+            download.assert_not_called()
+            self.assertEqual((runtime / "ollama.exe").read_text(), "test executable")
+            self.assertEqual((runtime / "lib/test.dll").read_text(), "test dependency")
+
+    def test_early_ollama_exit_reports_permission_failure_without_waiting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            executable = runtime / "ollama.exe"
+            executable.touch()
+
+            def failing_process(*args, stdout, **kwargs):
+                stdout.write(b"Error: open id_ed25519: Access is denied.\n")
+                stdout.flush()
+                return Mock(pid=123, poll=Mock(return_value=1))
+
+            with patch.multiple(prepare_model, RUNTIME=runtime, PROJECT_RUNTIME=runtime), \
+                    patch.object(prepare_model.shutil, "which", return_value=None), \
+                    patch.object(prepare_model, "request", side_effect=ConnectionRefusedError) as request, \
+                    patch.object(prepare_model.subprocess, "Popen", side_effect=failing_process), \
+                    patch.object(prepare_model.time, "sleep") as sleep:
+                with self.assertRaisesRegex(RuntimeError, "没有写入权限"):
+                    prepare_model.ensure_service()
+            request.assert_called_once()
+            sleep.assert_not_called()
 
 
 class DownloadTlsTests(unittest.TestCase):

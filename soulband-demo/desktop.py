@@ -96,7 +96,7 @@ def main():
     view.setPage(QWebEnginePage(profile, view))
     stack = QStackedWidget()
     loading = QLabel("宿伴正在加载界面，请稍候…")
-    loading.setStyleSheet("background:#f7f5fb;color:#695482;font-size:18px;padding:40px")
+    loading.setStyleSheet("background:#f5f7fa;color:#2f6fde;font-size:18px;padding:40px")
     stack.addWidget(loading)
     stack.addWidget(view)
     window.setCentralWidget(stack)

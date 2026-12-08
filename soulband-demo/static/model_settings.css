@@ -1,14 +1,25 @@
-.model-onboarding { max-width: 760px; margin: 60px auto; padding: 0 22px; }
-.model-onboarding h1 { margin-top: 14px; }
-.model-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
-.model-setup-log { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
-.model-panel { min-width: 0; }
-.model-source-choices { display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:20px 0; }
-.model-source-choices button { border:1px solid #e4dcef;border-radius:14px;padding:18px;background:#fff;text-align:left;color:var(--ink); }
-.model-source-choices button[aria-pressed="true"] { border:2px solid var(--purple);padding:17px;background:var(--soft); }
-.model-source-choices strong { display:block;margin:10px 0 6px;font-size:16px; }
-.model-source-choices small,.model-field-help { display:block;color:#83758e;line-height:1.7;font-size:12px; }
-.model-field-help { margin-top:8px; }
-@media (max-width:700px) { .model-connection-shortcut { display:none; } .nav button { min-width:0;flex:1; } .nav button span { font-size:8px;white-space:nowrap; } }
-@media (max-width:500px) { .model-source-choices { grid-template-columns:1fr; } }
-@media (max-width: 600px) { .model-onboarding { margin: 28px auto; } }
+/* 宿伴 Soulband · 模型设置页补充样式
+   遵循 docs/ui-design-system.md 的浅色规范；不改变任何交互行为。 */
+
+.model-onboarding{max-width:760px;margin:60px auto;padding:0 var(--sp-6)}
+.model-onboarding h1{margin-top:0;font-size:var(--fs-xl);font-weight:650;line-height:1.35}
+.model-panel{min-width:0}
+.model-actions{display:flex;flex-wrap:wrap;gap:var(--sp-3);margin-top:var(--sp-4)}
+
+.model-source-choices{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);margin:var(--sp-5) 0}
+.model-source-choices button{border:1px solid var(--line);border-radius:var(--r-lg);padding:var(--sp-5);background:var(--surface);text-align:left;color:var(--ink);transition:border-color .18s,background .18s}
+.model-source-choices button:hover{border-color:var(--brand-line);background:var(--surface-2)}
+.model-source-choices button[aria-pressed="true"]{border:2px solid var(--brand);padding:calc(var(--sp-5) - 1px);background:var(--brand-soft)}
+.model-source-choices button svg{color:var(--brand)}
+.model-source-choices strong{display:block;margin:var(--sp-3) 0 6px;font-size:var(--fs-md);font-weight:600}
+.model-source-choices small,.model-field-help{display:block;color:var(--ink-3);line-height:1.8;font-size:var(--fs-xs)}
+.model-field-help{margin-top:var(--sp-2)}
+
+.model-setup-log{max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--fs-sm);line-height:1.8;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-md);padding:var(--sp-3) var(--sp-4);color:var(--ink-2)}
+
+@media (max-width:700px){
+  .model-connection-shortcut{display:none}
+  .model-onboarding{padding:0 var(--sp-4)}
+}
+@media (max-width:600px){.model-onboarding{margin:28px auto}}
+@media (max-width:500px){.model-source-choices{grid-template-columns:1fr}}

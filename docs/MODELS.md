@@ -5,6 +5,8 @@
 - **本地大模型**：默认模型名 `qwen2.5:7b`。点击“保存并准备本地模型”才检查、下载和启动 Ollama 与模型，进度在设置页显示。已保存的本地选择在以后启动时会继续准备。
 - **外部大模型**：填写 API Base URL、服务商模型名和 API Key，可先“测试连接”再保存。使用 OpenAI Chat Completions 兼容接口及 JSON 输出；不安装或启动 Ollama。原生 Claude/Gemini 等不同协议需要兼容网关。
 
+Windows 版在 `%LOCALAPPDATA%\Soulband\ollama` 部署自带的运行文件和新模型。旧版已下载的模型会优先复用，旧版安装包经官方 SHA-256 校验后也可复用。准备完成后，可点击“测试连接”验证真实模型响应。Ollama 启动失败时，设置页会报告原因，服务日志在该目录的 `server.log`。
+
 Base URL 例如 `https://api.openai.com/v1`，也支持完整 `/chat/completions` 地址。除本机调试外必须使用 HTTPS。API Key 留空只保留该地址已保存的密钥；更换地址需要为新地址填写密钥。
 
 外部调用会将该次任务所需的诉求、公约、设备摘要或私密表达发送给服务商，可能产生费用。界面显示数据发送提示；不会把外部服务描述为本机推断。

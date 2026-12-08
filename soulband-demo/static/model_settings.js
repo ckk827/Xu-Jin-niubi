@@ -33,12 +33,12 @@ function modelPanel(firstRun=false){
 function modelLabel(){return ({demo:'演示模式 · 模拟推断',ollama:'Ollama · 真实调用',external:'外部 API · 真实调用',unconfigured:'尚未选择模型'})[ui.state.mode]||'尚未选择模型';}
 
 function modelsPage(){
-  return heading('MODEL CONNECTION','模型来源与连接','随时选择本地大模型或外部 API，保存后生效。')+modelPanel();
+  return heading('模型来源与连接','随时选择本地大模型或外部 API，保存后生效。')+modelPanel();
 }
 
 function modelSetupPage(){
   if(!ui.state.identity?.local_demo)return `<main class="model-onboarding"><h1>等待宿主配置模型</h1><p class="panel-sub">请在宿主电脑选择本地模型或外部 API。</p></main>`;
-  return `<main class="model-onboarding"><div class="eyebrow">SOULBAND · 首次设置</div><h1>选择你的大模型</h1><p class="panel-sub">先选择模型来源，再开始使用宿伴。此时不会自动下载任何模型。</p>${modelPanel(true)}</main>`;
+  return `<main class="model-onboarding"><h1>选择你的大模型</h1><p class="panel-sub">先选择模型来源，再开始使用宿伴。此时不会自动下载任何模型。</p>${modelPanel(true)}</main>`;
 }
 
 function modelSetupProgress(){
