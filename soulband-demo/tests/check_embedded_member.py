@@ -90,11 +90,32 @@ def main():
                     shot('01-join-form-same-window');controls['connect'].click();phase['value']=20
                 elif phase['value']==20:
                     controls=mode.member.member_controls
-                    if '无法验证宿主证书' not in controls['status'].text():return
+                    if '无法验证宿主证书' not in controls['status'].text() or not controls['connect'].isEnabled():return
                     assert not controls['account']
+                    assert controls['diagnostics']['host_ca_confirmed'] is False
+                    assert isinstance(controls['diagnostics']['tls']['verify_code'],int)
+                    controls['copy_error'].click()
+                    copied=json.loads(app.clipboard().text())
+                    assert copied['tls']['verify_detail'] and copied['address']==remote
+                    assert code not in app.clipboard().text()
+                    checks.append('actual-openssl-error-copied-without-login-code')
                     shot('02-different-local-ca-rejected')
+                    app.clipboard().setText(remote);phase['value']=22
+                elif phase['value']==22:
+                    controls=mode.member.member_controls
+                    controls['paste'].click()
+                    assert '不是“复制地址”' in controls['status'].text()
+                    checks.append('ordinary-address-not-mistaken-for-invitation')
                     link=lan_trust.invitation(remote,(folder/'tls/soulband-ca.crt').read_text(encoding='ascii'))
-                    controls['host'].setText(link)
+                    app.clipboard().setText(link)
+                    phase['value']=23
+                elif phase['value']==23:
+                    controls=mode.member.member_controls
+                    assert lan_trust.parse(app.clipboard().text())['address']==remote
+                    assert controls['paste'].isEnabled()
+                    controls['paste'].click()
+                    assert controls['host'].text()==remote
+                    assert controls['status'].text().startswith('已导入宿主连接信息'),controls['status'].text()
                     def cancel():
                         dialog=app.activeModalWidget()
                         if not isinstance(dialog,QMessageBox):result['dialog_error']='missing cancel dialog';app.exit(1);return
@@ -144,7 +165,7 @@ def main():
         timer=QTimer(window);timer.timeout.connect(tick);timer.start(350)
         QTimer.singleShot(75000,lambda:app.exit(1))
         window.show();view.setUrl(QUrl(local));exit_code=app.exec();mode.shutdown()
-        assert exit_code==0 and result['ok'],phase
+        assert exit_code==0 and result['ok'],(phase,result)
         (out/'results.json').write_text(json.dumps({'checks':checks,'count':len(checks),'independent_room_ca':True,'untrusted_ca_rejected_before_confirmation':True,'explicit_confirmation_required':True,'one_qapplication':True,'same_window':True,'tls_verified':True,'actual_windows_sampling':True,'native_windows_platform':True,'chromium_sandbox_enabled':True,'other_physical_computer':False},ensure_ascii=False,indent=2),encoding='utf-8')
         print(json.dumps({'checks':checks,'count':len(checks),'phase':phase},ensure_ascii=False))
         window.close();window.deleteLater();app.processEvents()

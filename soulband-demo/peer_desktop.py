@@ -46,6 +46,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     if embedded:heading.setStyleSheet("font-size:26px; font-weight:600; margin-bottom:18px;")
     form_layout.addWidget(QLabel("宿主地址或连接信息"))
     host = QLineEdit(args.host); host.setMaxLength(20000); host.setPlaceholderText("粘贴宿主复制的连接信息，或输入 HTTPS 地址"); form_layout.addWidget(host)
+    paste = QPushButton('粘贴连接信息');form_layout.addWidget(paste)
     form_layout.addWidget(QLabel("成员登录码"))
     code = QLineEdit(pair_code); code.setMaxLength(10); code.setPlaceholderText("一次性 10 位成员登录码"); form_layout.addWidget(code)
     allow = QCheckBox("允许局域网 HTTP 样例测试；外部网络必须使用 HTTPS"); form_layout.addWidget(allow)
@@ -55,6 +56,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     connect = QPushButton("配对并打开我的寝室"); form_layout.addWidget(connect)
     if embedded:connect.setStyleSheet("background:#2c64d8; color:white;")
     status = QLabel("未连接");status.setWordWrap(True);status.setMaximumWidth(700); toolbar.addStretch(); toolbar.addWidget(status)
+    copy_error=QPushButton('复制错误详情');toolbar.addWidget(copy_error);copy_error.hide()
     layout.addLayout(toolbar)
     if embedded:
         form.setMinimumWidth(520);form.setMaximumWidth(620); form_layout.setSpacing(16)
@@ -77,32 +79,55 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     configure_web();layout.addWidget(web, 1)
     if embedded:web.hide()
     pix = QPixmap(32, 32); pix.fill(QColor("#7b65ce")); tray = QSystemTrayIcon(QIcon(pix), window); tray.setToolTip("宿伴 · 成员提醒"); tray.show()
-    account = {}; active = {"job": None}; seen = set(); trust = {"base":None,"pem":None}; incoming = {'invite':None}
+    account = {}; active = {"job": None}; seen = set(); trust = {"base":None,"pem":None}; incoming = {'invite':None}; diagnostics={}
+    def paste_invitation():
+        value=app.clipboard().text().strip()
+        try:invite=lan_trust.parse(value)
+        except ValueError:
+            status.setText('请复制宿主页面的“连接信息”，不是“复制地址”；完整信息以 soulband://join/ 开头。');return
+        incoming['invite']=invite;host.setText(invite['address']);code.setFocus()
+        status.setText('已导入宿主连接信息，配对时请核对证书指纹')
+    paste.clicked.connect(paste_invitation)
+    copy_error.clicked.connect(lambda:app.clipboard().setText(json.dumps(diagnostics,ensure_ascii=False,indent=2)))
 
     def connection_context(base):
         return lan_trust.context(trust["pem"]) if trust["base"]==base else tls_context()
 
     class Worker(QThread):
         finished_data = Signal(object)
-        failed = Signal(str)
+        failed = Signal(object)
         def __init__(self, task):
             super().__init__(window); self.task = task
         def run(self):
             try: self.finished_data.emit(self.task())
             except Exception as exc:
-                message=str(exc)
-                if "CERTIFICATE_VERIFY_FAILED" in message:
-                    message="无法验证宿主证书。请粘贴宿主复制的完整连接信息并核对指纹；若地址已变更，请宿主重新开启联机。"
-                self.failed.emit(message)
+                self.failed.emit({'error':str(exc),'tls':lan_trust.tls_failure(exc)})
 
     def run(task, done):
         if active["job"]:
             return
         worker = Worker(task); active["job"] = worker
+        connect.setEnabled(False)
         worker.finished_data.connect(done)
-        worker.failed.connect(lambda text: status.setText("操作失败：" + text[:180]))
+        def failed(value):
+            diagnostics.clear()
+            diagnostics.update(revision=lan_trust.CONNECTION_REVISION,address=account.get('base') or host.text().strip(),
+                               **value)
+            if diagnostics['address'].startswith(lan_trust.PREFIX):
+                diagnostics['address']=incoming['invite']['address'] if incoming['invite'] else '连接信息尚未解析'
+            confirmed=bool(trust['pem']) and trust['base']==diagnostics['address'].rstrip('/')
+            diagnostics['host_ca_confirmed']=confirmed
+            if confirmed:diagnostics['confirmed_ca_sha256']=lan_trust.certificate(trust['pem'])['ca_sha256']
+            if value['tls']:
+                message='无法验证宿主证书：'+value['tls']['reason']+'。'
+                if not confirmed:message+='尚未确认宿主证书，请用“粘贴连接信息”导入后再配对。'
+                else:message+='已确认宿主证书，仍校验失败；请复制错误详情以便排查。'
+            else:message='操作失败：'+value['error'][:180]
+            status.setText(message);copy_error.show()
+        worker.failed.connect(failed)
         def finish():
             active["job"] = None; worker.deleteLater()
+            if not account:connect.setEnabled(True)
         worker.finished.connect(finish); worker.start()
 
     def request(path, body=None, method=None):
@@ -113,6 +138,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
             return response.json()
 
     def paired(value):
+        copy_error.hide()
         account.update(value, sequence=0); code.clear(); connect.setEnabled(False); host.setEnabled(False)
         collect.setEnabled(True)
         script = QWebEngineScript(); script.setName("Soulband paired identity"); script.setInjectionPoint(QWebEngineScript.DocumentCreation); script.setWorldId(QWebEngineScript.MainWorld)
@@ -168,6 +194,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
                 if not response.is_success: raise RuntimeError(response.json().get("detail", "配对失败"))
                 return {**response.json(), "base": base}
         status.setText('正在连接宿主…')
+        copy_error.hide()
         run(perform, paired)
     connect.clicked.connect(pair)
 
@@ -226,6 +253,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         tray.hide()
     window.shutdown_member = shutdown
     window.member_controls = {"host": host, "code": code, "connect": connect, "collect": collect,
+                              "paste":paste,"copy_error":copy_error,"diagnostics":diagnostics,
                               "status": status, "web": web, "account": account, "timer": timer}
     return window
 

@@ -50,6 +50,7 @@
 - Android 端采样节奏与服务端配对返回值需一起检查；v0.4 已重建 APK，未更改协议采样数值。
 - HTTPS：`docs/HTTPS.md`、`soulband-demo/prepare_tls.py`；私钥只留宿主，双端仅打包公有 CA。更换 CA 时 Android 与旧 Windows 客户端须重建，新 Windows 可本人核对后导入本次连接；不能关闭证书校验。
 - Windows 软件内连接信息：`lan_trust.py` 只传地址和公有 CA，必须本人核对指纹确认；API 和 Qt 同步信任本次宿主 CA，不改本机/系统 CA。Android 与旧客户端仍依赖打包证书。`tests/check_embedded_member.py` 使用独立宿主/成员 CA，禁止为通过测试把两端设置成同一 CA；`--old-client-trust` 应失败。
+- TLS 错误保留 OpenSSL `verify_code`、`verify_detail` 和当前地址是否已确认宿主 CA；禁止合并成丢失原因的统一提示。连接诊断不得包含登录码、token 或私钥；原生双 CA 检查验证真实错误可复制及普通地址不会冒充已导入连接信息。
 - SQLite：`soulband-demo/data/soulband.sqlite3`。测试必须使用独立数据库，不重置正常数据。
 - 新一键入口使用 `soulband-demo/data/acceptance-v0.4.sqlite3`，是真实模型模式的持久化验收库，不覆盖原库。
 - 原始项目方案和 v1.1 方案均保留；用户要求另存新版本时不得覆盖原文件。

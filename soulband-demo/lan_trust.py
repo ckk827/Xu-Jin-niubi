@@ -12,6 +12,27 @@ from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 
 PREFIX = "soulband://join/"
+CONNECTION_REVISION = "20261210-trust2"
+
+
+def tls_failure(error):
+    """Preserve OpenSSL's actual reason through httpx/httpcore exception wrappers."""
+    pending=[error];seen=set();detail=str(error);code=None
+    while pending:
+        current=pending.pop()
+        if id(current) in seen:continue
+        seen.add(id(current))
+        if isinstance(current,ssl.SSLCertVerificationError):
+            detail=current.verify_message;code=current.verify_code;break
+        pending.extend(v for v in (current.__cause__,current.__context__,*current.args) if isinstance(v,BaseException))
+    if code is None and 'CERTIFICATE_VERIFY_FAILED' not in detail:return None
+    text=detail.lower()
+    if 'expired' in text:reason='证书已过期，请检查两台电脑时间并让宿主续期证书'
+    elif 'not yet valid' in text:reason='证书尚未生效，请检查两台电脑的日期和时间'
+    elif 'hostname mismatch' in text or 'ip address mismatch' in text:reason='地址与证书不匹配，请宿主关闭后重新开启联机并重新复制连接信息'
+    elif 'issuer certificate' in text or 'self-signed' in text or 'unable to verify' in text:reason='证书签发者不受信任'
+    else:reason='证书校验未通过'
+    return {'reason':reason,'verify_code':code,'verify_detail':detail}
 
 
 def address(value):
