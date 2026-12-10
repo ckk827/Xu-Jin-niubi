@@ -48,7 +48,8 @@
 - 页面数据更新统一通过 `static/dom_patch.js` 保留现有节点，不得回退为整体替换应用 innerHTML。`tests/check_demand_stability_ui.py` 在连续真实数据更新后检查节点、焦点和输入；同一操作的同意/拒绝等按钮必须用完整操作参数区分节点。
 - 软件内联机：`connection_api.py`、`static/connection.js`；HTTPS 为同应用额外监听且关闭 lifespan，不得另起同库业务宿主。管理接口仅宿主本机，使用现有 CA、禁用代理头信任；测试用独立数据库、CA 和端口，见 `docs/DEVICE-CONNECTION.md`。
 - Android 端采样节奏与服务端配对返回值需一起检查；v0.4 已重建 APK，未更改协议采样数值。
-- HTTPS：`docs/HTTPS.md`、`soulband-demo/prepare_tls.py`；私钥只留宿主，双端仅打包公有 CA。更换 CA 必须重建两个客户端，不能关闭证书校验。
+- HTTPS：`docs/HTTPS.md`、`soulband-demo/prepare_tls.py`；私钥只留宿主，双端仅打包公有 CA。更换 CA 时 Android 与旧 Windows 客户端须重建，新 Windows 可本人核对后导入本次连接；不能关闭证书校验。
+- Windows 软件内连接信息：`lan_trust.py` 只传地址和公有 CA，必须本人核对指纹确认；API 和 Qt 同步信任本次宿主 CA，不改本机/系统 CA。Android 与旧客户端仍依赖打包证书。`tests/check_embedded_member.py` 使用独立宿主/成员 CA，禁止为通过测试把两端设置成同一 CA；`--old-client-trust` 应失败。
 - SQLite：`soulband-demo/data/soulband.sqlite3`。测试必须使用独立数据库，不重置正常数据。
 - 新一键入口使用 `soulband-demo/data/acceptance-v0.4.sqlite3`，是真实模型模式的持久化验收库，不覆盖原库。
 - 原始项目方案和 v1.1 方案均保留；用户要求另存新版本时不得覆盖原文件。

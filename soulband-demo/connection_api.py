@@ -16,6 +16,7 @@ import storage as db
 import access
 import mobile_api
 import prepare_tls
+import lan_trust
 from members import require_member
 
 router=APIRouter(prefix='/api/connection',tags=['设备联机'])
@@ -80,6 +81,10 @@ def describe(request,ips):
     external=request.url.scheme=='https' and not managed
     network_changed=managed and not set(ips).issubset(set((certificate or {}).get('ips',[])))
     if managed:ips=[ip for ip in ips if ip in (certificate or {}).get('ips',[])]
+    fingerprint=(certificate or {}).get('ca_sha256')
+    if external and not fingerprint:
+        try:fingerprint=lan_trust.certificate((TLS_DIR/'soulband-ca.crt').read_text(encoding='ascii'))['ca_sha256']
+        except (OSError,ValueError):pass
     state=db.read()
     sessions=[v for v in state.get('client_sessions',{}).values() if v.get('expires',float('inf'))>time.time() and not v.get('demo_seat')]
     mobile=state.get('mobile_sessions',{}).values()
@@ -91,7 +96,7 @@ def describe(request,ips):
             'phone_paired':any(v['member_id']==m['id'] for v in mobile)})
     return {'enabled':managed or external,'managed':managed,'port':PORT,'network_changed':network_changed,
             'addresses':[f'https://{ip}:{PORT}' for ip in ips],
-            'certificate_fingerprint':(certificate or {}).get('ca_sha256'), 'members':members,
+            'certificate_fingerprint':fingerprint, 'members':members,
             'restart_resets':True}
 
 @router.get('/status')
@@ -167,3 +172,16 @@ def public_ca(request:Request):
     path=TLS_DIR/'soulband-ca.crt'
     if not path.is_file():raise HTTPException(409,'请先开启联机，准备公有证书')
     return FileResponse(path,filename='soulband-ca.crt',media_type='application/x-x509-ca-cert')
+
+@router.get('/invitation')
+def invitation(request:Request,address:str):
+    host_only(request)
+    info=describe(request,addresses())
+    if not info['enabled']:raise HTTPException(409,'请先开启局域网联机')
+    try:
+        base=lan_trust.address(address)
+        if base not in info['addresses']:raise ValueError('请选择当前显示的宿主地址')
+        pem=(TLS_DIR/'soulband-ca.crt').read_text(encoding='ascii')
+        ca=lan_trust.certificate(pem)
+        return {'address':base,'invitation':lan_trust.invitation(base,pem),'ca_sha256':ca['ca_sha256']}
+    except (OSError,ValueError) as exc:raise HTTPException(409,str(exc)) from exc

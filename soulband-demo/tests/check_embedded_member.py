@@ -4,14 +4,16 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 import prepare_tls
+import lan_trust
 
 def free_port():
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));return sock.getsockname()[1]
 
 def main():
     folder=ROOT/'tests/.data'/('embedded-'+uuid.uuid4().hex);folder.mkdir(parents=True)
-    out=ROOT.parent/'output/member-mode-2026-12-10';out.mkdir(parents=True,exist_ok=True)
+    out=ROOT.parent/'output/connection-trust-2026-12-10/native';out.mkdir(parents=True,exist_ok=True)
     prepare_tls.prepare(folder/'tls')
+    prepare_tls.prepare(folder/'member-tls')
     local_port,remote_port=free_port(),free_port()
     local=f'http://127.0.0.1:{local_port}';remote=f'https://127.0.0.1:{remote_port}'
     context=ssl.create_default_context(cafile=str(folder/'tls/soulband-ca.crt'))
@@ -38,10 +40,12 @@ def main():
         prepare_qt_runtime()
         from PySide6.QtCore import QTimer,QUrl,Qt,QPoint
         from PySide6.QtTest import QTest
-        from PySide6.QtWidgets import QApplication,QMainWindow,QStackedWidget,QPushButton
+        from PySide6.QtWidgets import QApplication,QMainWindow,QStackedWidget,QPushButton,QMessageBox
         from PySide6.QtWebEngineWidgets import QWebEngineView
         import peer_desktop
-        peer_desktop.CA_FILE=folder/'tls/soulband-ca.crt'
+        peer_desktop.CA_FILE=folder/'member-tls/soulband-ca.crt'
+        old_trust='--old-client-trust' in sys.argv
+        if old_trust:lan_trust.context=lambda _pem:peer_desktop.tls_context()
         from member_mode import MemberMode
         from qt_cache import attach_chooser
         app=QApplication([]);window=QMainWindow();stack=QStackedWidget();window.setCentralWidget(stack)
@@ -49,7 +53,7 @@ def main():
         notifier=QTimer(window);notifier.start(3000)
         mode=MemberMode(window,stack,view,local,notifier);attach_chooser(view,window,mode)
         phase={'value':0,'pending':False,'guards_checked':False};checks=[];result={'ok':False};token={'value':None}
-        def shot(name):window.grab().save(str(out/(name+'.png')));checks.append(name)
+        def shot(name,widget=None):(widget or window).grab().save(str(out/(name+'.png')));checks.append(name)
         def tick():
             if phase['pending']:return
             try:
@@ -83,11 +87,38 @@ def main():
                     assert stack.currentWidget() is mode.member and mode.member.window() is window
                     controls=mode.member.member_controls
                     controls['host'].setText(remote);controls['code'].setText(code)
-                    shot('01-join-form-same-window');controls['connect'].click();phase['value']=3
+                    shot('01-join-form-same-window');controls['connect'].click();phase['value']=20
+                elif phase['value']==20:
+                    controls=mode.member.member_controls
+                    if '无法验证宿主证书' not in controls['status'].text():return
+                    assert not controls['account']
+                    shot('02-different-local-ca-rejected')
+                    link=lan_trust.invitation(remote,(folder/'tls/soulband-ca.crt').read_text(encoding='ascii'))
+                    controls['host'].setText(link)
+                    def cancel():
+                        dialog=app.activeModalWidget()
+                        if not isinstance(dialog,QMessageBox):result['dialog_error']='missing cancel dialog';app.exit(1);return
+                        shot('03-check-fingerprint-before-trust',dialog)
+                        dialog.button(QMessageBox.StandardButton.Cancel).click()
+                    phase['pending']=True;QTimer.singleShot(150,cancel);controls['connect'].click()
+                    assert not controls['account']
+                    phase.update(value=21,pending=False);checks.append('cancel-does-not-pair')
+                elif phase['value']==21:
+                    controls=mode.member.member_controls
+                    def confirm():
+                        dialog=app.activeModalWidget()
+                        if not isinstance(dialog,QMessageBox):result['dialog_error']='missing trust dialog';app.exit(1);return
+                        expected=lan_trust.certificate((folder/'tls/soulband-ca.crt').read_text(encoding='ascii'))['ca_sha256'].upper()
+                        assert ''.join(expected[i:i+8] for i in range(0,64,8)) in dialog.text().replace(' ','')
+                        dialog.button(QMessageBox.StandardButton.Yes).click()
+                    phase['pending']=True;QTimer.singleShot(150,confirm);controls['connect'].click()
+                    phase.update(value=3,pending=False)
                 elif phase['value']==3 and mode.member.member_controls['account']:
                     controls=mode.member.member_controls;token['value']=controls['account']['token']
                     assert controls['account']['member_id']=='m2'
                     controls['collect'].click();phase['value']=4
+                elif phase['value']==3 and old_trust and '无法验证宿主证书' in mode.member.member_controls['status'].text():
+                    raise AssertionError('旧版仅加载本机 CA 的方式在确认宿主后仍然无法连接')
                 elif phase['value']==4:
                     state=request(remote,'/state');pc=state['members'][1]['devices'][0]
                     if pc.get('source')!='windows_live':return
@@ -111,10 +142,10 @@ def main():
                     shot('04-returned-to-local-room');result['ok']=True;app.exit(0)
             except Exception:traceback.print_exc();app.exit(1)
         timer=QTimer(window);timer.timeout.connect(tick);timer.start(350)
-        QTimer.singleShot(50000,lambda:app.exit(1))
+        QTimer.singleShot(75000,lambda:app.exit(1))
         window.show();view.setUrl(QUrl(local));exit_code=app.exec();mode.shutdown()
         assert exit_code==0 and result['ok'],phase
-        (out/'results.json').write_text(json.dumps({'checks':checks,'count':len(checks),'one_qapplication':True,'same_window':True,'tls_verified':True,'actual_windows_sampling':True,'native_windows_platform':True,'chromium_sandbox_enabled':True,'other_physical_computer':False},ensure_ascii=False,indent=2),encoding='utf-8')
+        (out/'results.json').write_text(json.dumps({'checks':checks,'count':len(checks),'independent_room_ca':True,'untrusted_ca_rejected_before_confirmation':True,'explicit_confirmation_required':True,'one_qapplication':True,'same_window':True,'tls_verified':True,'actual_windows_sampling':True,'native_windows_platform':True,'chromium_sandbox_enabled':True,'other_physical_computer':False},ensure_ascii=False,indent=2),encoding='utf-8')
         print(json.dumps({'checks':checks,'count':len(checks),'phase':phase},ensure_ascii=False))
         window.close();window.deleteLater();app.processEvents()
     finally:

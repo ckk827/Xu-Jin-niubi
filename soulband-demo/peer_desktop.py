@@ -5,6 +5,7 @@ import time
 import ssl
 from pathlib import Path
 import httpx
+import lan_trust
 from sensing import WindowsSampler, VERSION
 from qt_runtime import prepare_qt_runtime
 
@@ -43,8 +44,8 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         back.clicked.connect(on_return)
     heading = QLabel("加入已有寝室"); form_layout.addWidget(heading)
     if embedded:heading.setStyleSheet("font-size:26px; font-weight:600; margin-bottom:18px;")
-    form_layout.addWidget(QLabel("宿主地址"))
-    host = QLineEdit(args.host); host.setPlaceholderText("https://宿主局域网IP:8766"); form_layout.addWidget(host)
+    form_layout.addWidget(QLabel("宿主地址或连接信息"))
+    host = QLineEdit(args.host); host.setMaxLength(20000); host.setPlaceholderText("粘贴宿主复制的连接信息，或输入 HTTPS 地址"); form_layout.addWidget(host)
     form_layout.addWidget(QLabel("成员登录码"))
     code = QLineEdit(pair_code); code.setMaxLength(10); code.setPlaceholderText("一次性 10 位成员登录码"); form_layout.addWidget(code)
     allow = QCheckBox("允许局域网 HTTP 样例测试；外部网络必须使用 HTTPS"); form_layout.addWidget(allow)
@@ -53,28 +54,33 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     if embedded:collect.hide()
     connect = QPushButton("配对并打开我的寝室"); form_layout.addWidget(connect)
     if embedded:connect.setStyleSheet("background:#2c64d8; color:white;")
-    status = QLabel("未连接"); toolbar.addStretch(); toolbar.addWidget(status)
+    status = QLabel("未连接");status.setWordWrap(True);status.setMaximumWidth(700); toolbar.addStretch(); toolbar.addWidget(status)
     layout.addLayout(toolbar)
     if embedded:
         form.setMinimumWidth(520);form.setMaximumWidth(620); form_layout.setSpacing(16)
         layout.addWidget(form,0,Qt.AlignmentFlag.AlignHCenter);layout.addStretch()
     else:layout.addWidget(form)
     web = QWebEngineView()
-    profile_builder = QWebEngineProfileBuilder()
-    if CA_FILE.exists():
-        if not hasattr(profile_builder, "setAdditionalTrustedCertificates"):
-            QMessageBox.critical(window, "桌面依赖需要更新", "请在项目根目录执行：.\\.venv\\Scripts\\python.exe -m pip install -r soulband-demo/requirements.txt\n证书校验保持开启，更新后重新启动成员客户端。")
-            raise RuntimeError("成员界面无法读取可信证书或 Qt 证书功能")
-        certificates = QSslCertificate.fromPath(str(CA_FILE))
-        if not certificates:
-            QMessageBox.critical(window, "证书不可用", "未能读取项目公有 CA，请重新准备证书并重建客户端。")
-            raise RuntimeError("成员界面无法读取可信证书或 Qt 证书功能")
-        profile_builder.setAdditionalTrustedCertificates(certificates)
-    profile = profile_builder.createProfile("", window)
-    web.setPage(QWebEnginePage(profile, web)); layout.addWidget(web, 1)
+    def configure_web(pem=None):
+        profile_builder = QWebEngineProfileBuilder()
+        if pem is not None or CA_FILE.exists():
+            if not hasattr(profile_builder, "setAdditionalTrustedCertificates"):
+                raise RuntimeError("桌面依赖需要更新至 requirements.txt 要求的 Qt 版本；证书校验保持开启")
+            certificates = QSslCertificate.fromData(pem.encode('ascii')) if pem else QSslCertificate.fromPath(str(CA_FILE))
+            if not certificates:raise RuntimeError("未能读取宿主的公有 CA 证书")
+            profile_builder.setAdditionalTrustedCertificates(certificates)
+        old_page=web.page();old_profile=old_page.profile()
+        owned=old_profile.parent() is window
+        profile=profile_builder.createProfile("",window)
+        if owned:old_page.destroyed.connect(old_profile.deleteLater)
+        web.setPage(QWebEnginePage(profile,web))
+    configure_web();layout.addWidget(web, 1)
     if embedded:web.hide()
     pix = QPixmap(32, 32); pix.fill(QColor("#7b65ce")); tray = QSystemTrayIcon(QIcon(pix), window); tray.setToolTip("宿伴 · 成员提醒"); tray.show()
-    account = {}; active = {"job": None}; seen = set()
+    account = {}; active = {"job": None}; seen = set(); trust = {"base":None,"pem":None}; incoming = {'invite':None}
+
+    def connection_context(base):
+        return lan_trust.context(trust["pem"]) if trust["base"]==base else tls_context()
 
     class Worker(QThread):
         finished_data = Signal(object)
@@ -83,7 +89,11 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
             super().__init__(window); self.task = task
         def run(self):
             try: self.finished_data.emit(self.task())
-            except Exception as exc: self.failed.emit(str(exc))
+            except Exception as exc:
+                message=str(exc)
+                if "CERTIFICATE_VERIFY_FAILED" in message:
+                    message="无法验证宿主证书。请粘贴宿主复制的完整连接信息并核对指纹；若地址已变更，请宿主重新开启联机。"
+                self.failed.emit(message)
 
     def run(task, done):
         if active["job"]:
@@ -96,7 +106,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         worker.finished.connect(finish); worker.start()
 
     def request(path, body=None, method=None):
-        with httpx.Client(timeout=10, trust_env=False, follow_redirects=False, verify=tls_context()) as client:
+        with httpx.Client(timeout=10, trust_env=False, follow_redirects=False, verify=connection_context(account["base"])) as client:
             response = client.request(method or ("POST" if body is not None else "GET"), account["base"] + "/api" + path, headers={"Authorization": "Bearer " + account["token"]}, json=body)
             if not response.is_success:
                 raise RuntimeError(response.json().get("detail", "连接失败"))
@@ -113,10 +123,20 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
             window.window().setWindowTitle("宿伴 Soulband · " + account["member_name"] + "的寝室")
 
     def pair():
+        if active['job'] or account:return
         import ipaddress
         import socket
         from urllib.parse import urlparse
-        base = host.text().strip().rstrip("/"); parsed = urlparse(base)
+        value=host.text().strip();invite=None
+        if value.startswith('soulband:'):
+            try:invite=lan_trust.parse(value)
+            except ValueError as exc:
+                status.setText(str(exc));return
+            incoming['invite']=invite;host.setText(invite['address'])
+        elif incoming['invite'] and value==incoming['invite']['address']:
+            invite=incoming['invite']
+        else:incoming['invite']=None
+        base = (invite['address'] if invite else value).rstrip("/"); parsed = urlparse(base)
         if parsed.scheme not in ("https", "http") or not parsed.hostname or parsed.path or parsed.query or parsed.fragment or parsed.username:
             QMessageBox.warning(window, "地址无效", "请输入 http(s)://宿主地址:端口"); return
         if parsed.scheme == "http":
@@ -130,11 +150,24 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         entered = code.text().strip()
         if len(entered)!=10:
             QMessageBox.warning(window,"登录码无效","请输入宿主生成的 10 位成员登录码");return
+        if invite and (trust['base']!=base or trust['pem']!=invite['ca']):
+            dialog=QMessageBox(window);dialog.setObjectName('trust-host-dialog')
+            dialog.setWindowTitle('核对宿主证书');dialog.setTextFormat(Qt.TextFormat.PlainText)
+            fingerprint=invite['ca_sha256'].upper()
+            fingerprint=' '.join(fingerprint[i:i+8] for i in range(0,len(fingerprint),8))
+            dialog.setText('宿主：'+base+'\n\n证书 SHA-256：\n'+fingerprint+'\n\n请与宿主“设备联机”页面的指纹核对。只在本次连接中信任此证书，不修改系统证书。')
+            dialog.setStandardButtons(QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.Cancel)
+            dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
+            dialog.button(QMessageBox.StandardButton.Yes).setText('核对一致，继续')
+            dialog.button(QMessageBox.StandardButton.Cancel).setText('取消')
+            if dialog.exec()!=QMessageBox.StandardButton.Yes:return
+            configure_web(invite['ca']);trust.update(base=base,pem=invite['ca'])
         def perform():
-            with httpx.Client(timeout=10, trust_env=False, verify=tls_context()) as client:
+            with httpx.Client(timeout=10, trust_env=False, verify=connection_context(base)) as client:
                 response = client.post(base + "/api/access/redeem", json={"code": entered, "platform": "pc"})
                 if not response.is_success: raise RuntimeError(response.json().get("detail", "配对失败"))
                 return {**response.json(), "base": base}
+        status.setText('正在连接宿主…')
         run(perform, paired)
     connect.clicked.connect(pair)
 
@@ -158,7 +191,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
                 seen.add(reminder["id"])
                 tray.showMessage("宿伴 · 舍友留言" if reminder.get("kind") == "peer_message" else "宿伴 · 公约提醒", reminder["message"], QSystemTrayIcon.Information, 10000)
                 # Receipt means this client received the record, not that Windows displayed it.
-                with httpx.Client(timeout=2, trust_env=False, verify=tls_context()) as client:
+                with httpx.Client(timeout=2, trust_env=False, verify=connection_context(account["base"])) as client:
                     try: client.post(account["base"] + "/api/reminders/" + reminder["id"] + "/delivered", json={"device": "pc"}, headers={"Authorization": "Bearer " + account["token"]})
                     except httpx.HTTPError: pass
         run(perform, received)

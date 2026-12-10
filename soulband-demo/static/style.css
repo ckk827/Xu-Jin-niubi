@@ -538,4 +538,5 @@ dialog::backdrop{background:#1f273359}
 .batch-task-list{max-height:50vh;overflow:auto;margin-top:16px}.batch-task-choice{display:flex;gap:12px;align-items:center;padding:12px 0}.batch-task-choice span{min-width:0;overflow-wrap:anywhere}.batch-task-choice strong{display:block;font-weight:500}.batch-task-choice small{display:block;color:var(--ink-3)}
 
 .connection-address{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}.connection-steps{padding-left:20px;margin-top:24px;line-height:2}.connection-member{margin-bottom:24px}.connection-member p{display:flex;align-items:center;gap:12px}.connection-member p .btn{margin-left:auto}
+.connection-fingerprint span{font-family:monospace;overflow-wrap:anywhere}
 @media(max-width:760px){.nav button{min-width:0}.nav button span{font-size:12px}}

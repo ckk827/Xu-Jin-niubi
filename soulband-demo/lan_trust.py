@@ -1,0 +1,75 @@
+"""Public LAN connection invitations; no credentials or unverified network fetches."""
+import base64
+import binascii
+import json
+import re
+import ssl
+from datetime import datetime, timezone
+from urllib.parse import urlsplit
+
+from cryptography import x509
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes, serialization
+
+PREFIX = "soulband://join/"
+
+
+def address(value):
+    value = value.strip()
+    try:
+        parsed = urlsplit(value)
+        hostname, port = parsed.hostname, parsed.port
+        if (parsed.scheme != "https" or not hostname or parsed.username is not None
+                or parsed.password is not None or parsed.path not in ("", "/")
+                or parsed.query or parsed.fragment or re.search(r"[\s<>\\]", value)):
+            raise ValueError()
+        hostname = hostname.encode("idna").decode("ascii").lower()
+        if ":" in hostname:hostname = "[" + hostname + "]"
+        return "https://" + hostname + (":" + str(port) if port is not None else "")
+    except (ValueError, UnicodeError) as exc:
+        raise ValueError("连接信息需要有效的 HTTPS 宿主地址") from exc
+
+
+def certificate(pem):
+    if not isinstance(pem, str) or len(pem) > 12000 or pem.count("-----BEGIN CERTIFICATE-----") != 1 or "PRIVATE KEY" in pem:
+        raise ValueError("连接信息必须只包含宿主的单个公有 CA 证书")
+    try:
+        cert = x509.load_pem_x509_certificate(pem.encode("ascii"))
+        if not cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca:
+            raise ValueError("连接信息中的证书不是 CA")
+        if not cert.extensions.get_extension_for_class(x509.KeyUsage).value.key_cert_sign:
+            raise ValueError("证书不允许签发宿主证书")
+        now = datetime.now(timezone.utc)
+        if not cert.not_valid_before_utc <= now < cert.not_valid_after_utc:
+            raise ValueError("宿主 CA 尚未生效或已过期")
+        cert.verify_directly_issued_by(cert)
+        return {"ca": cert.public_bytes(serialization.Encoding.PEM).decode("ascii"),
+                "ca_sha256": cert.fingerprint(hashes.SHA256()).hex()}
+    except (ValueError, TypeError, UnicodeError, x509.ExtensionNotFound, InvalidSignature, UnsupportedAlgorithm) as exc:
+        raise ValueError("宿主公有 CA 无效、未生效或已过期") from exc
+
+
+def invitation(base, pem):
+    value = {"version": 1, "address": address(base), "ca": certificate(pem)["ca"]}
+    return PREFIX + base64.urlsafe_b64encode(json.dumps(value, separators=(",", ":")).encode()).decode()
+
+
+def parse(value):
+    value = value.strip()
+    if not value.startswith(PREFIX) or len(value) > 20000:
+        raise ValueError("请粘贴宿主在设备联机页复制的完整连接信息")
+    try:
+        payload = json.loads(base64.b64decode(value[len(PREFIX):], altchars=b"-_", validate=True))
+        if not isinstance(payload, dict) or set(payload) != {"version", "address", "ca"} or payload["version"] != 1:
+            raise ValueError()
+        return {"address": address(payload["address"]), **certificate(payload["ca"])}
+    except (ValueError, TypeError, AttributeError, binascii.Error) as exc:
+        raise ValueError("连接信息不完整或证书无效，请让宿主重新复制") from exc
+
+
+def context(pem):
+    # Trust only the explicitly confirmed room CA for this connection, never the
+    # member's local host CA or a globally modified/system trust store.
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.load_verify_locations(cadata=certificate(pem)["ca"])
+    return ctx

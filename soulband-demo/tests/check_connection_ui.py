@@ -3,7 +3,9 @@ import json,os,socket,ssl,subprocess,sys,time,urllib.request,uuid
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 ROOT=Path(__file__).resolve().parents[1]
-OUT=ROOT.parent/'output/connection-2026-12-10'
+sys.path.insert(0,str(ROOT))
+import lan_trust
+OUT=ROOT.parent/'output/connection-trust-2026-12-10/browser'
 def free_port():
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));return sock.getsockname()[1]
 
@@ -26,7 +28,7 @@ def main():
             except OSError:time.sleep(.1)
         with sync_playwright() as pw:
             browser=pw.chromium.launch(channel='msedge',headless=True)
-            page=browser.new_page(viewport={'width':1440,'height':1080})
+            page=browser.new_page(viewport={'width':1440,'height':1080},permissions=['clipboard-read','clipboard-write'])
             page.on('pageerror',lambda e:errors.append(str(e)))
             page.on('console',lambda m:errors.append(m.text) if m.type=='error' else None)
             def shot(name):page.screenshot(path=str(OUT/(name+'.png')),full_page=True);checks.append(name)
@@ -38,6 +40,16 @@ def main():
             expect(page.get_by_role('button',name='关闭联机',exact=True)).to_be_visible(timeout=30000)
             assert tls_request('/health')['ok']
             advertised=page.request.get(base+'/api/connection/status').json()['addresses'][0]
+            page.get_by_role('button',name='复制连接信息',exact=True).first.click()
+            expect(page.locator('#toast')).to_contain_text('连接信息已复制')
+            copied=page.evaluate('navigator.clipboard.readText()')
+            public=lan_trust.parse(copied)
+            assert public['address']==advertised
+            assert public['ca']==(folder/'tls/soulband-ca.crt').read_text(encoding='ascii')
+            shown=' '.join(public['ca_sha256'].upper()[i:i+8] for i in range(0,64,8))
+            expect(page.locator('.connection-fingerprint')).to_contain_text(shown)
+            assert page.request.get(base+'/api/connection/invitation',params={'address':'https://example.org:8766'}).status==409
+            shot('02-public-connection-invitation-copied')
             context=ssl.create_default_context(cafile=str(folder/'tls/soulband-ca.crt'))
             with urllib.request.urlopen(advertised+'/api/health',context=context,timeout=15) as response:
                 assert json.load(response)['ok']

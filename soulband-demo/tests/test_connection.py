@@ -28,6 +28,7 @@ class ConnectionTests(unittest.TestCase):
                 response=client.post('/api/connection/'+path,headers=headers,json={'member_id':'m1','device':'pc'})
                 self.assertIn(response.status_code,(401,403),response.text)
             self.assertIn(client.get('/api/connection/status',headers=headers).status_code,(401,403))
+            self.assertIn(client.get('/api/connection/invitation',headers=headers,params={'address':'https://192.0.2.10:8766'}).status_code,(401,403))
     def test_expired_and_revoked_credentials_fail(self):
         value=self.local.post('/api/connection/pair-code',json={'member_id':'m2','device':'pc'}).json()
         db.mutate(lambda s:[v.update(expires=time.time()-1) for v in s['access_codes'].values()])
