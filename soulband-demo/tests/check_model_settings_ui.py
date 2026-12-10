@@ -69,13 +69,13 @@ def main():
             page.goto(base)
             expect(page.get_by_role("heading", name="选择你的大模型")).to_be_visible()
             expect(page.locator("#model-mode")).to_have_value("")
-            expect(page.locator('[data-model-source="ollama"]')).to_be_visible()
-            expect(page.locator('[data-model-source="external"]')).to_be_visible()
+            expect(page.locator("#model-mode option[value=ollama]")).to_have_count(1)
+            expect(page.locator("#model-mode option[value=external]")).to_have_count(1)
             assert not captured
             page.screenshot(path=str(folder / "first-run.png"), full_page=True)
             checks.append("first_run_requires_choice_without_downloading")
 
-            page.locator('[data-model-source="external"]').click()
+            page.locator("#model-mode").select_option("external")
             page.locator("#model-name").fill("https://provider.example")
             assert not page.locator("#model-name").evaluate("input => input.checkValidity()")
             checks.append("model_id_cannot_be_an_api_url")
@@ -90,7 +90,7 @@ def main():
             checks.append("test_pending_external_connection_without_saving")
 
             page.get_by_role("button", name="保存模型连接", exact=True).click()
-            expect(page.get_by_role("heading", name="模型来源与连接")).to_be_visible()
+            expect(page.get_by_role("heading", name="模型连接")).to_be_visible()
             expect(page.locator(".mode-tag")).to_contain_text("外部 API")
             assert state()["mode"] == "external"
             assert "fixture-key-not-real" not in json.dumps(state())
@@ -149,9 +149,9 @@ def main():
             invalid_state["model"] = "https://provider.example"
             invalid_saved.route("**/api/state*", lambda route: route.fulfill(json=invalid_state))
             invalid_saved.goto(base)
-            expect(invalid_saved.get_by_role("heading", name="模型来源与连接")).to_be_visible()
+            expect(invalid_saved.get_by_role("heading", name="模型连接")).to_be_visible()
             expect(invalid_saved.get_by_text("当前保存的模型名称是网址", exact=False)).to_be_visible()
-            expect(invalid_saved.locator('[data-model-source="external"]')).to_be_visible()
+            expect(invalid_saved.locator("#model-mode")).to_have_value("external")
             invalid_saved.screenshot(path=str(folder / "invalid-saved-model.png"), full_page=True)
             invalid_saved.close()
             checks.append("invalid_saved_model_opens_visible_connection_editor")

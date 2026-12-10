@@ -90,9 +90,8 @@ def main():
     window.setMinimumSize(800, 650)
     view = QWebEngineView()
     profile = QWebEngineProfile("SoulbandHost", view)
-    profile_folder = Path(os.environ.get("SOULBAND_DB", ROOT / "data/soulband.sqlite3")).resolve().parent
-    profile.setCachePath(str(profile_folder / "qt-host-cache"))
-    profile.setPersistentStoragePath(str(profile_folder / "qt-host-profile"))
+    from qt_cache import configure, attach_chooser
+    configure(profile, "host")
     view.setPage(QWebEnginePage(profile, view))
     stack = QStackedWidget()
     loading = QLabel("宿伴正在加载界面，请稍候…")
@@ -123,7 +122,7 @@ def main():
                 if reminder.get("id") in seen or reminder.get("read") or "pc" not in reminder.get("devices", []):
                     continue
                 seen.add(reminder["id"])
-                tray.showMessage("宿伴 · 公约提醒", reminder["message"], QSystemTrayIcon.Information, 10000)
+                tray.showMessage("宿伴 · 舍友留言" if reminder.get("kind") == "peer_message" else "宿伴 · 公约提醒", reminder["message"], QSystemTrayIcon.Information, 10000)
                 import json
                 path = "/reminders/" + reminder["id"] + "/delivered"
                 view.page().runJavaScript("api(" + json.dumps(path) + ",'POST',{device:'pc'}).catch(()=>{});")
@@ -131,6 +130,10 @@ def main():
     notifier = QTimer(window)
     notifier.timeout.connect(notifications)
     notifier.start(3000)
+    from member_mode import MemberMode
+    member_mode = MemberMode(window, stack, view, URL, notifier)
+    attach_chooser(view, window, member_mode)
+    app.aboutToQuit.connect(member_mode.shutdown)
     window.show()
     loaded = {"ready": False}
     def mark_ready(value):
@@ -174,7 +177,7 @@ def main():
                     import json
                     details = json.loads(payload or "{}")
                     text = details.get("text", "")
-                    if not any(marker in (text or "") for marker in ("欢迎回到寝室", "选择你的大模型")):
+                    if not any(marker in (text or "") for marker in ("寝室概览", "选择你的大模型")):
                         print("Desktop UI did not finish rendering", flush=True)
                         app.exit(1)
                         return

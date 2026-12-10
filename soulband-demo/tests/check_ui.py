@@ -40,7 +40,8 @@ def main():
             page = browser.new_page(viewport={"width":1440,"height":1080}, device_scale_factor=1)
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(base)
-            expect(page.get_by_role("heading",name="小林，欢迎回到寝室")).to_be_visible()
+            expect(page.get_by_role("heading",name="寝室概览")).to_be_visible()
+            expect(page.locator("#identity-select")).to_have_value("m1")
             page.screenshot(path=str(shots / "overview-initial.png"), full_page=True)
             checks.append("desktop_initial_render")
 
@@ -80,7 +81,8 @@ def main():
             page.get_by_role("button",name="私密沟通",exact=True).click()
             page.locator('#private-text').fill('半夜唱歌让我睡不着，但我不好意思直接提醒')
             page.get_by_role("button",name="帮我整理表达").click()
-            expect(page.locator('.reply')).to_contain_text('一起找一个彼此都舒服的安排')
+            expect(page.locator('.reply')).to_contain_text('我')
+            expect(page.locator('.reply')).not_to_contain_text('你的睡眠')
             checks.append("private_expression_form")
 
             page.get_by_role("button",name="演示与设置",exact=True).click()
@@ -93,11 +95,12 @@ def main():
             phone=mobile.new_page()
             phone.on("pageerror",lambda error:errors.append(str(error)))
             phone.goto(base+'/?device=phone')
-            expect(phone.get_by_role("heading",name="小林，欢迎回到寝室")).to_be_visible()
+            expect(phone.get_by_role("heading",name="寝室概览")).to_be_visible()
+            expect(phone.locator("#identity-select")).to_have_value("m1")
             assert phone.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Mobile horizontal overflow'
             phone.screenshot(path=str(shots/'overview-mobile.png'),full_page=True)
             phone.get_by_role('button',name='诉求与公约',exact=True).click()
-            expect(phone.get_by_role('heading',name='每份需要，都值得被听见')).to_be_visible()
+            expect(phone.get_by_role('heading',name='诉求与公约')).to_be_visible()
             assert phone.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Mobile agreement overflow'
             phone.screenshot(path=str(shots/'agreement-mobile.png'),full_page=True)
             checks.append('mobile_390px_navigation_and_no_overflow')

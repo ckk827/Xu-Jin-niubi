@@ -32,6 +32,11 @@ import scheduling
 import quiet_rules
 import model_connection
 import local_model_setup
+import room_messages
+import cache_settings
+import task_settings
+import demand_api
+import connection_api
 from model_connection import SettingsInput
 from notification_policy import deliverable
 from members import demo_member as member
@@ -93,9 +98,9 @@ def live_view(raw):
 
 def _setup_logging():
     try:
-        folder = ROOT / "data" / "logs"
+        folder = db.DB_PATH.parent / "logs"
         folder.mkdir(parents=True, exist_ok=True)
-        target = str(folder / "soulband.log")
+        target = str(folder / (db.DB_PATH.stem + ".log"))
         root = logging.getLogger()
         if not any(getattr(h, "baseFilename", "") == target for h in root.handlers):
             handler = RotatingFileHandler(target, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
@@ -274,6 +279,7 @@ async def watcher():
 
 async def scheduler_step():
     """Fire the reminder that belongs to the current window, once per cycle."""
+    task_settings.tick()
     if INFERENCE_LOCK.locked() or time.time() < runtime["schedule_block_until"]:
         return
     if db.read()["mode"] == "unconfigured":
@@ -322,6 +328,7 @@ async def lifespan(app):
     collector = asyncio.create_task(sensor_worker())
     ticker = asyncio.create_task(scheduler_worker())
     yield
+    await connection_api.stop()
     worker.cancel()
     collector.cancel()
     ticker.cancel()
@@ -333,7 +340,11 @@ app.include_router(mobile_api.router)
 app.include_router(access.router)
 app.include_router(access.seat_router)
 app.include_router(business.router)
+app.include_router(task_settings.router)
+app.include_router(demand_api.router)
+app.include_router(connection_api.router)
 app.include_router(pc_api.router)
+app.include_router(room_messages.router)
 app.middleware("http")(access.protect)
 
 
@@ -378,9 +389,11 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
     state["identity"] = identity
     if request.state.local_demo:
         state["api_key_saved"] = bool(model_connection.saved_key(state.get("api_base_url", "")))
+        state["cache_settings"] = cache_settings.view()
     else:
         state.pop("api_base_url", None)
     state["scheduler"] = scheduling.describe(state)
+    state["feedback_options"] = demand_api.feedback_options(raw, x_member_id)
     for key in ("adjustments", "swaps"):
         state.setdefault(key, [])
     for person in state["members"]:
@@ -700,6 +713,34 @@ def local_setup_status(request: Request):
     return local_model_setup.status()
 
 
+class CacheInput(BaseModel):
+    directory: str = Field(min_length=1, max_length=2000)
+
+
+@app.get("/api/cache/settings")
+def cache_view(request: Request):
+    if not request.state.local_demo:
+        raise HTTPException(403, "缓存目录仅由宿主本机管理")
+    return cache_settings.view()
+
+
+@app.put("/api/cache/settings")
+def cache_save(body: CacheInput, request: Request):
+    if not request.state.local_demo:
+        raise HTTPException(403, "缓存目录仅由宿主本机管理")
+    if local_model_setup.status()["running"] or runtime["busy"]:
+        raise HTTPException(409, "下载或模型任务正在运行，结束后再更改缓存目录")
+    try:
+        value = cache_settings.save(body.directory)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(400, "无法使用此缓存目录：" + str(exc)) from None
+    def changed(state):
+        state["model_connection_revision"] = state.get("model_connection_revision", 0) + 1
+        invalidate(state)
+    db.mutate(changed)
+    return value
+
+
 class NotifyInput(BaseModel):
     strategy: Literal["active", "all", "pc", "phone"]
 
@@ -824,6 +865,9 @@ def create_bill(body: BillInput):
 class PrivateInput(BaseModel):
     text: str = Field(min_length=2, max_length=1500)
     style: Literal["gentle", "direct", "friendly"]
+    recipient: str = Field(default="", max_length=100)
+    request: str = Field(default="", max_length=500)
+    context: str = Field(default="", max_length=500)
 
 
 @app.post("/api/private")
@@ -831,7 +875,8 @@ async def private_help(body: PrivateInput):
     if not body.text.strip():
         raise HTTPException(400, "请输入想表达的内容")
     try:
-        reply = await engine.private_reply(db.read(), body.text.strip(), body.style)
+        reply = await engine.private_reply(db.read(), body.text.strip(), body.style,
+            body.recipient.strip(), body.request.strip(), body.context.strip())
         return {"reply": reply, "saved": False}
     except RuntimeError as exc:
         raise HTTPException(502, str(exc)) from exc
@@ -856,10 +901,10 @@ def index():
 
 @app.get("/downloads/soulband.apk",include_in_schema=False)
 def download_android():
-    apk = ROOT.parent / "output" / "apk" / "Soulband-v0.4.0-debug.apk"
+    apk = ROOT.parent / "output" / "apk" / "Soulband-v0.5.1-debug.apk"
     if not apk.is_file():
         raise HTTPException(404,"APK 尚未构建，请先执行 soulband-android/Build-APK.ps1")
-    return FileResponse(apk,media_type="application/vnd.android.package-archive",filename=apk.name)
+    return FileResponse(apk,media_type="application/vnd.android.package-archive",filename=apk.name,headers={"Cache-Control":"no-store"})
 
 
 class NoCacheStaticFiles(StaticFiles):

@@ -16,5 +16,5 @@ $sdkProperty = $SdkRoot.Replace('\','/').Replace(':','\:')
 if ($LASTEXITCODE -ne 0) { throw 'Android build or lint failed.' }
 $apkOutput = Join-Path (Split-Path -Parent $PSScriptRoot) 'output\apk'
 New-Item -ItemType Directory -Path $apkOutput -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'app\build\outputs\apk\debug\app-debug.apk') -Destination (Join-Path $apkOutput 'Soulband-v0.4.0-debug.apk')
-Get-FileHash -LiteralPath (Join-Path $apkOutput 'Soulband-v0.4.0-debug.apk') -Algorithm SHA256 | Format-List
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'app\build\outputs\apk\debug\app-debug.apk') -Destination (Join-Path $apkOutput 'Soulband-v0.5.1-debug.apk')
+Get-FileHash -LiteralPath (Join-Path $apkOutput 'Soulband-v0.5.1-debug.apk') -Algorithm SHA256 | Format-List

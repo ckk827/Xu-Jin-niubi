@@ -198,24 +198,11 @@ class RotaInput(BaseModel):
 
 @router.post("/tasks/rota")
 def rota(body: RotaInput, x_member_id: str = Header(default="m1")):
-    try:
-        day = datetime.strptime(body.start, "%Y-%m-%d").date()
-    except ValueError as exc:
-        raise HTTPException(400, "开始日期无效") from exc
-    def save(state):
-        require_member(state, x_member_id)
-        if len(set(body.members)) != len(body.members):
-            raise HTTPException(400, "轮值成员不能重复")
-        for identity in body.members:
-            require_member(state, identity)
-        batch = uid("rota")
-        result = []
-        for n in range(body.days):
-            value = {"id": uid("t"), "title": body.title, "owner": body.members[n % len(body.members)], "due": (day + timedelta(days=n)).isoformat(), "done": False, "batch": batch, "created_by": x_member_id, "standard": "清运垃圾、清理公共地面；由成员主动确认完成"}
-            state["tasks"].append(value)
-            result.append(value)
-        return {"items": result}
-    return db.mutate(save)
+    # Older APKs keep working; all generation uses the same task-specific rules.
+    from task_settings import TaskSettingInput, create_plan
+    result = create_plan(TaskSettingInput(start=body.start, days=body.days,
+                         members=body.members, title=body.title), x_member_id)
+    return {"items": result["items"]}
 
 
 class SwapInput(BaseModel):
@@ -330,7 +317,7 @@ class Opinion(BaseModel):
 @router.post("/opinions/preview")
 async def preview_opinion(body: Opinion):
     try:
-        output = await engine.private_reply(db.read(), body.text, "gentle")
+        output = await engine.opinion_preview(db.read(), body.text)
         return {"neutral": output, "saved": False}
     except RuntimeError as exc:
         raise HTTPException(502, str(exc)) from exc

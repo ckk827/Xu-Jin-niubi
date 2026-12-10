@@ -46,7 +46,8 @@
     if (!menu.isConnected) {
       menu.style.top = "0px";
       menu.style.visibility = "hidden";
-      document.body.appendChild(menu);
+      // A body child is inert and behind the top layer while showModal() is open.
+      (select.closest('dialog[open]') || document.body).appendChild(menu);
     }
     var height = menu.offsetHeight;
     var spaceBelow = window.innerHeight - rect.bottom;
@@ -129,13 +130,17 @@
   }
 
   function selectAt(x, y) {
+    var hit = document.elementFromPoint(x, y);
     var list = document.querySelectorAll("select");
     for (var i = 0; i < list.length; i++) {
       var select = list[i];
       if (select.disabled || select.multiple) continue;
       var rect = select.getBoundingClientRect();
       if (rect.width < 1 || rect.height < 1) continue;
-      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return select;
+      // A scrolled-out control keeps a rectangle, but it must not intercept a
+      // footer button outside its clipped parent or a modal above the page.
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom &&
+          hit && (hit === select || select.parentElement.contains(hit))) return select;
     }
     return null;
   }

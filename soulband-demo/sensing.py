@@ -18,7 +18,7 @@ from policy import (
 import storage as db
 import quiet_rules
 LIVE_SOURCE = "windows_live"
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 
 
 def defaults():

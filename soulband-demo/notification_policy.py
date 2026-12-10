@@ -5,6 +5,8 @@ import quiet_rules
 
 
 def deliverable(state, reminder):
+    if reminder.get("kind") == "peer_message":
+        return reminder.get("target") in {m["id"] for m in state["members"]}
     context = sensing.prepare(state)
     active = engine.active_proposal(context)
     if not active or reminder.get("version") != active["id"]:

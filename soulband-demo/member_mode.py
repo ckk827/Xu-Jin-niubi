@@ -1,0 +1,51 @@
+"""Host/member role switching within a single Qt window and event loop."""
+import json
+import httpx
+from PySide6.QtCore import QObject, Slot
+
+
+class MemberMode(QObject):
+    def __init__(self, window, stack, host_view, base, notifier):
+        super().__init__(window)
+        self.window,self.stack,self.host_view,self.base,self.notifier=window,stack,host_view,base,notifier
+        self.member=None
+
+    @Slot(result=str)
+    def open(self):
+        if self.member:
+            self.stack.setCurrentWidget(self.member)
+            return json.dumps({'ok':True})
+        try:
+            if self.host_view.url().toString().rstrip('/')!=self.base.rstrip('/'):
+                raise RuntimeError('只能从本机寝室界面切换模式')
+            with httpx.Client(timeout=5,trust_env=False) as client:
+                result=client.get(self.base+'/api/connection/status');result.raise_for_status()
+                if result.json()['enabled']:
+                    raise RuntimeError('本机正在主持联机，请先关闭联机，再加入其他寝室')
+                state=client.get(self.base+'/api/state');state.raise_for_status()
+                if state.json().get('local_sensor',{}).get('enabled'):
+                    raise RuntimeError('请先在软件内暂停本机宿主采集，再进入成员模式')
+            from peer_desktop import create_member_widget
+            self.member=create_member_widget(embedded=True,on_return=self.leave)
+            self.stack.addWidget(self.member)
+            self.notifier.stop()
+            self.stack.setCurrentWidget(self.member)
+            self.window.setWindowTitle('宿伴 Soulband · 加入已有寝室')
+            return json.dumps({'ok':True})
+        except Exception as exc:
+            return json.dumps({'ok':False,'error':str(exc)},ensure_ascii=False)
+
+    @Slot()
+    def leave(self):
+        if not self.member:return
+        widget=self.member
+        widget.shutdown_member()
+        self.stack.setCurrentWidget(self.host_view)
+        self.stack.removeWidget(widget)
+        widget.deleteLater()
+        self.member=None
+        self.notifier.start(3000)
+        self.window.setWindowTitle('宿伴 Soulband · 本机寝室')
+
+    def shutdown(self):
+        if self.member:self.member.shutdown_member()

@@ -1,5 +1,7 @@
 # 宿伴 Soulband · 浅色视觉规范与操作引导（v2 · 2026-12-08）
 
+2026-12-10 更新：当前界面以根目录 [DESIGN.md](../DESIGN.md) 为准。已去掉重复引导、宣传语、装饰标签、渐变插画与面板边框阴影；本文件下方保留历史设计背景，不能用于恢复已删除的装饰。
+
 本规范只约束**界面外观与引导文案**，不改动任何业务逻辑、接口、按钮行为与按钮文字。
 落地文件：`soulband-demo/static/style.css`、`soulband-demo/static/model_settings.css`、
 `soulband-demo/static/index.html`、`soulband-demo/desktop.py`（仅加载页颜色），

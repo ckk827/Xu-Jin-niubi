@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+import cache_settings
 
 ROOT = Path(__file__).resolve().parent
 LOCK = threading.Lock()
@@ -12,7 +13,10 @@ STATUS = {"running": False, "model": "", "output": [], "error": None, "ready": F
 
 def status():
     with LOCK:
-        return {**STATUS, "output": list(STATUS["output"])}
+        value = {**STATUS, "output": list(STATUS["output"])}
+        if value.get("directory") != cache_settings.view()["models_directory"]:
+            value["ready"] = False
+        return value
 
 
 def start(model):
@@ -20,7 +24,7 @@ def start(model):
         if STATUS["running"]:
             raise ValueError("本地模型正在准备，请等待当前任务完成")
         STATUS.update(running=True, model=model, output=["正在检查 Ollama 和模型；缺少时开始下载…"],
-                      error=None, ready=False)
+                      error=None, ready=False, directory=cache_settings.view()["models_directory"])
     def worker():
         try:
             process = subprocess.Popen(

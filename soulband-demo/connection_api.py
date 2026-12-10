@@ -1,0 +1,169 @@
+"""Optional TLS listener on the same ASGI application and business runtime."""
+import asyncio
+from contextlib import contextmanager
+import ipaddress
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import time
+
+from fastapi import APIRouter,HTTPException,Request
+from pydantic import BaseModel
+import uvicorn
+import storage as db
+import access
+import mobile_api
+import prepare_tls
+from members import require_member
+
+router=APIRouter(prefix='/api/connection',tags=['设备联机'])
+PORT=8766
+TLS_DIR=prepare_tls.TLS
+server=None
+task=None
+listener=None
+lock=asyncio.Lock()
+certificate=None
+
+def host_only(request):
+    if not access.local(request) or not getattr(request.state,'local_demo',False):
+        raise HTTPException(403,'设备联机管理仅允许宿主本机操作')
+
+def addresses():
+    if os.name=='nt':
+        result=subprocess.run(['powershell.exe','-NoProfile','-Command',
+            "Get-NetIPAddress -AddressFamily IPv4 | Select-Object -ExpandProperty IPAddress | ConvertTo-Json -Compress"],
+            capture_output=True,text=True,timeout=12,creationflags=subprocess.CREATE_NO_WINDOW)
+        if result.returncode:raise RuntimeError('无法读取网络地址，请检查网络连接')
+        values=json.loads(result.stdout or '[]')
+        if isinstance(values,str):values=[values]
+    else:
+        values=[entry[4][0] for entry in socket.getaddrinfo(socket.gethostname(),None,socket.AF_INET)]
+    found=[]
+    for value in values:
+        ip=ipaddress.ip_address(value)
+        if ip.version==4 and ip.is_private and not(ip.is_loopback or ip.is_link_local or ip.is_unspecified):found.append(str(ip))
+    return sorted(set(found))
+
+def prepare(address_list):
+    result=prepare_tls.prepare(TLS_DIR,address_list)
+    if os.name=='nt':
+        identity=subprocess.check_output(['whoami.exe'],text=True,creationflags=subprocess.CREATE_NO_WINDOW).strip()
+        for name in ('ca.key','server.key'):
+            check=subprocess.run(['icacls.exe',str(TLS_DIR/name),'/inheritance:r','/grant:r',identity+':(F)','*S-1-5-18:(F)'],
+                capture_output=True,timeout=10,creationflags=subprocess.CREATE_NO_WINDOW)
+            if check.returncode:raise RuntimeError('不能保护联机私钥，未开启联机')
+    return result
+
+class SharedServer(uvicorn.Server):
+    @contextmanager
+    def capture_signals(self):
+        yield
+    def install_signal_handlers(self):
+        pass
+
+async def stop():
+    global server,task,listener
+    if server:server.should_exit=True
+    if task:
+        try:await asyncio.wait_for(asyncio.shield(task),5)
+        except asyncio.TimeoutError:
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+    if listener:listener.close()
+    server=task=listener=None
+
+def describe(request,ips):
+    managed=bool(server and server.started and task and not task.done())
+    external=request.url.scheme=='https' and not managed
+    network_changed=managed and not set(ips).issubset(set((certificate or {}).get('ips',[])))
+    if managed:ips=[ip for ip in ips if ip in (certificate or {}).get('ips',[])]
+    state=db.read()
+    sessions=[v for v in state.get('client_sessions',{}).values() if v.get('expires',float('inf'))>time.time() and not v.get('demo_seat')]
+    mobile=state.get('mobile_sessions',{}).values()
+    members=[]
+    for m in state['members']:
+        members.append({'id':m['id'],'name':m['name'],
+            'computer_paired':any(v['member_id']==m['id'] and v.get('platform')=='pc' for v in sessions),
+            'web_paired':any(v['member_id']==m['id'] and v.get('platform')=='web' for v in sessions),
+            'phone_paired':any(v['member_id']==m['id'] for v in mobile)})
+    return {'enabled':managed or external,'managed':managed,'port':PORT,'network_changed':network_changed,
+            'addresses':[f'https://{ip}:{PORT}' for ip in ips],
+            'certificate_fingerprint':(certificate or {}).get('ca_sha256'), 'members':members,
+            'restart_resets':True}
+
+@router.get('/status')
+async def status(request:Request):
+    host_only(request)
+    try:ips=await asyncio.to_thread(addresses)
+    except (OSError,RuntimeError,ValueError,subprocess.SubprocessError) as exc:raise HTTPException(503,str(exc)) from exc
+    return describe(request,ips)
+
+@router.post('/start')
+async def start(request:Request):
+    global server,task,listener,certificate
+    host_only(request)
+    async with lock:
+        try:ips=await asyncio.to_thread(addresses)
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:raise HTTPException(503,str(exc)) from exc
+        if server and server.started and task and not task.done():return describe(request,ips)
+        if request.url.scheme=='https':return describe(request,ips)
+        if not ips:raise HTTPException(409,'未找到局域网地址，请连接 Wi-Fi、路由器或开启热点')
+        try:
+            # Bind first: a port conflict must never stop another running host.
+            listener=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
+            listener.bind(('0.0.0.0',PORT));listener.listen(128);listener.setblocking(False)
+            certificate=await asyncio.to_thread(prepare,ips)
+            config=uvicorn.Config(request.app,host='0.0.0.0',port=PORT,lifespan='off',proxy_headers=False,
+                ssl_keyfile=str(TLS_DIR/'server.key'),ssl_certfile=str(TLS_DIR/'server.crt'),
+                log_level='warning',timeout_graceful_shutdown=2)
+            server=SharedServer(config)
+            task=asyncio.create_task(server.serve(sockets=[listener]))
+            for _ in range(100):
+                if server.started:return describe(request,ips)
+                if task.done():
+                    await task
+                    raise RuntimeError('HTTPS 联机入口启动失败')
+                await asyncio.sleep(.05)
+            raise RuntimeError('HTTPS 联机启动超时')
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+            await stop()
+            raise HTTPException(409,'无法开启联机：'+str(exc)) from exc
+
+@router.post('/stop')
+async def stop_route(request:Request):
+    host_only(request)
+    if request.url.scheme=='https':raise HTTPException(409,'请在本机软件窗口关闭联机；旧加密启动器请关闭其控制台')
+    async with lock:await stop()
+    return {'enabled':False}
+
+class PairInput(BaseModel):
+    member_id:str
+    device:str
+
+@router.post('/pair-code')
+def pair_code(body:PairInput,request:Request):
+    host_only(request)
+    require_member(db.read(),body.member_id)
+    if body.device=='phone':result=mobile_api.pair_code(request,body.member_id)
+    elif body.device in ('pc','web'):result=access.code(access.CodeInput(member_id=body.member_id),request)
+    else:raise HTTPException(400,'请选择电脑、Android 手机或浏览器')
+    return {**result,'member_id':body.member_id,'device':body.device,'expires_seconds':300}
+
+@router.post('/revoke')
+def revoke(body:PairInput,request:Request):
+    host_only(request)
+    require_member(db.read(),body.member_id)
+    if body.device=='phone':return mobile_api.revoke(request,body.member_id)
+    if body.device in ('pc','web'):return access.revoke(access.CodeInput(member_id=body.member_id))
+    raise HTTPException(400,'请选择设备类型')
+
+@router.get('/ca')
+def public_ca(request:Request):
+    from fastapi.responses import FileResponse
+    host_only(request)
+    path=TLS_DIR/'soulband-ca.crt'
+    if not path.is_file():raise HTTPException(409,'请先开启联机，准备公有证书')
+    return FileResponse(path,filename='soulband-ca.crt',media_type='application/x-x509-ca-cert')

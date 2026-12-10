@@ -18,6 +18,7 @@ class CollectorService : Service() {
     private var base = ""
     private var token = ""
     @Volatile private var running = false
+    @Volatile private var notificationsOnly = false
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_USER_PRESENT) evidence.explicitInteraction()
@@ -39,27 +40,34 @@ class CollectorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "pause") { stopSelf(); return START_NOT_STICKY }
-        if (running) return START_NOT_STICKY
+        val wasRunning = running
+        val wasCollecting = collecting
+        notificationsOnly = intent?.getBooleanExtra("notifications_only", false) ?: false
         base = Store.get(this, "base")
         token = Store.get(this, "token")
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val pause = PendingIntent.getService(this, 1, Intent(this, CollectorService::class.java).setAction("pause"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(this, "collection").setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("宿伴 · 正在采集手机状态").setContentText("仅上传粗粒度状态，点击查看；可随时暂停")
+            .setContentTitle(if (notificationsOnly) "宿伴 · 正在接收留言与提醒" else "宿伴 · 正在采集手机状态")
+            .setContentText(if (notificationsOnly) "不采集设备状态，可随时暂停" else "仅上传粗粒度状态，点击查看；可随时暂停")
             .setOngoing(true).setContentIntent(open).addAction(Notification.Action.Builder(null, "暂停", pause).build()).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, notification)
         if (base.isBlank() || token.isBlank()) { stopSelf(); return START_NOT_STICKY }
         running = true
-        collecting = true
-        Store.put(this, "running", "true")
-        worker.scheduleWithFixedDelay({ collect() }, 0, 15, TimeUnit.SECONDS)
+        collecting = !notificationsOnly
+        Store.put(this, "running", if (collecting) "true" else "false")
+        if (wasRunning && wasCollecting && notificationsOnly) worker.execute {
+            runCatching { Api.request(base, "/api/mobile/pause", token, JSONObject().put("sequence", Store.nextSequence(this))) }
+        }
+        if (!wasRunning) worker.scheduleWithFixedDelay({ collect() }, 0, 15, TimeUnit.SECONDS)
         return START_NOT_STICKY
     }
 
     private fun collect() {
         if (!running) return
         try {
+            if (!notificationsOnly) {
             val snapshot = evidence.snapshot(Store.nextSequence(this))
             if (!running) return
             val result = Api.request(base, "/api/mobile/heartbeat", token, snapshot)
@@ -68,6 +76,7 @@ class CollectorService : Service() {
                 Store.put(this, "status", "最近上报 $time · ${result.optString("signal")}\n亮屏：${snapshot.getBoolean("interactive")} · 锁屏：${snapshot.getBoolean("locked")}\n使用情况数据：${if (snapshot.getBoolean("usage_access")) "可用" else "未授权或不可用"}")
                 Store.prefs(this).edit().putLong("last_success", System.currentTimeMillis()).apply()
             }
+            } else Store.put(this, "status", "仅接收留言与提醒，不采集手机状态。")
             if (running) deliverReminders()
         } catch (e: Exception) {
             Store.put(this, "status", "上报失败：${e.message?.take(160)}\n断线或停止上报超过有效期后，电脑端显示未知。")
@@ -90,7 +99,7 @@ class CollectorService : Service() {
             if (!item.getBoolean("read") && !seen.contains(id)) {
                 val open = PendingIntent.getActivity(this, id.hashCode(), Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 val n = Notification.Builder(this, "reminders").setSmallIcon(android.R.drawable.ic_dialog_info)
-                    .setContentTitle("宿伴 · 公约提醒").setContentText(item.getString("message"))
+                    .setContentTitle(if (item.optString("kind") == "peer_message") "宿伴 · 舍友留言" else "宿伴 · 公约提醒").setContentText(item.getString("message"))
                     .setStyle(Notification.BigTextStyle().bigText(item.getString("message")))
                     .setContentIntent(open).setAutoCancel(true).build()
                 val manager = getSystemService(NotificationManager::class.java)

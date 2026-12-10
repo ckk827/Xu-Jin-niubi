@@ -12,6 +12,7 @@ import unittest
 import urllib.error
 from unittest.mock import Mock, patch
 import zipfile
+import uuid
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -23,6 +24,12 @@ import prepare_model
 
 
 class RuntimeSetupTests(unittest.TestCase):
+    def setUp(self):
+        config = Path(__file__).parent / ".data" / ("prepare-cache-" + uuid.uuid4().hex) / "preferences.json"
+        cache_env = patch.dict("os.environ", {"SOULBAND_CACHE_CONFIG": str(config)})
+        cache_env.start()
+        self.addCleanup(cache_env.stop)
+
     def test_verified_legacy_archive_is_extracted_to_user_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
             runtime = Path(directory) / "user-runtime"

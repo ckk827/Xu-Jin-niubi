@@ -34,3 +34,8 @@ output/
 *.zip
 *.pyc
 *.pyo
+**/ollama/
+**/webengine/
+cache-settings.json
+managed-ollama.json
+.soulband-runtime.json

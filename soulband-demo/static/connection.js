@@ -1,0 +1,44 @@
+function connectionPage(){
+ if(!ui.state.identity?.local_demo)return heading('设备联机','')+`<section class="panel"><h2>已连接宿主</h2><p>${esc(me().name)} · 已配对身份</p><p class="fineprint">联机及设备授权由宿主电脑管理。</p></section>`;
+ const c=ui.connection,member=ui.connectionMember||ui.member,kind=ui.connectionDevice||'phone';
+ const code=ui.connectionCode?.member_id===member&&ui.connectionCode?.device===kind?ui.connectionCode:null;
+ return heading('设备联机','')+`<section class="panel"><div class="panel-title">这台电脑</div>${button('加入已有寝室','connection-join','secondary')}</section><div class="settings-grid"><section class="panel wide"><div class="panel-title">寝室联机<span class="tag">${c?.enabled?'已开启':'仅本机使用'}</span></div><div class="affairs-actions">${button(c?.enabled?'关闭联机':'开启局域网联机',c?.enabled?'connection-stop':'connection-start','','',c?.enabled&&!c.managed?'disabled data-fixed-disabled="true"':'')}${button('刷新连接状态','connection-refresh','secondary')}</div>${ui.connectionError?`<p class="error-bar">${esc(ui.connectionError)}</p>`:''}${c?.enabled?c.addresses.map(address=>`<div class="connection-address"><code>${esc(address)}</code>${button('复制地址','connection-copy','small secondary','',`data-address="${esc(address)}"`)}</div>`).join(''):''}<p class="fineprint">所有设备连接同一 Wi-Fi 或热点。关闭联机不删除数据；退出宿主后联机也会关闭。</p>${c?.enabled?'<p class="fineprint">连接失败时检查 Windows 专用网络防火墙及校园网设备隔离。</p>':''}</section>
+ <section class="panel"><div class="panel-title">添加成员设备</div><div class="field"><label for="connection-member">设备所属成员</label><select id="connection-member">${ui.state.members.map(m=>`<option value="${m.id}" ${m.id===member?'selected':''}>${esc(m.name)}</option>`).join('')}</select></div><div class="field"><label for="connection-device">设备类型</label><select id="connection-device">${[['phone','Android 手机'],['pc','Windows 电脑'],['web','浏览器']].map(([id,name])=>`<option value="${id}" ${id===kind?'selected':''}>${name}</option>`).join('')}</select></div>${button('生成配对码','connection-code','','',c?.enabled?'':'disabled data-fixed-disabled="true"')}${code?`<div class="pairing-note"><strong data-pair-code>${esc(code.code)}</strong><p>${esc(person(member).name)} · ${kind==='phone'?'手机配对码':'成员登录码'} · 剩余 <span data-code-expiry>${Math.max(0,Math.ceil((code.expiry-Date.now())/1000))}</span> 秒 · 仅可用一次</p></div>`:''}<ol class="connection-steps">${kind==='phone'?'<li><a href="/downloads/soulband.apk">下载 Android 安装包</a>，安装后打开宿伴。</li><li>填写宿主地址和手机配对码，点击绑定。</li><li>按需授权并开启采集，或仅接收提醒。</li>':kind==='pc'?'<li>在另一台电脑的宿伴中进入“设备联机”，点击“加入已有寝室”。</li><li>在软件内填写上方地址和成员登录码。</li><li>配对后直接在当前窗口开关电脑采集。</li>':'<li>在另一设备浏览器打开宿主地址。</li><li>首次 HTTPS 使用需信任本寝室的项目公有证书。</li><li>输入成员登录码；浏览器不采集原生设备状态。</li>'}</ol>${kind==='web'?'<p class="fineprint"><a href="/api/connection/ca" download="soulband-ca.crt">下载项目公有证书</a>，只安装确认来自本寝室宿主的证书，不分发私钥。</p>':''}</section>
+ <section class="panel"><div class="panel-title">已配对设备</div>${c?c.members.map(m=>`<div class="connection-member"><strong>${esc(m.name)}</strong>${[['phone','phone_paired','手机'],['pc','computer_paired','电脑'],['web','web_paired','浏览器']].map(([id,key,label])=>`<p>${label} · ${m[key]?'已配对':'未配对'} ${m[key]?button('解除','connection-revoke','small secondary','',`data-member="${m.id}" data-device="${id}"`):''}</p>`).join('')}</div>`).join(''):'<p>正在读取连接状态…</p>'}<p class="fineprint">已配对不代表当前在线。电脑与浏览器授权撤销会同时生效。</p></section></div>`;
+}
+async function loadConnection(){
+ if(!ui.state?.identity?.local_demo)return;
+ try{ui.connection=await api('/connection/status');ui.connectionError=ui.connection.network_changed?'网络地址已变化，请关闭后重新开启联机以更新证书。':null;}catch(e){ui.connectionError=e.message;}
+ if(ui.page==='connection')render();
+}
+document.addEventListener('change',event=>{
+ if(event.target.id==='connection-member'){ui.connectionMember=event.target.value;ui.connectionCode=null;render();}
+ if(event.target.id==='connection-device'){ui.connectionDevice=event.target.value;ui.connectionCode=null;render();}
+});
+document.addEventListener('click',event=>{
+ const b=event.target.closest('[data-action]');if(!b||b.disabled||ui.busy)return;
+ const a=b.dataset.action;
+ if(a==='connection-join'){
+  if(!window.qt||!window.QWebChannel)return toast('当前是浏览器模式。加入并采集电脑状态请使用宿伴桌面窗口。');
+  new QWebChannel(qt.webChannelTransport,channel=>{
+   if(!channel.objects.memberMode)return toast('请重启宿伴桌面窗口以加载加入功能。');
+   channel.objects.memberMode.open(value=>{const result=JSON.parse(value);if(!result.ok)toast(result.error);});
+  });return;
+ }
+
+ if(a==='connection-refresh')return loadConnection();
+ if(a==='connection-copy'){
+  const text=b.dataset.address;
+  if(window.qt&&window.QWebChannel){new QWebChannel(qt.webChannelTransport,channel=>channel.objects.cacheChooser.copyText(text,()=>toast('地址已复制。')));return;}
+  if(navigator.clipboard){navigator.clipboard.writeText(text).then(()=>toast('地址已复制。')).catch(()=>toast('请选中地址后复制。'));return;}
+  toast('请选中地址后复制。');return;
+ }
+ if(a==='connection-start')return act(async()=>{ui.connection=await api('/connection/start','POST');ui.connectionError=null;},'联机已开启。');
+ if(a==='connection-stop')return act(async()=>{await api('/connection/stop','POST');ui.connection=await api('/connection/status');ui.connectionCode=null;},'局域网联机已关闭。');
+ if(a==='connection-code')return act(async()=>{ui.connectionCode={...await api('/connection/pair-code','POST',{member_id:ui.connectionMember||ui.member,device:ui.connectionDevice||'phone'}),expiry:Date.now()+300000};},'配对码已生成。');
+ if(a==='connection-revoke'){
+  if(!confirm('解除该成员设备授权？重新加入需要新的配对码。'))return;
+  return act(async()=>{await api('/connection/revoke','POST',{member_id:b.dataset.member,device:b.dataset.device});ui.connection=await api('/connection/status');ui.connectionCode=null;},'授权已解除。');
+ }
+});
+setInterval(()=>{const code=ui.connectionCode,el=document.querySelector('[data-code-expiry]');if(code&&el)el.textContent=Math.max(0,Math.ceil((code.expiry-Date.now())/1000));},1000);

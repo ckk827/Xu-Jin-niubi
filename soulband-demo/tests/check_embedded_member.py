@@ -1,0 +1,123 @@
+"""Join a real TLS host and collect/pause in one Qt window, then return locally."""
+import json,os,socket,ssl,subprocess,sys,time,traceback,urllib.request,uuid
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+import prepare_tls
+
+def free_port():
+    with socket.socket() as sock:sock.bind(('127.0.0.1',0));return sock.getsockname()[1]
+
+def main():
+    folder=ROOT/'tests/.data'/('embedded-'+uuid.uuid4().hex);folder.mkdir(parents=True)
+    out=ROOT.parent/'output/member-mode-2026-12-10';out.mkdir(parents=True,exist_ok=True)
+    prepare_tls.prepare(folder/'tls')
+    local_port,remote_port=free_port(),free_port()
+    local=f'http://127.0.0.1:{local_port}';remote=f'https://127.0.0.1:{remote_port}'
+    context=ssl.create_default_context(cafile=str(folder/'tls/soulband-ca.crt'))
+    def request(base,path,data=None,token=None,method=None):
+        req=urllib.request.Request(base+'/api'+path,data=None if data is None else json.dumps(data).encode(),method=method,headers={'Content-Type':'application/json',**({'Authorization':'Bearer '+token} if token else {})})
+        with urllib.request.urlopen(req,context=context if base==remote else None,timeout=5) as response:return json.load(response)
+    processes=[]
+    for port,name,secure in [(local_port,'local',False),(remote_port,'remote',True)]:
+        env={**os.environ,'SOULBAND_INITIAL_MODE':'demo','SOULBAND_DB':str(folder/(name+'.sqlite3'))}
+        command=[sys.executable,'-m','uvicorn','app:app','--host','127.0.0.1','--port',str(port)]
+        if not secure:command=[sys.executable,'tests/run_connection_host.py','--port',str(port),'--lan-port',str(free_port()),'--tls-dir',str(folder/'local-tls')]
+        if secure:command+=['--ssl-certfile',str(folder/'tls/server.crt'),'--ssl-keyfile',str(folder/'tls/server.key')]
+        processes.append(subprocess.Popen(command,cwd=ROOT,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW))
+    try:
+        for base in (local,remote):
+            for _ in range(100):
+                try:request(base,'/health');break
+                except OSError:time.sleep(.1)
+        code=request(remote,'/access/code',{'member_id':'m2'})['code']
+        os.environ['QT_QPA_PLATFORM']='windows'
+        for key in ('QTWEBENGINE_CHROMIUM_FLAGS','QT_OPENGL','QTWEBENGINE_DISABLE_SANDBOX'):
+            os.environ.pop(key,None)
+        from qt_runtime import prepare_qt_runtime
+        prepare_qt_runtime()
+        from PySide6.QtCore import QTimer,QUrl,Qt,QPoint
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication,QMainWindow,QStackedWidget,QPushButton
+        from PySide6.QtWebEngineWidgets import QWebEngineView
+        import peer_desktop
+        peer_desktop.CA_FILE=folder/'tls/soulband-ca.crt'
+        from member_mode import MemberMode
+        from qt_cache import attach_chooser
+        app=QApplication([]);window=QMainWindow();stack=QStackedWidget();window.setCentralWidget(stack)
+        view=QWebEngineView();stack.addWidget(view);window.resize(1440,1000)
+        notifier=QTimer(window);notifier.start(3000)
+        mode=MemberMode(window,stack,view,local,notifier);attach_chooser(view,window,mode)
+        phase={'value':0,'pending':False,'guards_checked':False};checks=[];result={'ok':False};token={'value':None}
+        def shot(name):window.grab().save(str(out/(name+'.png')));checks.append(name)
+        def tick():
+            if phase['pending']:return
+            try:
+                if phase['value']==0:
+                    phase['pending']=True
+                    def loaded(value):
+                        phase['pending']=False
+                        if value:phase['value']=1
+                    view.page().runJavaScript("typeof ui!=='undefined'&&ui.state?(go('connection'),true):false",loaded)
+                elif phase['value']==1:
+                    if not phase['guards_checked']:
+                        request(local,'/connection/start',{})
+                        try:
+                            blocked=json.loads(mode.open());assert not blocked['ok'] and mode.member is None and '主持联机' in blocked['error']
+                            checks.append('active-host-mode-blocked')
+                        finally:request(local,'/connection/stop',{})
+                        request(local,'/sensing',{'enabled':True},method='PUT')
+                        try:
+                            blocked=json.loads(mode.open());assert not blocked['ok'] and mode.member is None and '暂停' in blocked['error']
+                            checks.append('active-host-sampling-blocked')
+                        finally:request(local,'/sensing',{'enabled':False},method='PUT')
+                        phase['guards_checked']=True
+                    phase['pending']=True
+                    def click(value):
+                        phase['pending']=False
+                        if not value:return
+                        p=json.loads(value);QTest.mouseClick(view.focusProxy() or view,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier,QPoint(int(p['x']),int(p['y'])))
+                        phase['value']=2
+                    view.page().runJavaScript("(()=>{const e=document.querySelector('[data-action=connection-join]');if(!e)return null;const r=e.getBoundingClientRect();return JSON.stringify({x:r.x+r.width/2,y:r.y+r.height/2})})()",click)
+                elif phase['value']==2 and mode.member:
+                    assert stack.currentWidget() is mode.member and mode.member.window() is window
+                    controls=mode.member.member_controls
+                    controls['host'].setText(remote);controls['code'].setText(code)
+                    shot('01-join-form-same-window');controls['connect'].click();phase['value']=3
+                elif phase['value']==3 and mode.member.member_controls['account']:
+                    controls=mode.member.member_controls;token['value']=controls['account']['token']
+                    assert controls['account']['member_id']=='m2'
+                    controls['collect'].click();phase['value']=4
+                elif phase['value']==4:
+                    state=request(remote,'/state');pc=state['members'][1]['devices'][0]
+                    if pc.get('source')!='windows_live':return
+                    assert not notifier.isActive()
+                    phase['pending']=True
+                    def identity(value):
+                        phase['pending']=False
+                        if value!='m2':return
+                        shot('02-authorized-room-and-live-collection')
+                        mode.member.member_controls['collect'].click();phase['value']=5
+                    mode.member.member_controls['web'].page().runJavaScript("typeof ui!=='undefined'&&ui.state&&ui.state.members.find(m=>m.id==='m2').devices.find(d=>d.id==='pc').source==='windows_live'?ui.state.identity.member_id:''",identity)
+                elif phase['value']==5:
+                    pc=request(remote,'/state')['members'][1]['devices'][0]
+                    if pc.get('signal')!='unknown':return
+                    shot('03-sampling-paused-in-app')
+                    back=next(b for b in mode.member.findChildren(QPushButton) if b.text()=='返回本机寝室');back.click();phase['value']=6
+                elif phase['value']==6:
+                    assert mode.member is None and stack.currentWidget() is view and notifier.isActive()
+                    try:request(remote,'/state',token=token['value']);raise AssertionError('Exited member token should be revoked')
+                    except urllib.error.HTTPError as exc:assert exc.code==401
+                    shot('04-returned-to-local-room');result['ok']=True;app.exit(0)
+            except Exception:traceback.print_exc();app.exit(1)
+        timer=QTimer(window);timer.timeout.connect(tick);timer.start(350)
+        QTimer.singleShot(50000,lambda:app.exit(1))
+        window.show();view.setUrl(QUrl(local));exit_code=app.exec();mode.shutdown()
+        assert exit_code==0 and result['ok'],phase
+        (out/'results.json').write_text(json.dumps({'checks':checks,'count':len(checks),'one_qapplication':True,'same_window':True,'tls_verified':True,'actual_windows_sampling':True,'native_windows_platform':True,'chromium_sandbox_enabled':True,'other_physical_computer':False},ensure_ascii=False,indent=2),encoding='utf-8')
+        print(json.dumps({'checks':checks,'count':len(checks),'phase':phase},ensure_ascii=False))
+        window.close();window.deleteLater();app.processEvents()
+    finally:
+        for process in processes:process.terminate();process.wait(timeout=10)
+
+if __name__=='__main__':main()

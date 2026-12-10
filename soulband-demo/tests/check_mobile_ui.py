@@ -16,10 +16,12 @@ ROOT=Path(__file__).resolve().parents[1]
 def main():
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+    with socket.socket() as lan_socket:
+        lan_socket.bind(('0.0.0.0',0));lan_port=lan_socket.getsockname()[1]
     env=os.environ.copy()
     env["SOULBAND_INITIAL_MODE"] = "demo"
     env['SOULBAND_DB']=str(ROOT/'tests'/'.data'/('mobile-ui-'+uuid.uuid4().hex+'.sqlite3'))
-    server=subprocess.Popen([sys.executable,'-m','uvicorn','app:app','--host','127.0.0.1','--port',str(port)],cwd=ROOT,env=env,
+    server=subprocess.Popen([sys.executable,'tests/run_connection_host.py','--port',str(port),'--lan-port',str(lan_port),'--tls-dir',str(Path(env['SOULBAND_DB']).with_suffix('.tls'))],cwd=ROOT,env=env,
                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
     base=f'http://127.0.0.1:{port}'
     errors=[]
@@ -33,10 +35,12 @@ def main():
             page=browser.new_page(viewport={'width':1440,'height':1000})
             page.on('pageerror',lambda error:errors.append(str(error)))
             page.goto(base)
-            page.get_by_role('button',name='演示与设置',exact=True).click()
-            page.get_by_role('button',name='为小林生成手机配对码',exact=True).click()
-            expect(page.locator('.pairing-code')).to_have_text(__import__('re').compile(r'^[A-F0-9]{10}$'))
-            code=page.locator('.pairing-code').inner_text()
+            page.get_by_role('button',name='设备联机',exact=True).click()
+            page.get_by_role('button',name='开启局域网联机',exact=True).click()
+            expect(page.get_by_role('button',name='关闭联机',exact=True)).to_be_visible(timeout=30000)
+            page.get_by_role('button',name='生成配对码',exact=True).click()
+            expect(page.locator('[data-pair-code]')).to_have_text(__import__('re').compile(r'^[A-F0-9]{10}$'))
+            code=page.locator('[data-pair-code]').inner_text()
             checks.append('desktop_pairing_code_ui')
             response=page.request.post(base+'/api/mobile/pair',data={'code':code,'installation_id':str(uuid.uuid4())})
             assert response.ok,response.text()
@@ -48,22 +52,22 @@ def main():
             page.wait_for_function("document.body.innerText.includes('Android 原生 APK')")
             assert page.get_by_label('小林 Android 模拟信号').count()==0
             checks.append('constructed_native_packet_source_and_no_simulation_override')
-            page.get_by_role('button',name='演示与设置',exact=True).click()
+            page.get_by_role('button',name='设备联机',exact=True).click()
             page.once('dialog',lambda dialog:dialog.accept())
-            page.get_by_role('button',name='解除当前成员手机配对',exact=True).click()
-            expect(page.get_by_role('button',name='解除当前成员手机配对',exact=True)).to_be_disabled()
+            page.locator('.connection-member').filter(has_text='小林').get_by_role('button',name='解除',exact=True).click()
+            expect(page.locator('.connection-member').filter(has_text='小林')).to_contain_text('手机 · 未配对')
             assert page.request.get(base+'/api/mobile/inbox',headers=headers).status==401
             checks.append('revoke_ui_invalidates_old_credential')
-            page.get_by_role('button',name='当前身份手机切回模拟',exact=True).click()
+            assert page.request.put(base+'/api/devices/m1/phone',data={'signal':'unknown'}).ok
             page.get_by_role('button',name='寝室概览',exact=True).click()
             expect(page.get_by_label('小林 Android 模拟信号')).to_be_visible()
             checks.append('explicit_phone_return_to_simulation')
             phone=browser.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True)
             phone.goto(base+'/?device=phone')
-            phone.get_by_role('button',name='演示与设置',exact=True).click()
-            expect(phone.get_by_role('button',name='为小林生成手机配对码',exact=True)).to_be_disabled()
+            phone.get_by_role('button',name='设备联机',exact=True).click()
+            expect(phone.get_by_role('button',name='生成配对码',exact=True)).to_be_visible()
             assert phone.evaluate('document.documentElement.scrollWidth<=innerWidth')
-            checks.append('mobile_settings_no_overflow_and_no_host_pair_code_control')
+            checks.append('phone_width_connection_page_no_overflow')
             browser.close()
         assert not errors,errors
         report={'checks':checks,'count':len(checks),'errors':errors,'packets':'constructed API contract data','android_hardware_tested':False}

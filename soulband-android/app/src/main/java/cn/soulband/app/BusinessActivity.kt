@@ -17,6 +17,8 @@ class BusinessActivity : Activity() {
     private var page = "概览"
     private var busy = false
     private var privateReply = ""
+    private var lastMessageFingerprint = ""
+    private var lastMessageKey = ""
     private val owner get() = Store.get(this, "member_id")
     private val purple = Color.rgb(123, 101, 206)
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
@@ -239,10 +241,17 @@ class BusinessActivity : Activity() {
         }
     }
     private fun affairs() {
+        val taskUi = TaskSettingsUi(this, state, owner) { path, body, method -> mutate(path, body, method) }
         button("创建公共任务") { choose("负责人", objects(array("members")).map { it.getString("id") to it.getString("name") }) { who -> form("任务", listOf("内容" to "", "到期日期" to state.getJSONObject("clock").getString("date"), "完成标准" to "")) { mutate("/tasks", json("title" to it[0], "owner" to who, "due" to it[1], "standard" to it[2])) } } }
-        button("按成员顺序排班") { form("轮值", listOf("开始 YYYY-MM-DD" to state.getJSONObject("clock").getString("date"), "天数 1—31" to "7")) { values ->
-            val days = values[1].toIntOrNull(); if (days == null) toast("天数需为整数") else mutate("/tasks/rota", json("start" to values[0], "days" to days, "members" to JSONArray(objects(array("members")).map { it.getString("id") })))
-        } }
+        button("任务设置") { taskUi.manager() }
+        objects(array("task_settings")).forEach { s ->
+            val people = s.getJSONArray("members")
+            val order = (0 until people.length()).joinToString(" → ") { name(people.getString(it)) }
+            val mode = if (s.getString("mode") == "daily") {
+                if (s.getBoolean("enabled")) "每日 08:00 自动添加当天任务" else "每日循环已暂停"
+            } else "按天数排班 · ${s.getInt("days")} 天"
+            note("${s.getString("title")} · $mode\n$order")
+        }
         heading("任务与值日")
         val tasks = objects(array("tasks"))
         tasks.forEach { t ->
@@ -250,6 +259,10 @@ class BusinessActivity : Activity() {
             if (t.getString("owner") == owner) {
                 button("切换完成状态 ${t.getString("id")}") { mutate("/tasks/${t.getString("id")}/toggle") }
                 if (!t.getBoolean("done")) button("申请互换 ${t.getString("id")}") { choose("对方未完成任务", tasks.filter { it.getString("owner") != owner && !it.getBoolean("done") }.map { it.getString("id") to "${name(it.getString("owner"))} · ${it.getString("title")} · ${it.getString("due")}" }) { mutate("/swaps", json("task_id" to t.getString("id"), "other_task_id" to it)) } }
+            }
+            if (t.getString("owner") == owner || t.optString("created_by") == owner) {
+                button("编辑任务 ${t.getString("id")}") { taskUi.editTask(t) }
+                button("删除任务 ${t.getString("id")}") { taskUi.remove(t) }
             }
         }
         objects(array("swaps")).forEach { s -> note("${name(s.getString("requester"))} → ${name(s.getString("target"))} · ${s.getString("status")}"); if (s.getString("target") == owner && s.getString("status") == "pending") {
@@ -278,9 +291,36 @@ class BusinessActivity : Activity() {
         note("原文仅用于本次整理，不保存到业务数据库；模型会收到输入。私密结果不会自动发送。离开页面清除本地显示。")
         if (state.optString("mode") == "external") note("当前使用外部 API：本次表达会发送给宿主选择的服务商。")
         button("整理我的私密表达") { choose("语气", listOf("gentle" to "温和", "friendly" to "友好", "direct" to "直接")) { style ->
-            form("私密表达", listOf("内容" to "")) { values -> execute({ call("/private", json("text" to values[0], "style" to style)) }) { privateReply = it.getString("reply"); render() } }
+            form("我想对舍友说", listOf("发生了什么，对我有什么影响" to "", "想和谁说（可选）" to "", "希望对方怎样配合（可选）" to "", "我的顾虑（可选）" to "")) { values -> execute({ call("/private", json("text" to values[0], "style" to style, "recipient" to values[1], "request" to values[2], "context" to values[3])) }) { privateReply = it.getString("reply"); render() } }
         } }
-        if (privateReply.isNotEmpty()) { note(privateReply); button("本人检查后转为公开诉求") { preview("请确认将公开的内容", privateReply) { mutate("/needs", json("text" to it.take(1500), "visibility" to "public")) } }; button("清除本次私密结果") { privateReply = ""; render() } }
+        if (privateReply.isNotEmpty()) {
+            note(privateReply)
+            button("编辑并发送给舍友") { sendPrivateMessage() }
+            button("本人检查后转为公开诉求") { preview("请确认将公开的内容", privateReply) { mutate("/needs", json("text" to it.take(1500), "visibility" to "public")) } }
+            button("清除本次私密结果") { privateReply = ""; render() }
+        }
+    }
+    private fun sendPrivateMessage() {
+        form("确认要发送的内容", listOf("留言内容（发送后将保存）" to privateReply)) { values ->
+            choose("发送身份", listOf("named" to "署名发送", "anonymous" to "匿名舍友")) { mode ->
+                val people = objects(array("members")).filter { it.getString("id") != owner }
+                val selected = BooleanArray(people.size) { true }
+                AlertDialog.Builder(this).setTitle("选择接收成员")
+                    .setMultiChoiceItems(people.map { it.getString("name") }.toTypedArray(), selected) { _, i, checked -> selected[i] = checked }
+                    .setPositiveButton("预览发送") { _, _ ->
+                        val recipients = people.filterIndexed { i, _ -> selected[i] }
+                        if (recipients.isEmpty()) { preview("未发送", "请至少选择一位接收成员"); return@setPositiveButton }
+                        val payload = json("text" to values[0], "anonymous" to (mode == "anonymous"), "recipients" to JSONArray(recipients.map { it.getString("id") }))
+                        val fingerprint = payload.toString()
+                        if (fingerprint != lastMessageFingerprint) { lastMessageFingerprint = fingerprint; lastMessageKey = java.util.UUID.randomUUID().toString() }
+                        payload.put("request_key", lastMessageKey)
+                        val description = "接收人：${recipients.joinToString { it.getString("name") }}\n身份：${if (mode == "anonymous") "匿名舍友" else "署名"}\n\n${values[0]}\n\n匿名仅对接收者隐藏姓名，宿主管理员仍可能查到记录。只发送以上留言，不附带原始处境和顾虑。"
+                        AlertDialog.Builder(this).setTitle("确认发送留言").setMessage(description)
+                            .setPositiveButton("确认发送") { _, _ -> execute({ call("/messages", payload) }) { result -> preview("发送结果", "已投递给 ${result.getInt("count")} 位舍友；终端接收与已读以实际回执为准。") } }
+                            .setNegativeButton("取消", null).show()
+                    }.setNegativeButton("取消", null).show()
+            }
+        }
     }
     override fun onStop() { privateReply = ""; if (::root.isInitialized && page == "私密表达") render(); super.onStop() }
     override fun onUserInteraction() { super.onUserInteraction(); Store.prefs(this).edit().putLong("own_touch", System.currentTimeMillis()).apply() }

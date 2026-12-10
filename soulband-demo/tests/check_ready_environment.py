@@ -22,7 +22,7 @@ def main():
     elif state["mode"] == "external":
         assert models["provider"] == "external" and state["model"] in models["models"]
     with urllib.request.urlopen(BASE+"/downloads/soulband.apk",timeout=10) as response: downloaded=response.read()
-    apk=ROOT.parent/"output/apk/Soulband-v0.4.0-debug.apk"
+    apk=ROOT.parent/"output/apk/Soulband-v0.5.1-debug.apk"
     assert hashlib.sha256(downloaded).hexdigest()==hashlib.sha256(apk.read_bytes()).hexdigest()
     errors=[]
     with sync_playwright() as pw:

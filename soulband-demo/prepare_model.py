@@ -13,15 +13,17 @@ import urllib.request
 import zipfile
 
 import certifi
+import cache_settings
+import managed_ollama
 
 ROOT = Path(__file__).resolve().parent
 PROJECT_RUNTIME = ROOT.parent / "output" / "runtime" / "ollama"
 LOCAL_APP_DATA = os.environ.get("LOCALAPPDATA") if os.name == "nt" else None
-RUNTIME = Path(LOCAL_APP_DATA) / "Soulband" / "ollama" if LOCAL_APP_DATA else PROJECT_RUNTIME
+RUNTIME = cache_settings.root() / "ollama" if (LOCAL_APP_DATA or cache_settings.preferences().get("directory")) else PROJECT_RUNTIME
 ARCHIVE_NAME = "ollama-windows-amd64.zip"
 RELEASES = "https://github.com/ollama/ollama/releases"
 VERSION = re.compile(r"v\d+\.\d+\.\d+(?:-[\w.\-]+)?", re.ASCII)
-SERVICE = "http://127.0.0.1:11434"
+SERVICE = cache_settings.model_base_url()
 
 
 def open_download(url, timeout=30):
@@ -110,8 +112,15 @@ def install_runtime():
 
 
 def ensure_service():
+    custom = bool(cache_settings.preferences().get("directory"))
+    models = RUNTIME / "models"
+    if custom:
+        managed_ollama.ensure_destination(models)
     try:
-        return request(SERVICE + "/api/tags", timeout=2)
+        available = request(SERVICE + "/api/tags", timeout=2)
+        if custom and not managed_ollama.matches(models):
+            raise RuntimeError("11435 已有非本软件管理的模型服务，无法确认下载目录；未开始下载，请先释放此端口")
+        return available
     except OSError:
         pass
     RUNTIME.mkdir(parents=True, exist_ok=True)
@@ -120,12 +129,15 @@ def ensure_service():
     if not exe.is_file():
         install_runtime()
     environment = os.environ.copy()
-    environment["OLLAMA_HOST"] = "127.0.0.1:11434"
+    environment["OLLAMA_HOST"] = SERVICE.removeprefix("http://")
     old_models = PROJECT_RUNTIME / "models"
     models = RUNTIME / "models"
-    if not models.exists() and (old_models / "manifests").is_dir():
+    if not custom and not models.exists() and (old_models / "manifests").is_dir():
         models = old_models
     environment["OLLAMA_MODELS"] = str(models)
+    if custom:
+        temporary = cache_settings.root() / "tmp"; temporary.mkdir(parents=True, exist_ok=True)
+        environment.update(OLLAMA_TMPDIR=str(temporary), TEMP=str(temporary), TMP=str(temporary))
     log_path = RUNTIME / "server.log"
     with log_path.open("ab") as log:
         log.seek(0, os.SEEK_END)
@@ -133,6 +145,8 @@ def ensure_service():
         process = subprocess.Popen([str(exe), "serve"], cwd=exe.parent, env=environment, stdout=log, stderr=log,
                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     (RUNTIME / "process.json").write_text(json.dumps({"pid": process.pid}), encoding="utf-8")
+    if custom:
+        managed_ollama.remember(process.pid, models)
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         code = process.poll()

@@ -113,7 +113,8 @@ async def models():
         return {"available": False, "models": [], "message": "尚未选择真实模型"}
     try:
         async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
-            response = await client.get(os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/tags")
+            import cache_settings
+            response = await client.get(cache_settings.model_base_url() + "/api/tags")
             response.raise_for_status()
             return {"available": True, "models": [m["name"] for m in response.json()["models"]]}
     except (httpx.HTTPError, KeyError, ValueError):

@@ -47,7 +47,7 @@ def seed() -> dict:
             "mode": "demo" if demo else "unconfigured", "model": "qwen2.5:7b" if demo else "",
             "model_configured": demo, "analysis": None,
             "reminders": [], "feedbacks": [], "negotiations": [], "traces": [],
-            "scheduler": None,
+            "scheduler": None, "task_settings": [],
             "tasks": [{"id": "t1", "title": "清运垃圾与清理公共地面", "owner": "m1", "due": "今天", "done": False},
                       {"id": "t2", "title": "核对本周公共用品清单", "owner": "m3", "due": "明天", "done": False}],
             "bills": []}
@@ -92,6 +92,7 @@ def connection():
         with conn:
             conn.execute("CREATE TABLE IF NOT EXISTS app_state (id INTEGER PRIMARY KEY CHECK (id=1), value TEXT NOT NULL)")
             conn.execute("CREATE TABLE IF NOT EXISTS private_needs (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, text TEXT NOT NULL, created REAL NOT NULL)")
+            conn.execute("CREATE TABLE IF NOT EXISTS message_senders (id TEXT PRIMARY KEY, sender TEXT NOT NULL, request_key TEXT NOT NULL, payload_hash TEXT NOT NULL, created REAL NOT NULL, UNIQUE(sender,request_key))")
             yield conn
     finally:
         conn.close()
@@ -107,6 +108,7 @@ def _load(conn) -> dict:
     ended = expire_due(value)
     dirty = bool(ended)
     value.setdefault("scheduler", None)
+    value.setdefault("task_settings", [])
     moved = [d for d in value.get("demands", []) if d.get("visibility") == "private"]
     if moved:
         for demand in moved:
@@ -135,9 +137,14 @@ def mutate(fn, bump=True):
     must reach disk without a new revision, otherwise every client poll sees a
     "changed" state and rebuilds the whole page (which also swallows clicks).
     """
+    return transact(lambda state, conn: fn(state), bump)
+
+
+def transact(fn, bump=True):
+    """Atomically change shared state and private tables without leaking their rows."""
     with LOCK, connection() as conn:
         state = _load(conn)
-        result = fn(state)
+        result = fn(state, conn)
         if bump() if callable(bump) else bump:
             state["revision"] += 1
         conn.execute("UPDATE app_state SET value=? WHERE id=1", (json.dumps(state, ensure_ascii=False),))

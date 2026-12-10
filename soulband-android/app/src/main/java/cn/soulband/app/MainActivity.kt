@@ -76,7 +76,7 @@ class MainActivity : Activity() {
         }
         root.addView(text("SOULBAND · ANDROID", 11f, purple))
         root.addView(text("宿伴，随身的一点默契。", 27f, Color.rgb(58, 48, 78)).apply { setTypeface(null, Typeface.BOLD) })
-        root.addView(text("原生业务与采集测试版 v0.4\n在你授权后，只传达必要的设备状态。"))
+        root.addView(text("原生业务与采集测试版 v0.5\n在你授权后，只传达必要的设备状态。"))
         val business = card("寝室业务")
         button(business, "进入公约、协商与公共事务") {
             if (Store.get(this, "token").isBlank()) toast("请先用电脑提供的配对码绑定本人身份")
@@ -113,6 +113,10 @@ class MainActivity : Activity() {
             if (Store.get(this, "token").isBlank()) toast("请先连接并配对")
             else runCatching { startForegroundService(Intent(this, CollectorService::class.java)) }.onFailure { toast(it.message ?: "无法启动采集服务") }
         }
+        button(collection, "仅接收留言与提醒（不采集）", true) {
+            if (Store.get(this, "token").isBlank()) toast("请先连接并配对")
+            else runCatching { startForegroundService(Intent(this, CollectorService::class.java).putExtra("notifications_only", true)) }.onFailure { toast(it.message ?: "无法启动接收服务") }
+        }
         button(collection, "暂停采集", true) {
             val stopped = stopService(Intent(this, CollectorService::class.java))
             if (!stopped) Store.put(this, "running", "false")
@@ -121,8 +125,8 @@ class MainActivity : Activity() {
         }
         collection.addView(text("后台定时会受系统省电与网络影响，不能保证屏幕关闭时每次即时上报。最近上报时间可供检查。", 12f))
 
-        val messages = card("04  给我的公约提醒")
-        messages.addView(text("仅接收发给已绑定成员且目标包含手机的提醒；请在电脑端将通知偏好设为“手机”或“两端”。"))
+        val messages = card("04  我的留言与公约提醒")
+        messages.addView(text("接收本人的成员留言与公约提醒。成员留言会投递两端；公约提醒受通知偏好控制。可开启仅接收模式，无需采集手机状态。"))
         button(messages, "刷新我的提醒", true) { loadInbox() }
         inbox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         messages.addView(inbox)

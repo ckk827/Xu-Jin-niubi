@@ -20,6 +20,9 @@ import storage as db
 class DemoTests(unittest.TestCase):
     def setUp(self):
         db.DB_PATH = Path(__file__).parent / ".data" / (uuid.uuid4().hex + ".sqlite3")
+        cache_env = patch.dict("os.environ", {"SOULBAND_CACHE_CONFIG": str(db.DB_PATH.with_suffix(".cache.json"))})
+        cache_env.start()
+        self.addCleanup(cache_env.stop)
         db.mutate(lambda state: state.update(mode="demo", model="qwen2.5:7b", model_configured=True))
         app.runtime.update(busy=False, error=None, last_signature=None)
         self.client = TestClient(app.app)

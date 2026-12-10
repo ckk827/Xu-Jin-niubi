@@ -30,6 +30,7 @@
 - 原生采集与模型模式独立；手机接口契约测试不能冒充真机测试。
 - 宿主本机可切换演示身份；局域网成员通过配对凭据固定身份，不能信任调用者传入的成员编号。尚未配置密码账号、找回和公网 TLS。
 - Windows 宿主只采集所在会话；成员电脑须运行已配对客户端。每人一个电脑摘要槽，不能声称已做多台物理电脑实测。
+- 同窗口加入入口：`member_mode.py` 通过 `peer_desktop.create_member_widget` 复用成员端；保持单个 QApplication，不另启客户端进程。主持联机或宿主采集开启时先在软件内关闭，返回本机须暂停成员采集并退出会话。旧独立 CLI 保持兼容。
 - 模型优化为活动与提醒两阶段；探索集已见过，不是独立盲测。程序拦截不能算成模型原始输出正确。
 
 ## 维护入口
@@ -37,6 +38,15 @@
 - 服务端成员查找：`soulband-demo/members.py`；保留各接口原有错误提示。
 - 授权入口：`soulband-demo/access.py`；业务补全：`business.py`；Windows 成员设备：`pc_api.py`、`peer_desktop.py`。
 - 服务端默认策略参数：`soulband-demo/policy.py`。Windows 与 Android 过期时间不同；不要将窗口配置合并成同一个运行值。
+- 缓存偏好：`soulband-demo/cache_settings.py`；软件管理的 Ollama 服务使用 11435，目录切换只允许停止 `managed_ollama.py` 按进程身份确认的自有服务，不动 11434，不自动迁移或删除旧缓存。缓存配置不能暴露给成员端；测试用 `SOULBAND_CACHE_CONFIG` 隔离。
+- 本机运行环境迁移：`docs/RUNTIME-MIGRATION.md`；本机 `.soulband-runtime.json` 指向 D 盘运行目录，显式 `SOULBAND_CACHE_CONFIG` 仍优先。不要把本机绝对路径配置提交 Git，或删除共享 Python、其他 AVD 与签名文件。
+- 私密沟通 `engine.private_reply` 输出“我对舍友说”的第一人称话术；公开异议使用独立 `opinion_preview`，不能把给用户的生活建议当作沟通话术。
+- 成员留言：`room_messages.py`、`static/messages.js`、`docs/MESSAGES.md`；匿名作者关联仅存独立表，不进共享状态。留言与自动公约提醒分开，不送入模型提醒上下文，不占静音次数；只在本人明确确认发送后投递。
+- 网页公共任务、轮值、互换及其审批统一在“公共事务”；`workflows.js` 复用操作函数，不能据文件名把表单重新放回“协商与工具”。
+- 任务设置统一在 `task_settings.py`、`static/tasks.js`、Android `TaskSettingsUi.kt`；生成日期与任务须同事务保存，删除单次任务不得触发重建。规则及验证入口见 `docs/TASK-SETTINGS.md`。
+- 下拉列表必须挂在当前打开的 dialog 内，不能挂 body 后被模态层挡住；后台重绘须避开弹窗及输入。`tests/check_task_pointer_ui.py` 用真实鼠标选择和后台写入验证，`tests/check_task_dropdown_qt.py` 验证 Qt 鼠标，不能仅用 select_option 冒充点击验收。
+- 页面数据更新统一通过 `static/dom_patch.js` 保留现有节点，不得回退为整体替换应用 innerHTML。`tests/check_demand_stability_ui.py` 在连续真实数据更新后检查节点、焦点和输入；同一操作的同意/拒绝等按钮必须用完整操作参数区分节点。
+- 软件内联机：`connection_api.py`、`static/connection.js`；HTTPS 为同应用额外监听且关闭 lifespan，不得另起同库业务宿主。管理接口仅宿主本机，使用现有 CA、禁用代理头信任；测试用独立数据库、CA 和端口，见 `docs/DEVICE-CONNECTION.md`。
 - Android 端采样节奏与服务端配对返回值需一起检查；v0.4 已重建 APK，未更改协议采样数值。
 - HTTPS：`docs/HTTPS.md`、`soulband-demo/prepare_tls.py`；私钥只留宿主，双端仅打包公有 CA。更换 CA 必须重建两个客户端，不能关闭证书校验。
 - SQLite：`soulband-demo/data/soulband.sqlite3`。测试必须使用独立数据库，不重置正常数据。

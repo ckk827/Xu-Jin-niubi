@@ -6,12 +6,8 @@ function modelPanel(firstRun=false){
   const same=mode===ui.state.mode;
   const local=mode==='ollama', external=mode==='external';
   const name=same?ui.state.model:local?'qwen2.5:7b':'';
-  return `<section class="card panel model-panel"><div class="panel-title">${icon('spark',17)}模型连接</div>
-    <p class="panel-sub">选择本地运行或外部 API。外部 API 不会下载 Ollama 或 Qwen；调用失败会报告错误。</p>
-    <div class="model-source-choices" role="group" aria-label="选择模型来源">
-      <button type="button" data-model-source="ollama" aria-pressed="${local}">${icon('pc',22)}<strong>本地大模型</strong><small>在本机运行 Ollama + Qwen，保存后才下载</small></button>
-      <button type="button" data-model-source="external" aria-pressed="${external}">${icon('shield',22)}<strong>外部大模型 API</strong><small>填写 API 地址、模型名称和密钥，无需下载模型</small></button>
-    </div>
+  return `<section class="card panel model-panel">
+
     <form id="settings-form" autocomplete="off"><div class="field"><label for="model-mode">模型来源</label><select id="model-mode" required>
       <option value="" disabled ${!mode?'selected':''}>请选择模型来源</option>
       <option value="ollama" ${local?'selected':''}>本地大模型 · Ollama + Qwen</option>
@@ -27,18 +23,18 @@ function modelPanel(firstRun=false){
     <div class="model-actions"><button class="btn small" type="submit" ${!mode?'disabled':''}>${local?'保存并准备本地模型':'保存模型连接'}</button>
       ${local||external?'<button class="btn small secondary" type="button" data-model-test>测试连接</button>':''}
       ${local&&ui.state.mode==='ollama'?'<button class="btn small secondary" type="button" data-model-prepare>准备 / 重试本地模型</button>':''}</div></form>
-    <div id="model-setup-progress" aria-live="polite">${modelSetupProgress()}</div></section>`;
+    ${cachePanel()}<div id="model-setup-progress" aria-live="polite">${modelSetupProgress()}</div></section>`;
 }
 
 function modelLabel(){return ({demo:'演示模式 · 模拟推断',ollama:'Ollama · 真实调用',external:'外部 API · 真实调用',unconfigured:'尚未选择模型'})[ui.state.mode]||'尚未选择模型';}
 
 function modelsPage(){
-  return heading('模型来源与连接','随时选择本地大模型或外部 API，保存后生效。')+modelPanel();
+  return heading('模型连接','随时选择本地大模型或外部 API，保存后生效。')+modelPanel();
 }
 
 function modelSetupPage(){
   if(!ui.state.identity?.local_demo)return `<main class="model-onboarding"><h1>等待宿主配置模型</h1><p class="panel-sub">请在宿主电脑选择本地模型或外部 API。</p></main>`;
-  return `<main class="model-onboarding"><h1>选择你的大模型</h1><p class="panel-sub">先选择模型来源，再开始使用宿伴。此时不会自动下载任何模型。</p>${modelPanel(true)}</main>`;
+  return `<main class="model-onboarding"><h1>选择你的大模型</h1>${modelPanel(true)}${button('设备联机','to-connection','secondary')}</main>`;
 }
 
 function modelSetupProgress(){
@@ -64,6 +60,7 @@ document.addEventListener('submit',event=>{
   const payload=modelFormPayload();
   ui.page='models';
   act(async()=>{
+    if(payload.mode==='ollama'&&!ui.state.cache_settings?.managed){ui.state.cache_settings=await api('/cache/settings','PUT',{directory:ui.state.cache_settings.directory});}
     await api('/settings','PUT',payload);
     const input=document.getElementById('model-api-key');if(input)input.value='';
     if(payload.mode==='ollama')ui.localSetup=await api('/settings/local-setup','POST');
@@ -96,3 +93,28 @@ setInterval(async()=>{
     const progress=document.getElementById('model-setup-progress');if(progress)progress.innerHTML=modelSetupProgress();
   }catch{/* Connection errors are reported by the main room poller. */}
 },1500);
+
+
+function cachePanel(){
+  const c=ui.state.cache_settings;if(!c)return '';
+  return `<section class="panel-tip cache-panel"><strong>软件缓存目录</strong><p>用于模型、运行包和网页缓存。</p>
+  <form id="cache-form"><div class="field"><label for="cache-directory">缓存根目录</label><input id="cache-directory" required value="${esc(ui.cacheDraft??c.directory)}" placeholder="例如 D:\SoulbandCache"></div>
+  <div class="model-actions"><button class="btn small secondary" type="submit">保存缓存目录</button>${window.qt?.webChannelTransport?'<button class="btn small secondary" type="button" data-cache-browse>选择文件夹</button>':''}</div></form>
+  <p class="fineprint">更改后需重新准备本地模型并重启桌面；旧文件不自动迁移或删除。</p></section>`;
+}
+document.addEventListener('input',event=>{if(event.target.id==='cache-directory')ui.cacheDraft=event.target.value;});
+document.addEventListener('submit',event=>{
+  if(event.target.id!=='cache-form')return;
+  event.preventDefault();event.stopImmediatePropagation();
+  const directory=document.getElementById('cache-directory').value;
+  act(async()=>{ui.state.cache_settings=await api('/cache/settings','PUT',{directory});ui.cacheDraft=null;ui.localSetup=null;},'缓存目录已保存。模型请重新准备，桌面网页缓存重启生效；旧文件保留原位。');
+});
+document.addEventListener('click',async event=>{
+  if(!event.target.closest('[data-cache-browse]'))return;
+  event.preventDefault();
+  try{
+    if(!window.QWebChannel)throw new Error('Qt bridge unavailable');
+    const channel=await new Promise(resolve=>new QWebChannel(qt.webChannelTransport,resolve));
+    channel.objects.cacheChooser.choose(path=>{if(path){ui.cacheDraft=path;document.getElementById('cache-directory').value=path;}});
+  }catch{toast('文件夹选择不可用，请在输入框填写完整路径。');}
+});

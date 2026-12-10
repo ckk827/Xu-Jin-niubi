@@ -20,5 +20,7 @@ class DesktopRuntimeTests(unittest.TestCase):
                                  "-File", str(ROOT / "tests/check_desktop_runtime.ps1"), "-Folder", str(folder)],
                                 capture_output=True, text=True, timeout=40, env=environment,
                                 creationflags=subprocess.CREATE_NO_WINDOW)
+        if result.returncode and "Could not label disposable fixture." in result.stderr:
+            self.skipTest("Windows refused creation of the disposable Low-integrity fixture; runtime repair was not exercised")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Desktop integrity fixtures passed: 7", result.stdout)

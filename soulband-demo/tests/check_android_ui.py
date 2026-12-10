@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 ADB = Path("D:/SoulbandBuild/android-sdk/platform-tools/adb.exe")
 DEVICE = "emulator-5556"
-OUT = ROOT.parent / "output/release-2026-11-08/android-ui"
+OUT = ROOT.parent / "output/messages-2026-12-09/android-ui"
 
 
 def adb(*args):
@@ -50,7 +50,10 @@ def find(text, scroll=False):
     raise AssertionError("Native UI text not found: "+text)
 
 
-def click(text, scroll=False):tap_node(find(text,scroll));time.sleep(.4)
+def click(text, scroll=False):
+    # Prefer the actual button: a title such as “确认要发送的内容” also contains “确认”.
+    exact=next((n for n in nodes() if n.attrib.get("text")==text and n.attrib.get("clickable")=="true"),None)
+    tap_node(exact if exact is not None else find(text,scroll));time.sleep(.4)
 
 
 def enter(index,text):
@@ -72,9 +75,9 @@ def page(name):
 def main():
     OUT.mkdir(parents=True,exist_ok=True)
     assert adb("shell","getprop","sys.boot_completed").strip()=="1","Start Soulband_API35 emulator first"
-    apk=ROOT.parent/"output/apk/Soulband-v0.4.0-debug.apk"
+    apk=ROOT.parent/"output/apk/Soulband-v0.5.1-debug.apk"
     import shutil
-    staged = Path("D:/SoulbandBuild/qa/Soulband-v0.4.0-debug.apk")
+    staged = Path("D:/SoulbandBuild/qa/Soulband-v0.5.1-debug.apk")
     staged.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(apk, staged)
     assert "Success" in adb("install","-r",str(staged))
     with socket.socket() as s:s.bind(("127.0.0.1",0));port=s.getsockname()[1]
@@ -111,58 +114,86 @@ def main():
             except AssertionError:time.sleep(1)
         else:raise AssertionError("Pairing did not finish")
         shot("01-native-pairing")
-        adb("shell", "appops", "set", "cn.soulband.app", "GET_USAGE_STATS", "allow")
         adb("shell", "pm", "grant", "cn.soulband.app", "android.permission.POST_NOTIFICATIONS")
-        click("开始采集并接收提醒", True)
-        for _ in range(20):
-            phone=request("/state")["members"][0]["devices"][1]
-            if phone.get("source")=="android_live" and phone.get("expires_at",0)>time.time():break
-            time.sleep(1)
-        else:raise AssertionError("Native service did not upload a fresh sample")
-        assert phone.get("usage_access"),phone
-        shot("02-native-service-sampling")
-        def put(path,data):
-            with urllib.request.urlopen(urllib.request.Request(base+"/api"+path,method="PUT",data=json.dumps(data).encode(),headers={"Content-Type":"application/json","X-Member-Id":"m1"}),timeout=10,context=context) as r:return json.load(r)
-        put("/notification-preference",{"strategy":"all"})
-        for _ in range(4):
-            adb("shell","input","swipe","500","400","500","2100","250")
-        click("进入公约、协商与公共事务")
-        find("小林的寝室");shot("02-native-overview")
-        page("诉求与公约")
-        click("综合公开需求生成公约草案",True)
-        time.sleep(1)
-        click("本人确认此版本",True)
-        proposal=request("/state")["proposals"][-1]
-        for who in ("m2","m3","m4"):request(f"/proposals/{proposal['id']}/approve",{},who)
+        click("仅接收留言与提醒（不采集）", True)
+        request("/messages", {"text":"我想和大家商量一下访客安排。", "recipients":["m1"], "anonymous":True, "request_key":uuid.uuid4().hex}, "m2")
         for _ in range(40):
-            reminders=request("/state")["reminders"]
-            if any(r.get("delivered",{}).get("phone") for r in reminders):break
+            items=request("/state")["reminders"]
+            if any(r.get("kind")=="peer_message" and r.get("delivered",{}).get("phone") for r in items):break
             time.sleep(1)
-        else:raise AssertionError("Native collector did not receive and acknowledge a reminder")
+        else:raise AssertionError("Notification-only service did not acknowledge the peer message")
+        phone=request("/state")["members"][0]["devices"][1]
+        assert phone.get("signal")=="unknown",phone
         notifications=adb("shell","dumpsys","notification","--noredact")
-        assert any("cn.soulband.app" in line and "soulband-" in line for line in notifications.splitlines()),"Native notification record missing"
-        checks.append("native_reminder_receipt_and_system_notification")
-        adb("shell","input","swipe","500","450","500","2100","250")
-        click("刷新共享记录")
-        shot("03-native-covenant")
-        page("公共事务")
-        click("创建公共任务")
-        click("小林")
-        enter(0,"native task")
-        # The default date is retained; only title and standard are edited.
-        enter(2,"clean floor")
-        click("确认")
-        time.sleep(1)
-        assert any(t["title"]=="native task" for t in request("/state")["tasks"])
-        shot("04-native-task-created")
-        page("临时安排");find("全员批准后");shot("05-native-adjustments")
-        page("反馈协商");find("其他异议");shot("06-native-feedback")
-        page("模型助手");click("查询公约 / 值日 / 费用")
-        enter(0,"tasks")
-        click("确认");time.sleep(1)
-        find("工具结果");shot("07-native-tool")
+        assert "舍友留言" in notifications, "Peer notification title was not displayed by Android"
+        shot("01b-native-message-without-sampling")
+        checks.append("peer_notification_does_not_require_device_collection")
+        messages_only=os.getenv("SOULBAND_ANDROID_MESSAGES_ONLY")=="1"
+        if messages_only:
+            for _ in range(4):adb("shell","input","swipe","500","400","500","2100","250")
+            click("进入公约、协商与公共事务")
+            page("私密表达");find("原文仅用于本次整理");shot("08-native-private")
+        else:
+            adb("shell", "appops", "set", "cn.soulband.app", "GET_USAGE_STATS", "allow")
+            adb("shell", "pm", "grant", "cn.soulband.app", "android.permission.POST_NOTIFICATIONS")
+            click("开始采集并接收提醒", True)
+            for _ in range(20):
+                phone=request("/state")["members"][0]["devices"][1]
+                if phone.get("source")=="android_live" and phone.get("expires_at",0)>time.time():break
+                time.sleep(1)
+            else:raise AssertionError("Native service did not upload a fresh sample")
+            assert phone.get("usage_access"),phone
+            shot("02-native-service-sampling")
+            def put(path,data):
+                with urllib.request.urlopen(urllib.request.Request(base+"/api"+path,method="PUT",data=json.dumps(data).encode(),headers={"Content-Type":"application/json","X-Member-Id":"m1"}),timeout=10,context=context) as r:return json.load(r)
+            put("/notification-preference",{"strategy":"all"})
+            for _ in range(4):
+                adb("shell","input","swipe","500","400","500","2100","250")
+            click("进入公约、协商与公共事务")
+            find("小林的寝室");shot("02-native-overview")
+            page("诉求与公约")
+            click("综合公开需求生成公约草案",True)
+            time.sleep(1)
+            click("本人确认此版本",True)
+            proposal=request("/state")["proposals"][-1]
+            for who in ("m2","m3","m4"):request(f"/proposals/{proposal['id']}/approve",{},who)
+            for _ in range(40):
+                reminders=request("/state")["reminders"]
+                if any(r.get("kind")!="peer_message" and r.get("delivered",{}).get("phone") for r in reminders):break
+                time.sleep(1)
+            else:raise AssertionError("Native collector did not receive and acknowledge a reminder")
+            notifications=adb("shell","dumpsys","notification","--noredact")
+            assert any("cn.soulband.app" in line and "soulband-" in line for line in notifications.splitlines()),"Native notification record missing"
+            checks.append("native_reminder_receipt_and_system_notification")
+            adb("shell","input","swipe","500","450","500","2100","250")
+            click("刷新共享记录")
+            shot("03-native-covenant")
+            page("公共事务")
+            click("创建公共任务")
+            click("小林")
+            enter(0,"native task")
+            # The default date is retained; only title and standard are edited.
+            enter(2,"clean floor")
+            click("确认")
+            time.sleep(1)
+            assert any(t["title"]=="native task" for t in request("/state")["tasks"])
+            shot("04-native-task-created")
+            page("临时安排");find("全员批准后");shot("05-native-adjustments")
+            page("反馈协商");find("其他异议");shot("06-native-feedback")
+            page("模型助手");click("查询公约 / 值日 / 费用")
+            enter(0,"tasks")
+            click("确认");time.sleep(1)
+            find("工具结果");shot("07-native-tool")
+            click("知道了")
+            page("私密表达");find("原文仅用于本次整理");shot("08-native-private")
+        click("整理我的私密表达");click("温和")
+        enter(0,"Roommate singing disturbs my sleep");click("确认");time.sleep(1)
+        click("编辑并发送给舍友");click("确认");click("匿名舍友")
+        click("预览发送");shot("09-native-message-confirmation")
+        click("确认发送");time.sleep(1);find("发送结果")
+        assert any(r.get("kind")=="peer_message" and r.get("anonymous") for r in request("/state",who="m3")["reminders"])
+        checks.append("native_explicit_anonymous_send_to_other_members")
         click("知道了")
-        page("私密表达");find("原文仅用于本次整理");shot("08-native-private")
         adb("shell","input","keyevent","4")
         click("暂停采集", True)
         for _ in range(15):
@@ -173,7 +204,7 @@ def main():
         checks.append("native_pause_invalidates_sample")
         crashes=adb("logcat","-b","crash","-d")
         assert "cn.soulband.app" not in crashes,crashes
-        result={"device":DEVICE,"android_api":35,"hardware_phone":False,"transport":scheme,"checks":checks,"count":len(checks),"crashes":False}
+        result={"device":DEVICE,"android_api":35,"hardware_phone":False,"transport":scheme,"messages_only":messages_only,"checks":checks,"count":len(checks),"crashes":False}
         (OUT/"results.json").write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
         print(json.dumps(result,ensure_ascii=False,indent=2))
     finally:

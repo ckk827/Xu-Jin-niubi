@@ -1,7 +1,8 @@
 function Test-SoulbandHostInvocation {
-    param($Process, [int]$Port)
+    param($Process, [int]$Port, [string]$Launcher = '')
     if (-not $Process -or -not $Process.CommandLine -or -not $Process.ExecutablePath) { return $false }
     $hostExecutable = [regex]::Escape($Process.ExecutablePath)
+    if ($Launcher) { $hostExecutable = '(?:' + $hostExecutable + '|' + [regex]::Escape($Launcher) + ')' }
     $hostModulePattern = '^\s*"?' + $hostExecutable + '"?\s+-m\s+uvicorn\s+app:app(?=\s|$)'
     $hostPortPattern = '(?:^|\s)--port(?:\s+|=)(?:"' + $Port + '"|' + $Port + ')(?=\s|$)'
     return ($Process.CommandLine -match $hostModulePattern -and $Process.CommandLine -match $hostPortPattern)
@@ -16,7 +17,7 @@ function Stop-SoulbandHost {
     foreach ($hostPid in @($hostEndpoints.OwningProcess | Select-Object -Unique)) {
         $hostProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $hostPid"
         $hostOwned = $false
-        if (Test-SoulbandHostInvocation -Process $hostProcess -Port $Port) {
+        if (Test-SoulbandHostInvocation -Process $hostProcess -Port $Port -Launcher $hostPythonPath) {
             $hostOwned = [string]::Equals($hostProcess.ExecutablePath, $hostPythonPath, [StringComparison]::OrdinalIgnoreCase)
             if (-not $hostOwned -and $hostProcess.ParentProcessId -gt 0) {
                 # A Windows venv launcher delegates to its base Python (e.g. Anaconda).
@@ -27,7 +28,7 @@ function Stop-SoulbandHost {
                     [string]::Equals($hostParent.ExecutablePath, $hostPythonPath, [StringComparison]::OrdinalIgnoreCase) -and
                     $hostParent.CreationDate -and $hostProcess.CreationDate -and
                     $hostParent.CreationDate -le $hostProcess.CreationDate -and
-                    (Test-SoulbandHostInvocation -Process $hostParent -Port $Port))
+                    (Test-SoulbandHostInvocation -Process $hostParent -Port $Port -Launcher $hostPythonPath))
             }
         }
         if (-not $hostOwned) {
