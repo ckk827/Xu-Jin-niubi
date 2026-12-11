@@ -6,7 +6,7 @@ import ssl
 from pathlib import Path
 import httpx
 import lan_trust
-from sensing import WindowsSampler, VERSION
+from sensing import POLL_SECONDS, WindowsSampler, VERSION
 from qt_runtime import prepare_qt_runtime
 
 CA_FILE = Path(__file__).resolve().parent / "soulband-ca.crt"
@@ -86,7 +86,8 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     configure_web();layout.addWidget(web, 1)
     if embedded:web.hide()
     pix = QPixmap(32, 32); pix.fill(QColor("#7b65ce")); tray = QSystemTrayIcon(QIcon(pix), window); tray.setToolTip("宿伴 · 成员提醒"); tray.show()
-    account = {}; active = {"job": None,"address":None}; seen = set(); trust = {"base":None,"pem":None,"bases":[]}; incoming = {'invite':None}; diagnostics={}
+    account = {}; active = {"job": None, "address": None, "sample_requested": False}; seen = set(); trust = {"base":None,"pem":None,"bases":[]}; incoming = {'invite':None}; diagnostics={}
+    closing = {"value": False}
     def paste_invitation():
         value=app.clipboard().text().strip()
         try:invite=lan_trust.parse(value)
@@ -139,6 +140,8 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         def finish():
             active["job"] = None; worker.deleteLater()
             if not account:connect.setEnabled(True)
+            if active["sample_requested"] and not closing["value"]:
+                QTimer.singleShot(0, tick)
         worker.finished.connect(finish); worker.start()
 
     def request(path, body=None, method=None):
@@ -197,23 +200,26 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         confirm_certificate = invite and (trust['base'] != base or trust['pem'] != invite['ca'])
         if invite and (confirm_certificate or invite.get('code')):
             dialog=QMessageBox(window);dialog.setObjectName('trust-host-dialog')
-            sampling_option = None
+            sampling_button = None
             dialog.setWindowTitle('确认加入寝室');dialog.setTextFormat(Qt.TextFormat.PlainText)
             fingerprint=invite['ca_sha256'].upper()
             fingerprint=' '.join(fingerprint[i:i+8] for i in range(0,len(fingerprint),8))
             if invite.get('code'):
-                dialog.setText('加入这个宿主的寝室？\n'+base+'\n\n请确认邀请来自你的舍友。软件会自动完成证书配置和成员配对，不修改系统证书。')
+                dialog.setText('加入这个宿主的寝室？\n'+base+'\n\n请确认邀请来自你的舍友。开启采集后，寝室成员可在概览看到这台电脑的输入空闲和锁屏状态。')
                 dialog.setDetailedText('证书 SHA-256：\n'+fingerprint)
-                sampling_option = QCheckBox('加入后采集这台电脑状态', dialog)
-                dialog.setCheckBox(sampling_option)
             else:dialog.setText('宿主：'+base+'\n\n证书 SHA-256：\n'+fingerprint+'\n\n请与宿主“设备联机”页面的指纹核对。只在本次连接中信任此证书，不修改系统证书。')
             dialog.setStandardButtons(QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.Cancel)
+            join_button = dialog.button(QMessageBox.StandardButton.Yes)
             dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
-            dialog.button(QMessageBox.StandardButton.Yes).setText('加入寝室' if invite.get('code') else '核对一致，继续')
+            join_button.setText('仅加入' if invite.get('code') else '核对一致，继续')
+            if invite.get('code'):
+                sampling_button = dialog.addButton('加入并开启电脑采集', QMessageBox.ButtonRole.AcceptRole)
             dialog.button(QMessageBox.StandardButton.Cancel).setText('取消')
-            if dialog.exec()!=QMessageBox.StandardButton.Yes:return
-            if sampling_option is not None:
-                collect_on_join = sampling_option.isChecked()
+            dialog.exec()
+            selected_button = dialog.clickedButton()
+            collect_on_join = sampling_button is not None and selected_button is sampling_button
+            if selected_button is not join_button and not collect_on_join:
+                return
             if confirm_certificate:
                 configure_web(invite['ca']);trust.update(base=base,pem=invite['ca'],bases=invite.get('addresses',[base]))
         candidates=invite.get('addresses',[base]) if invite else [base]
@@ -243,20 +249,29 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     connect.clicked.connect(pair)
 
     def tick():
-        if not account or active["job"]: return
+        if closing["value"] or not account or active["job"]: return
+        active["sample_requested"] = False
         sensing_enabled = collect.isChecked()
         def perform():
             if sensing_enabled:
+                try:
+                    sample = WindowsSampler().sample()
+                except OSError as exc:
+                    raise RuntimeError(f"读取这台电脑状态失败：{exc}") from exc
                 account["sequence"] += 1
-                sample = WindowsSampler().sample()
-                request("/pc/heartbeat", {**sample, "sequence": account["sequence"], "sampled_at": time.time()})
                 account["was_collecting"] = True
-            elif account.pop("was_collecting", False):
+                result = request("/pc/heartbeat", {**sample, "sequence": account["sequence"], "sampled_at": time.time()})
+                if not result.get("accepted"):
+                    raise RuntimeError("宿主未接收本次采样，正在等待下一次采样")
+            elif account.get("was_collecting"):
                 account["sequence"] += 1
                 request("/pc/pause", {"sequence": account["sequence"]})
+                account.pop("was_collecting", None)
             return request("/state")
         def received(state):
-            status.setText("已连接 · " + account["member_name"] + (" · 本机采集中" if sensing_enabled else " · 本机采集已关闭"))
+            copy_error.hide()
+            if collect.isChecked() == sensing_enabled:
+                status.setText("已连接 · " + account["member_name"] + (" · 宿主已收到这台电脑的采样" if sensing_enabled else " · 本机采集已关闭"))
             for reminder in state["reminders"]:
                 if "pc" not in reminder["devices"] or reminder["read"] or reminder["id"] in seen: continue
                 seen.add(reminder["id"])
@@ -266,7 +281,16 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
                     try: client.post(account["base"] + "/api/reminders/" + reminder["id"] + "/delivered", json={"device": "pc"}, headers={"Authorization": "Bearer " + account["token"]})
                     except httpx.HTTPError: pass
         run(perform, received)
-    timer = QTimer(window); timer.timeout.connect(tick); timer.start(3000)
+
+    def collection_changed(enabled):
+        if not account or closing["value"]:
+            return
+        status.setText("已连接 · " + account["member_name"] + (" · 正在上报这台电脑的采样" if enabled else " · 正在暂停这台电脑的采集"))
+        active["sample_requested"] = True
+        tick()
+
+    collect.toggled.connect(collection_changed)
+    timer = QTimer(window); timer.timeout.connect(tick); timer.start(POLL_SECONDS * 1000)
     tray.activated.connect(lambda _: window.window().showNormal())
     if args.smoke_test:
         allow.setChecked(True); code.setText(args.code); collect.setChecked(True)
@@ -281,7 +305,6 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
             web.page().runJavaScript("typeof ui !== 'undefined' && ui.state ? ui.state.identity.member_id : ''", verify)
         QTimer.singleShot(15000, capture)
         QTimer.singleShot(30000, lambda: app.exit(1))
-    closing = {"value": False}
     def shutdown():
         if closing["value"]: return
         closing["value"] = True

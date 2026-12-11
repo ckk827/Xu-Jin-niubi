@@ -13,7 +13,7 @@ def main():
     quick='--quick-join' in sys.argv
     sample_on_join=quick and '--sample-on-join' in sys.argv
     folder=ROOT/'tests/.data'/('embedded-'+uuid.uuid4().hex);folder.mkdir(parents=True)
-    out=folder/'artifacts' if sample_on_join else ROOT.parent/('output/quick-join-2026-12-10/native' if quick else 'output/connection-trust-2026-12-10/native')
+    out=folder/'artifacts'
     out.mkdir(parents=True,exist_ok=True)
     prepare_tls.prepare(folder/'tls')
     prepare_tls.prepare(folder/'member-tls')
@@ -23,7 +23,7 @@ def main():
     context=ssl.create_default_context(cafile=str(folder/'tls/soulband-ca.crt'))
     def request(base,path,data=None,token=None,method=None):
         req=urllib.request.Request(base+'/api'+path,data=None if data is None else json.dumps(data).encode(),method=method,headers={'Content-Type':'application/json',**({'Authorization':'Bearer '+token} if token else {})})
-        with urllib.request.urlopen(req,context=context if base==remote else None,timeout=5) as response:return json.load(response)
+        with urllib.request.urlopen(req,context=context if base==remote else None,timeout=15 if path=='/connection/start' else 5) as response:return json.load(response)
     processes=[]
     for port,name,secure in [(local_port,'local',False),(remote_port,'remote',True)]:
         env={**os.environ,'SOULBAND_INITIAL_MODE':'demo','SOULBAND_DB':str(folder/(name+'.sqlite3'))}
@@ -46,15 +46,19 @@ def main():
             quick_link=lan_trust.join_invitation([f'https://127.0.0.1:{free_port()}',*original['addresses']],original['ca'],original['code'],original['expires_at'])
             code=original['code']
         else:code=request(remote,'/access/code',{'member_id':'m2'})['code']
+        request(admin,'/sensing',{'enabled':True},method='PUT')
         os.environ['QT_QPA_PLATFORM']='windows'
         for key in ('QTWEBENGINE_CHROMIUM_FLAGS','QT_OPENGL','QTWEBENGINE_DISABLE_SANDBOX'):
             os.environ.pop(key,None)
         from qt_runtime import prepare_qt_runtime
         prepare_qt_runtime()
         from PySide6.QtCore import QTimer,QUrl,Qt,QPoint
+        from PySide6.QtNetwork import QSslCertificate
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QApplication,QMainWindow,QStackedWidget,QPushButton,QMessageBox
+        from PySide6.QtWebEngineCore import QWebEnginePage,QWebEngineProfileBuilder
         from PySide6.QtWebEngineWidgets import QWebEngineView
+        from shiboken6 import delete
         import peer_desktop
         peer_desktop.CA_FILE=folder/'member-tls/soulband-ca.crt'
         old_trust='--old-client-trust' in sys.argv
@@ -63,6 +67,12 @@ def main():
         from qt_cache import attach_chooser
         app=QApplication([]);window=QMainWindow();stack=QStackedWidget();window.setCentralWidget(stack)
         view=QWebEngineView();stack.addWidget(view);window.resize(1440,1000)
+        host_overview=QWebEngineView(window)
+        host_profile_builder=QWebEngineProfileBuilder()
+        host_profile_builder.setAdditionalTrustedCertificates(QSslCertificate.fromPath(str(folder/'tls/soulband-ca.crt')))
+        host_profile=host_profile_builder.createProfile('',window)
+        host_overview.setPage(QWebEnginePage(host_profile,host_overview))
+        host_overview.hide();host_overview.setUrl(QUrl(admin))
         notifier=QTimer(window);notifier.start(3000)
         mode=MemberMode(window,stack,view,local,notifier);attach_chooser(view,window,mode)
         phase={'value':0,'pending':False,'guards_checked':False};checks=[];result={'ok':False};token={'value':None}
@@ -115,11 +125,11 @@ def main():
                     def join():
                         dialog=app.activeModalWidget()
                         if not isinstance(dialog,QMessageBox):result['dialog_error']='missing quick join confirmation';app.exit(1);return
-                        option=dialog.checkBox()
-                        if option is None or option.isChecked():result['dialog_error']='sampling must be explicit';app.exit(1);return
-                        if sample_on_join:option.click()
+                        option=next(b for b in dialog.buttons() if b.text()=='加入并开启电脑采集')
+                        join_only=dialog.button(QMessageBox.StandardButton.Yes)
+                        assert join_only.text()=='仅加入'
                         shot('02-single-join-confirmation',dialog)
-                        dialog.button(QMessageBox.StandardButton.Yes).click()
+                        (option if sample_on_join else join_only).click()
                     phase['pending']=True;QTimer.singleShot(150,join)
                     controls['connect' if sample_on_join else 'paste'].click()
                     phase.update(value=3,pending=False)
@@ -181,24 +191,48 @@ def main():
                         checks.append('sampling-opted-in-on-invitation-confirmation')
                     else:
                         assert request(remote,'/state')['members'][1]['devices'][0].get('source')!='windows_live'
-                        controls['collect'].click()
-                    phase['value']=4
+                    phase['value']=4 if sample_on_join else 31
                 elif phase['value']==3 and old_trust and '无法验证宿主证书' in mode.member.member_controls['status'].text():
                     raise AssertionError('旧版仅加载本机 CA 的方式在确认宿主后仍然无法连接')
+                elif phase['value']==31:
+                    phase['pending']=True
+                    def awaiting_sample(value):
+                        phase['pending']=False
+                        if not value:return
+                        checks.append('host-overview-distinguishes-pairing-from-sampling')
+                        mode.member.member_controls['collect'].click();phase['value']=4
+                    host_overview.page().runJavaScript("document.querySelector('[data-device-status=\"m2:pc\"]')?.textContent.includes('已配对，尚无采样')",awaiting_sample)
                 elif phase['value']==4:
-                    state=request(remote,'/state');pc=state['members'][1]['devices'][0]
-                    if pc.get('source')!='windows_live':return
+                    state=request(admin,'/state');pc=state['members'][1]['devices'][0]
+                    if pc.get('source')!='windows_live' or pc.get('stale') or pc.get('error'):return
+                    assert state['members'][0]['devices'][0]['source']=='windows_live'
+                    if '宿主已收到这台电脑的采样' not in mode.member.member_controls['status'].text():return
                     assert not notifier.isActive()
                     phase['pending']=True
-                    def identity(value):
+                    def host_visible(value):
                         phase['pending']=False
-                        if value!='m2':return
+                        if value:phase['value']=41;checks.append('host-overview-shows-both-live-computers')
+                    host_overview.page().runJavaScript("!!document.querySelector('.member-card [data-live-device=\"m1:pc\"]') && !!document.querySelector('.member-card [data-live-device=\"m2:pc\"]')",host_visible)
+                elif phase['value']==41:
+                    phase['pending']=True
+                    def own_panel(value):
+                        phase['pending']=False
+                        if not value:return
+                        checks.append('member-settings-show-own-device-and-no-host-controls')
                         shot('02-authorized-room-and-live-collection')
                         mode.member.member_controls['collect'].click();phase['value']=5
-                    mode.member.member_controls['web'].page().runJavaScript("typeof ui!=='undefined'&&ui.state&&ui.state.members.find(m=>m.id==='m2').devices.find(d=>d.id==='pc').source==='windows_live'?ui.state.identity.member_id:''",identity)
+                    mode.member.member_controls['web'].page().runJavaScript("""(() => {
+                        if (typeof ui === 'undefined' || ui.state?.identity.member_id !== 'm2') return false;
+                        go('settings');
+                        return document.querySelector('.sensing-panel .panel-title')?.textContent.includes('我的设备状态')
+                            && !!document.querySelector('.sensing-panel [data-live-device="m2:pc"]')
+                            && !document.querySelector('.sensing-panel [data-action="start-sensing"]');
+                    })()""",own_panel)
                 elif phase['value']==5:
-                    pc=request(remote,'/state')['members'][1]['devices'][0]
+                    state=request(admin,'/state');pc=state['members'][1]['devices'][0]
                     if pc.get('signal')!='unknown':return
+                    assert pc.get('error')=='成员电脑主动暂停采集'
+                    assert not state['members'][0]['devices'][0].get('stale')
                     shot('03-sampling-paused-in-app')
                     back=next(b for b in mode.member.findChildren(QPushButton) if b.text()=='返回本机寝室');back.click();phase['value']=6
                 elif phase['value']==6:
@@ -213,6 +247,9 @@ def main():
         assert exit_code==0 and result['ok'],(phase,result)
         (out/'results.json').write_text(json.dumps({'checks':checks,'count':len(checks),'quick_join':quick,'independent_room_ca':True,'lan_address_used':quick,'explicit_confirmation_required':True,'one_qapplication':True,'same_window':True,'tls_verified':True,'actual_windows_sampling':True,'native_windows_platform':True,'chromium_sandbox_enabled':True,'other_physical_computer':False},ensure_ascii=False,indent=2),encoding='utf-8')
         print(json.dumps({'checks':checks,'count':len(checks),'phase':phase},ensure_ascii=False))
+        host_overview.stop()
+        delete(host_overview)
+        delete(host_profile)
         window.close();window.deleteLater();app.processEvents()
     finally:
         for process in processes:process.terminate();process.wait(timeout=10)

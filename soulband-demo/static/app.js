@@ -40,7 +40,19 @@ let toastTimer, pollInFlight=false, seenNotifications=new Set();
 let pointerActive=false, pendingPaint=false, flushTimer;
 
 function formatIdle(seconds){if(seconds===null||seconds===undefined)return '不可用';const n=Math.floor(seconds);return n<60?n+' 秒':Math.floor(n/60)+' 分 '+n%60+' 秒';}
-function sensorBanner(){const cfg=ui.state.local_sensor;const owner=cfg?.member_id?person(cfg.member_id):null;return `<div class="sensor-banner"><div>${icon('pc',17)}<span><strong>${cfg?.enabled?'Windows 真实采集中 · '+esc(owner.name):'Windows 真实感知已接入'}</strong><small>${cfg?.enabled?'采集的是宿主机这台电脑；手机需安装并配对原生 APK，其他未接入设备为模拟。':'到设置绑定本机和成员后开始采集，未开启前仍使用模拟信号。'}</small></span></div>${button('设备感知设置','to-settings','small secondary','settings')}</div>`;}
+function memberSensingHint(){
+  return ui.state.identity?.platform==='pc'
+    ? '使用宿伴窗口顶部的「采集这台电脑状态」开启或暂停采集。'
+    : '网页可查看设备状态。Windows 采集需通过宿伴桌面端加入；Android 采集需使用原生应用。';
+}
+function sensorBanner(){
+  if(!ui.state.identity?.local_demo){
+    if(ui.state.identity?.seat)return '';
+    return `<div class="sensor-banner"><div>${icon('pc',17)}<span><strong>成员设备状态</strong><small>${memberSensingHint()}</small></span></div></div>`;
+  }
+  const cfg=ui.state.local_sensor,owner=cfg?.member_id?person(cfg.member_id):null;
+  return `<div class="sensor-banner"><div>${icon('pc',17)}<span><strong>${cfg?.enabled?'Windows 真实采集中 · '+esc(owner.name):'Windows 真实感知已接入'}</strong><small>每位成员可在自己的宿伴客户端开启采集，此处显示寝室内各设备的状态。</small></span></div>${button('设备感知设置','to-settings','small secondary','settings')}</div>`;
+}
 function hostSensingButton(){
   const cfg=ui.state.local_sensor;
   if(!ui.state.identity?.local_demo||!cfg.available||deviceType==='phone')return '';
@@ -56,6 +68,10 @@ function sensingPayload(enabled,panel){
 function deviceControl(m,d){
   if(['windows_live','android_live'].includes(d.source)){
     return `<div class="device-control live-device" data-live-device="${m.id}:${d.id}" title="${esc(d.error||'原生设备信号')}">${icon(d.id,12)}<span data-live-label>${liveSignalLabel(d)}</span><b>实测</b></div>`;
+  }
+  const paired=(d.id==='pc'?ui.state.windows_paired:ui.state.mobile_paired)?.includes(m.id);
+  if(paired||!ui.state.simulate_devices||!ui.state.identity?.local_demo){
+    return `<div class="device-control" data-device-status="${m.id}:${d.id}">${icon(d.id,12)}<span>${d.id==='pc'?'电脑':'手机'} · ${paired?'已配对，尚无采样':'未收到采样'}</span></div>`;
   }
   const label=`${esc(m.name)} ${d.label} 模拟信号`;
   const current=(signalOptions.find(s=>s[0]===d.signal)||signalOptions[2])[1];
@@ -73,8 +89,12 @@ function sensorDetails(m){
   return m.devices.filter(d=>['windows_live','android_live'].includes(d.source)).map(d=>`<div class="sensor-details" data-live-idle="${m.id}:${d.id}">${d.id==='pc'?'电脑':'手机'}实测：${liveDetailText(d)}<br><span>来源：${d.id==='pc'?'Windows API':'Android 原生 APK'}</span></div>`).join('');
 }
 function sensingPanel(){
+  if(!ui.state.identity?.local_demo){
+    const current=me();
+    return `<section class="card panel sensing-panel"><div class="panel-title">${icon('pc',17)}我的设备状态</div><p class="panel-sub">${memberSensingHint()}</p>${sensorDetails(current)}<div class="device-row">${current.devices.map(d=>deviceControl(current,d)).join('')}</div></section>`;
+  }
   const cfg=ui.state.local_sensor;const owner=cfg.member_id?person(cfg.member_id):null;const pc=owner?.devices.find(d=>d.id==='pc');
-  const disabled=!ui.state.identity?.local_demo||!cfg.available||deviceType==='phone';
+  const disabled=!cfg.available||deviceType==='phone';
   return `<section class="card panel sensing-panel"><div class="panel-title">${icon('pc',17)}Windows 真实设备感知<span class="tag ${cfg.enabled?'green':'gray'}">${cfg.enabled?'采集中':'未开启 / 已暂停'}</span></div><p class="panel-sub">采集宿主机当前会话。离开正在采集的演示身份时会暂停，新身份可手动绑定。</p>
   <div class="sensor-reading"><strong>${owner?'当前绑定：'+esc(owner.name):'尚未绑定成员'}</strong><p>${pc?.source==='windows_live'?`电脑信号：${esc(({active:'近期有操作',idle:'持续无操作',away:'暂未操作，尚不足以判断休息',unknown:'未知'})[pc.signal])}<br>输入空闲：${formatIdle(pc.idle_seconds)} · 锁屏：${pc.locked===true?'是':pc.locked===false?'否':'未知'}<br>${pc.error?esc(pc.error):pc.stale?'数据已过期':'已收到真实 Windows API 采样'}`:'开启后会显示实际输入空闲时长与锁屏状态。'}</p></div>
   <div class="inline-fields"><div class="field"><label for="sensor-active-window">近期操作窗口（秒）</label><input id="sensor-active-window" type="number" min="1" max="300" value="${cfg.active_within_seconds}"></div><div class="field"><label for="sensor-rest-window">持续无操作观察时间（秒）</label><input id="sensor-rest-window" type="number" min="30" max="7200" value="${cfg.rest_after_seconds}"></div></div>
@@ -134,8 +154,8 @@ function liveSignalLabel(d){
   return ({active:'近期有操作',idle:'持续无操作',away:'暂未操作',unknown:'未知'})[d.signal]||'未知';
 }
 function liveDetailText(d){
-  if(d.stale)return '暂停或数据过期';
   if(d.error)return esc(d.error);
+  if(d.stale)return '暂停或数据过期';
   return `无操作 ${formatIdle(d.idle_seconds)} · ${d.locked===true?'已锁屏':d.locked===false?'未锁屏':'锁屏未知'}`;
 }
 // Poll replies stay "unchanged" for device timestamps only; patch those labels in
@@ -186,7 +206,7 @@ async function refresh(force=true){
     seenNotifications.add(n.id);
   }
   // Device sampling and room activity must not replace an open connection form.
-  const connectionView=ui.page==='models'||ui.state.mode==='unconfigured';
+  const connectionView=ui.page==='models'||(ui.state.mode==='unconfigured'&&ui.state.identity?.local_demo);
   const sameConnection=previousConnection===JSON.stringify([ui.state.mode,ui.state.model,ui.state.api_base_url,ui.state.api_key_saved,ui.state.identity?.local_demo]);
   if(!force&&connectionView&&sameConnection)return;
   const typing=['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)||!!document.querySelector('.signal-menu:not([hidden])');
@@ -253,7 +273,7 @@ function render(){
 
 function paint(){
   if(!ui.state){document.getElementById('app').innerHTML=`<div class="boot">${esc(ui.error||'正在连接寝室…')}<br><br><button class="btn" onclick="location.reload()">重新连接</button></div>`;return;}
-  if(ui.state.mode==='unconfigured'&&ui.page!=='connection'){document.getElementById('app').innerHTML=modelSetupPage();return;}
+  if(ui.state.mode==='unconfigured'&&ui.state.identity?.local_demo&&ui.page!=='connection'){document.getElementById('app').innerHTML=modelSetupPage();return;}
   const current=me();const unread=ui.state.reminders.filter(n=>!n.read).length;
   const navButton=(id,[title,name])=>`<button type="button" data-action="nav" data-page="${id}" class="${ui.page===id&&!ui.inbox?'active':''}" ${ui.page===id?'aria-current="page"':''}>${icon(name,20)}<span>${title}</span></button>`;
   const navHtml=navGroups.map(([label,ids])=>`${ids.filter(id=>pages[id]).map(id=>navButton(id,pages[id])).join('')}`).join('');

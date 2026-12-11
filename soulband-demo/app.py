@@ -399,7 +399,8 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
     if request.state.local_demo and not any(m["id"] == x_member_id for m in raw["members"]):
         x_member_id = raw["members"][0]["id"]
     identity = {"member_id": x_member_id, "local_demo": request.state.local_demo,
-                "seat": getattr(request.state, "seat", False)}
+                "seat": getattr(request.state, "seat", False),
+                "platform": getattr(request.state, "platform", None)}
     analysis = raw.get("analysis")
     analysis_expired = analysis and analysis.get("context_key") != sensing.analysis_key(raw)
     if since is not None and since == raw["revision"] and not analysis_expired:
@@ -423,6 +424,10 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
     state["runtime"] = copy.deepcopy(runtime)
     state["runtime"].pop("last_signature", None)
     state["local_sensor"]["available"] = sys.platform == "win32"
+    state["simulate_devices"] = sensing.simulation_enabled(raw)
+    now = time.time()
+    state["windows_paired"] = sorted({s["member_id"] for s in state.get("client_sessions", {}).values()
+                                      if s.get("platform") == "pc" and s.get("expires", 0) > now})
     state["mobile_paired"] = list({s["member_id"] for s in state.get("mobile_sessions",{}).values()})
     state.pop("mobile_sessions",None)
     state.pop("mobile_pair_codes",None)
