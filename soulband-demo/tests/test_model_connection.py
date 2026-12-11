@@ -175,6 +175,107 @@ class ModelConnectionTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(db.read()["proposals"], [])
 
+    def test_generation_retries_with_validation_feedback_and_recovers_known_hours(self):
+        self.save_external()
+        db.mutate(lambda state: state.update(demands=[{"id": "r1", "member_id": "m1", "text": "23点到7点保持安静"}]))
+        output = {"title": "宿舍公约", "clauses": [{"id": "quiet", "title": "静音时间", "kind": "quiet",
+                   "text": "23点到次日7点保持安静", "start": None, "end": None, "sources": ["r1"]}]}
+        for first_reply in (json.dumps(output), '{"clauses": false}'):
+            with self.subTest(first_reply=first_reply):
+                calls = []
+                def handler(request):
+                    raw = json.loads(request.content)["messages"][1]["content"].split("\n数据：", 1)[1]
+                    calls.append(json.loads(raw))
+                    content = first_reply if len(calls) == 1 else json.dumps(output)
+                    return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+                with self.transport(handler):
+                    response = self.client.post("/api/proposals/generate")
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(calls[0]["normalized_quiet_ranges"], {"r1": [["23:00", "07:00"]]})
+                self.assertTrue(calls[1]["validation_issues"])
+                self.assertIn("previous", calls[1])
+                draft = response.json()
+                self.assertEqual((draft["clauses"][0]["start"], draft["clauses"][0]["end"]), ("23:00", "07:00"))
+                self.assertEqual(draft["approvals"], [])
+
+    def test_questions_keep_active_covenant_and_resolve_after_edit(self):
+        self.save_external()
+        active = {**self.proposal_fixture(), "id": "active", "status": "active", "version": 1,
+                  "approvals": ["m1", "m2", "m3", "m4"]}
+        db.mutate(lambda state: state.update(proposals=[active], active_id="active", demands=[
+            {"id": "r1", "member_id": "m1", "text": "7点到10点保持安静"},
+            {"id": "r2", "member_id": "m2", "text": "公共用品费用按不同标准分摊"},
+        ]))
+        def handler(request):
+            raw = json.loads(request.content)["messages"][1]["content"].split("\n数据：", 1)[1]
+            payload = json.loads(raw)
+            output = {"title": "宿舍公约", "clauses": [{"id": "quiet", "title": "静音时间", "kind": "quiet",
+                       "text": "上午7点到上午10点保持安静", "start": "07:00", "end": "10:00", "sources": ["r1"]},
+                      {"id": "costs", "title": "费用分摊", "kind": "general", "text": "参与购买的成员均摊公共用品费用", "sources": ["r2"]}]}
+            if not payload["normalized_quiet_ranges"]:
+                output["questions"] = [{"demand_id": "r2", "question": "公共用品费用希望按什么标准分摊？"}]
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(output)}}]})
+        with self.transport(handler):
+            response = self.client.post("/api/proposals/generate")
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["status"], "clarification_required")
+            questions = {q["demand_id"]: q for q in response.json()["questions"]}
+            self.assertEqual(questions["r1"]["kind"], "quiet_hours")
+            self.assertIn("分摊", questions["r2"]["question"])
+            saved = self.client.get("/api/state").json()
+            self.assertEqual(saved["active_id"], "active")
+            self.assertEqual(len(saved["proposals"]), 1)
+            self.assertEqual(saved["proposal_questions"], response.json()["questions"])
+            for demand_id, text in (("r1", "上午7点到上午10点保持安静"), ("r2", "公共用品费用由参与购买的成员均摊")):
+                self.assertEqual(self.client.put(f"/api/demands/{demand_id}", json={"text": text}).status_code, 200)
+            response = self.client.post("/api/proposals/generate")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "draft")
+        saved = db.read()
+        self.assertEqual(saved["active_id"], "active")
+        self.assertEqual(saved["proposals"][0], active)
+        self.assertFalse(saved.get("proposal_questions"))
+
+    def test_only_placeholder_needs_input_and_clear_terms_survive_repeated_questions(self):
+        self.save_external()
+        clear = {"r1": "希望舍友全天不随便脱袜子", "r3": "晚上请尽量保持安静"}
+        db.mutate(lambda state: state.update(demands=[
+            {"id": "r1", "member_id": "m2", "text": clear["r1"]},
+            {"id": "r2", "member_id": "m1", "text": "111 222 333"},
+            {"id": "r3", "member_id": "m1", "text": clear["r3"]},
+        ]))
+        with patch.object(engine, "ollama") as model:
+            response = self.client.post("/api/proposals/generate")
+            model.assert_not_called()
+        self.assertEqual(response.status_code, 200, response.text)
+        questions = response.json()["questions"]
+        self.assertEqual([q["demand_id"] for q in questions], ["r2"])
+        self.assertIn("希望室友做什么", questions[0]["question"])
+        self.assertEqual(db.read()["proposals"], [])
+        response = self.client.put("/api/demands/r2", json={"text": "借用公共物品后请放回原位"})
+        self.assertEqual(response.status_code, 200, response.text)
+
+        calls = []
+        def handler(request):
+            raw = json.loads(request.content)["messages"][1]["content"].split("\n数据：", 1)[1]
+            calls.append(json.loads(raw))
+            output = {"questions": [
+                {"demand_id": "r1", "question": "全天不随便脱袜子的具体时间段和标准是什么？"},
+                {"demand_id": "r3", "question": "晚上保持安静是几点到几点？", "kind": "quiet_hours"},
+            ], "clauses": [{"id": "return", "title": "借物", "kind": "general",
+                             "text": "借用公共物品后请放回原位", "sources": ["r2"]}]}
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(output)}}]})
+        with self.transport(handler):
+            response = self.client.post("/api/proposals/generate")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(response.json()["status"], "draft")
+        preserved = {c["sources"][0]: c["text"] for c in response.json()["clauses"]}
+        self.assertEqual({key: preserved[key] for key in clear}, clear)
+        self.assertTrue(all(c["kind"] == "general" for c in response.json()["clauses"]))
+        self.assertFalse(db.read().get("proposal_questions"))
+
     def test_saved_local_choice_resumes_but_external_choice_does_not_prepare(self):
         self.save_external()
         with patch("local_model_setup.start") as prepare:

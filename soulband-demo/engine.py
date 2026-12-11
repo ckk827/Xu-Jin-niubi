@@ -15,10 +15,10 @@ import storage as db
 import quiet_rules
 import model_connection
 from policy import MAX_ROOM_MEMBERS
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 
-class Clause(BaseModel):
+class DraftClause(BaseModel):
     id: str = Field(min_length=1, max_length=30)
     title: str = Field(min_length=1, max_length=80)
     kind: Literal["quiet", "general"]
@@ -33,6 +33,8 @@ class Clause(BaseModel):
     automation: Literal["automatic", "manual"] = "automatic"
     exceptions: list[str] = Field(default_factory=list, max_length=10)
 
+
+class Clause(DraftClause):
     @model_validator(mode="after")
     def validate_times(self):
         if len(set(self.weekdays)) != len(self.weekdays) or any(d not in range(7) for d in self.weekdays):
@@ -47,18 +49,57 @@ class Clause(BaseModel):
         if self.starts_on and self.ends_on and self.starts_on > self.ends_on:
             raise ValueError("结束日期不能早于开始日期")
         if self.kind == "quiet":
-            for value in (self.start, self.end):
-                if value is None or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
-                    raise ValueError("静音条款必须有合法起止时间")
+            if not all(valid_clock(value) for value in (self.start, self.end)):
+                raise ValueError("静音条款必须有合法起止时间")
             if self.start == self.end:
                 raise ValueError("静音条款的起止时间不能相同")
         return self
+
+
+def valid_clock(value):
+    return bool(value and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value))
 
 
 class Proposal(BaseModel):
     title: str = Field(min_length=1, max_length=100)
     clauses: list[Clause] = Field(min_length=1, max_length=12)
     conflicts: list[str] = Field(default_factory=list, max_length=12)
+
+
+class ProposalQuestion(BaseModel):
+    demand_id: str = Field(min_length=1, max_length=80)
+    question: str = Field(min_length=2, max_length=300)
+    kind: Literal["quiet_hours", "detail"] = "detail"
+
+
+class ProposalCandidate(BaseModel):
+    title: str = Field(default="我们的宿舍共同公约", min_length=1, max_length=100)
+    clauses: list[DraftClause] = Field(default_factory=list, max_length=12)
+    conflicts: list[str] = Field(default_factory=list, max_length=12)
+    questions: list[ProposalQuestion] = Field(default_factory=list, max_length=12)
+
+
+class ClarificationNeeded(BaseModel):
+    status: Literal["clarification_required"] = "clarification_required"
+    questions: list[ProposalQuestion] = Field(min_length=1, max_length=12)
+
+
+def validation_issues(error):
+    return [f"{'.'.join(map(str, item['loc'])) or '结果'}：{item['msg']}" for item in error.errors()][:12]
+
+
+class ModelOutputError(RuntimeError):
+    def __init__(self, message, error, content):
+        super().__init__(message)
+        self.issues = validation_issues(error)
+        self.previous = str(content)[:6000]
+
+
+def validate_model_output(schema, content, message):
+    try:
+        return schema.model_validate_json(content)
+    except ValidationError as error:
+        raise ModelOutputError(message, error, content) from None
 
 
 class Activity(BaseModel):
@@ -221,11 +262,11 @@ async def ollama(state, task, payload, schema, *, system_text=None):
                              {"role": "user", "content": task + "\n数据：" + json.dumps(payload, ensure_ascii=False)}],
             })
             result.raise_for_status()
-            value = schema.model_validate_json(result.json()["message"]["content"])
-            return value
+            content = result.json()["message"]["content"]
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise RuntimeError("Ollama 调用或结果校验失败。请检查服务、模型及输出格式；本次没有改用模拟结果。" +
                            f"（{type(exc).__name__}）") from exc
+    return validate_model_output(schema, content, "Ollama 输出校验失败，请检查模型及输出格式；本次没有改用模拟结果。")
 
 
 async def external_model(state, task, payload, schema, *, system_text=None, api_key=None):
@@ -243,7 +284,7 @@ async def external_model(state, task, payload, schema, *, system_text=None, api_
                     "messages": [{"role": "system", "content": system},
                                  {"role": "user", "content": task + "\n数据：" + json.dumps(payload, ensure_ascii=False)}]})
             response.raise_for_status()
-            return schema.model_validate_json(response.json()["choices"][0]["message"]["content"])
+            content = response.json()["choices"][0]["message"]["content"]
     except httpx.HTTPStatusError as exc:
         code = exc.response.status_code
         hint = {401: "API Key 无效", 403: "没有模型访问权限", 404: "请核对 API 地址和模型名称",
@@ -251,67 +292,210 @@ async def external_model(state, task, payload, schema, *, system_text=None, api_
         raise RuntimeError(f"外部模型调用失败（HTTP {code}）：{hint}；未改用模拟结果") from None
     except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
         raise RuntimeError("外部模型连接或 JSON 输出校验失败；请核对网络及服务的 OpenAI 兼容能力，未改用模拟结果") from None
+    return validate_model_output(schema, content, "外部模型 JSON 输出校验失败，请检查服务的 OpenAI 兼容能力，未改用模拟结果")
+
+
+def quiet_intent(text):
+    return bool(re.search(r"安静|静音|噪音|噪声|唱歌|外放|小声|不吵|音量", text))
+
+
+def quiet_question(demand_id):
+    return ProposalQuestion(demand_id=demand_id, kind="quiet_hours",
+                            question="希望从几点到几点保持安静？请说明上午或晚上，以及是否跨到次日。")
+
+
+def content_questions(demands):
+    questions = []
+    for demand in demands:
+        text = demand["text"].strip()
+        if not any(char.isalpha() for char in text) or text.lower() in {"测试", "测试一下", "占位", "test", "asdf", "qwerty"}:
+            questions.append(ProposalQuestion(demand_id=demand["id"],
+                                             question="这条还没写明具体诉求。你希望室友做什么，或避免做什么？"))
+    return questions
+
+
+def pending_detail_questions(demands):
+    questions = {}
+    for demand in demands:
+        text = demand["text"]
+        if re.search(r"分摊|平摊|均摊|分账", text) and re.search(
+                r"(?:标准|比例|分法)(?:还)?(?:待定|未定|没定|没确定|没想好)[。！!\s]*$", text):
+            source = demand["id"]
+            questions[source] = ProposalQuestion(demand_id=source, question="这笔费用希望按什么标准或比例分摊？")
+    return questions
+
+
+def quiet_evidence(demands):
+    ranges, questions = {}, {}
+    for demand in demands:
+        text = demand["text"]
+        if not quiet_intent(text):
+            continue
+        times = quiet_rules.source_time_ranges(text)
+        if times:
+            ranges[demand["id"]] = times
+        elif quiet_rules.mentions_time_range(text) or re.search(r"几点|\d{1,2}[点时:：]|(?:静音|安静)时段.{0,4}待定", text):
+            questions[demand["id"]] = quiet_question(demand["id"])
+    return ranges, questions
 
 
 def demo_proposal(state):
     """Conservative sample generator: conflicting or missing times remain unresolved."""
     demands = state["demands"]
-    clauses, conflicts, time_pairs = [], [], set()
-    def quiet_intent(demand):
-        return bool(re.search(r"安静|静音|噪音|噪声|唱歌|外放|小声|不吵|音量", demand["text"]))
-    for demand in demands:
-        if not quiet_intent(demand):
-            continue
-        times = re.findall(r"(?<!\d)([01]?\d|2[0-3])[:：]([0-5]\d)", demand["text"])
-        if len(times) >= 2:
-            time_pairs.add(tuple(f"{int(h):02}:{m}" for h, m in times[:2]))
+    clauses, conflicts = [], []
+    ranges, questions = quiet_evidence(demands)
+    questions = {**pending_detail_questions(demands), **questions}
+    if questions:
+        return ClarificationNeeded(questions=list(questions.values())[:12])
+    time_pairs = set().union(*ranges.values())
     if len(time_pairs) == 1:
         start, end = next(iter(time_pairs))
-        if start == end:
-            conflicts.append("静音开始与结束时间相同，请先明确时间范围。")
-        else:
-            source_ids = [d["id"] for d in demands if quiet_intent(d) and re.search(r"\d[:：]\d", d["text"])]
-            original = "\n".join(d["text"] for d in demands if d["id"] in source_ids)
-            clauses.append(Clause(id="quiet", title="共同静音时段", kind="quiet", start=start, end=end,
-                                  text=f"{start} 至 {end} 保持安静。以下原始时间诉求及范围需一并审核：\n{original}",
-                                  sources=source_ids))
+        original = "\n".join(d["text"] for d in demands if d["id"] in ranges)
+        clauses.append(Clause(id="quiet", title="共同静音时段", kind="quiet", start=start, end=end,
+                              text=f"{start} 至 {end} 保持安静。以下原始时间诉求及范围需一并审核：\n{original}",
+                              sources=list(ranges)))
     elif len(time_pairs) > 1:
         conflicts.append("收集到不同静音时间范围，需要成员协商一致；演示生成器不会自动选折中时间。")
-    elif any(quiet_intent(d) for d in demands):
-        conflicts.append("尚无明确的静音起止时间；请在需求中使用如 23:30 到 07:00 的格式补充。")
     for demand in demands:
         clauses.append(Clause(id="req-" + demand["id"], title="成员诉求 · 待审核", kind="general",
                               text=demand["text"], sources=[demand["id"]]))
     return Proposal(title="我们的宿舍共同公约", clauses=clauses, conflicts=conflicts)
 
 
+def stated_scope(text):
+    if re.search(r"几点|什么时候|待定|另定|还没|没确定|需要商量", text):
+        return False
+    return bool(re.search(r"全天|整天|任何时候|任何时间|一天到晚|24\s*小时(?!\s*[前后内])|"
+                          r"晚上|夜间|早上|白天|(?:有人|离开|出门|回来)[^，。；]{0,10}时", text))
+
+
+def asks_for_hours(question):
+    return question.kind == "quiet_hours" or bool(re.search(
+        r"时间段|起止时间|具体时间|几点|什么时候|从何时|开始时间|结束时间", question.question))
+
+
+def asks_to_quantify_preference(question, text):
+    return bool(re.search(r"尽量|及时|随手|不随便", text) and
+                re.search(r"具体标准|什么标准|怎样算|什么算|怎么定义|如何界定", question.question))
+
+
+def check_candidate(state, candidate, ranges, unresolved, *, recover=False):
+    demands = {d["id"]: d["text"] for d in state["demands"]}
+    general_scope = {source for source, text in demands.items()
+                     if stated_scope(text) and source not in ranges and source not in unresolved}
+    questions, errors = {}, []
+    preserve_text = set()
+    for question in candidate.questions:
+        source = question.demand_id
+        if source not in demands or not question.question.strip():
+            errors.append("追问必须明确指向一条公开诉求")
+        elif asks_for_hours(question) and len(ranges.get(source, ())) == 1:
+            if not recover:
+                errors.append(f"诉求 {source} 已有明确起止时间，请使用输入中已识别的时间")
+        elif source in general_scope and (asks_for_hours(question) or asks_to_quantify_preference(question, demands[source])):
+            if recover:
+                preserve_text.add(source)
+            else:
+                errors.append(f"诉求 {source} 已表达可审核的日常约定，请保留原范围和措辞")
+        else:
+            questions[(source, question.question)] = question
+    for demand_id, question in unresolved.items():
+        if not any(q.demand_id == demand_id and q.kind == question.kind for q in questions.values()):
+            questions[(demand_id, question.question)] = question
+    for clause in candidate.clauses:
+        if clause.kind != "quiet":
+            continue
+        cited = [source for source in clause.sources if source in demands]
+        source_ranges = set().union(*(ranges.get(source, ()) for source in cited))
+        hours = (clause.start, clause.end)
+        valid_hours = all(valid_clock(value) for value in hours) and clause.start != clause.end
+        if cited and set(cited) <= general_scope:
+            if recover:
+                preserve_text.update(cited)
+            else:
+                errors.append(f"条款 {clause.id} 适合用普通文字约定，请保留原范围和措辞")
+            continue
+        if len(source_ranges) == 1 and hours not in source_ranges:
+            start, end = next(iter(source_ranges))
+            if recover and not valid_hours:
+                clause.start, clause.end = start, end
+            else:
+                errors.append(f"静音条款 {clause.id} 的起止时间应为 {start} 到 {end}，与引用的原诉求一致")
+        elif recover and not valid_hours:
+            for source in cited:
+                if (source in unresolved and unresolved[source].kind == "quiet_hours") or source in ranges:
+                    question = quiet_question(source)
+                    if source_ranges:
+                        question.question = "目前有多个静音时间，您希望采用哪一个？如果不同日期用不同时间，请分别说明。"
+                    questions.setdefault((source, question.question), question)
+            if cited and not source_ranges and not any(source in unresolved for source in cited):
+                preserve_text.update(cited)
+    if questions and (not errors or recover):
+        return ClarificationNeeded(questions=list(questions.values())[:12]), []
+    if errors:
+        return None, errors
+    if preserve_text:
+        clauses = [clause for clause in candidate.clauses if not set(clause.sources) <= preserve_text]
+        covered = {source for clause in clauses if clause.kind == "general" for source in clause.sources}
+        for index, (source, original) in enumerate(demands.items()):
+            if source in preserve_text and source not in covered:
+                clauses.append(DraftClause(id=f"original-{index}", title="成员诉求", kind="general",
+                                           text=original, sources=[source]))
+        candidate.clauses = clauses
+    try:
+        proposal = Proposal.model_validate(candidate.model_dump(exclude={"questions"}))
+    except ValidationError as error:
+        return None, validation_issues(error)
+    errors = proposal_errors(state, proposal)
+    return (None if errors else proposal), errors
+
+
 async def generate(state):
     state = copy.deepcopy(state)
     state["demands"] = [d for d in state["demands"] if d.get("visibility", "public") == "public"]
+    incomplete = content_questions(state["demands"])
+    if incomplete:
+        return ClarificationNeeded(questions=incomplete[:12])
     if state["mode"] == "demo":
         return demo_proposal(state)
-    payload = {"demands": state["demands"], "members": [{"id": m["id"], "name": m["name"]} for m in state["members"]]}
-    task = """综合公开诉求，返回可审核的公约草案。严格遵守：
-1. 明确安静起止时间的条款必须 kind=quiet，start/end 为 HH:MM，禁止把静音条款写成 general。例：23:30到次日07:00保持安静 -> kind=quiet,start=23:30,end=07:00。访客、借物、卫生、学习、空调等都可按需求独立成块，标题和数量不固定；没有静音诉求时不要添加静音条款或要求补静音时间。其他主题即使有时间也用 general，并保留具体标准，不声称可用设备状态自动执行。
+    ranges, unresolved = quiet_evidence(state["demands"])
+    unresolved = {**pending_detail_questions(state["demands"]), **unresolved}
+    payload = {"demands": state["demands"], "members": [{"id": m["id"], "name": m["name"]} for m in state["members"]],
+               "normalized_quiet_ranges": {key: sorted(value) for key, value in ranges.items()}}
+    task = """综合公开诉求，返回公约草案或需要成员补充的具体问题。严格遵守：
+1. 明确安静起止时间的条款用 kind=quiet，start/end 均为 HH:MM。例：23点到7点、晚上11点到次日早上7点都用 start=23:00,end=07:00。使用 normalized_quiet_ranges 中已清楚识别的时间，不要求用户换格式。访客、借物、卫生、学习、空调等使用 general，保留各自的具体标准。戴耳机、不外放等没有要求定时执行的普通约定也用 general。
 2. 相同静音时间互相兼容。戴耳机继续使用电脑与保持安静兼容，不构成冲突。不反复提醒也与安静要求兼容。
-3. conflicts 仅列真实、具体、尚未解决的互斥要求或缺少的必要时间。没有冲突就 []，不能将建议、未知细节、未发现冲突、未重复提及的需求写成冲突。
+3. 能保留原意写成可审核的约定时就直接写。全天、有人休息时、离开时等已经表达了适用范围；“尽量”“及时”“不随便”可以原样保留。比如“全天不随便脱袜子”“离开时随手关灯”“晚上请尽量小声”都直接写成 general，保留原本的范围和措辞。不要问精确钟点、量化标准或例外，也不要自行补充。
+   逐条检查诉求。完全没有可辨认的诉求，或缺少关键内容导致无法保留原意写出条款时才追问，同一次列出实际缺少的必要信息。每题写真实的 demand_id、简短的 question、kind（静音起止时间用 quiet_hours，其它用 detail）。例如“7点到10点保持安静”可以问“7点和10点分别指上午还是晚上？”；“公共采购按不同标准分摊”可以问“每位成员按什么标准分摊？”。遇到无意义文本请问希望室友做什么或避免什么。需要追问时可返回 clauses=[]。不要猜测时间、日期、成员、范围、标准、费用或例外，也不要生成无法执行的 quiet 条款。
+   conflicts 仅列真实具体的互斥要求。没有冲突就 []。
 4. 卫生标准与费用按原诉求保留；不得补造投票制度、保证、纪律或成员未表达的承诺。
 5. 每条必须有非空 sources 并引用输入中的需求 id，覆盖全部公开诉求。不增加无来源的通用条款。
 6. quiet 条款必须保留正文，并提取适用范围：weekdays 为 0=周一至6=周日的列表；member_ids 为适用成员ID（空列表表示全体）；starts_on/ends_on 为起始日的 YYYY-MM-DD 日期边界（可空）。跨夜按开始日归属。
 7. 无法结构化的例外原文放 exceptions，automation=manual，仅保留文字约定；不要用自动提醒扩大约定范围。普通每日全员条款 automation=automatic、exceptions=[]。"""
-    output = await ollama(state, task, payload, Proposal)
-    errors = proposal_errors(state, output)
-    if errors:
-        output = await ollama(state, task + "\n上次结果未通过校验，请重新生成：" + "；".join(errors), {**payload, "previous": output.model_dump()}, Proposal)
-        errors = proposal_errors(state, output)
-        if errors:
-            raise RuntimeError("公约生成未通过内容检查，尚未保存：" + "；".join(errors))
-    return output
+    request = payload
+    for retry in (False, True):
+        try:
+            candidate = await ollama(state, task, request, ProposalCandidate)
+            result, errors = check_candidate(state, candidate, ranges, unresolved)
+            if retry and result is None:
+                result, errors = check_candidate(state, candidate, ranges, unresolved, recover=True)
+            if result is not None:
+                return result
+            previous = candidate.model_dump()
+        except ModelOutputError as error:
+            errors, previous = error.issues, error.previous
+        request = {**payload, "previous": previous, "validation_issues": errors}
+        task += "\n上次结果未通过校验。根据 validation_issues 和原诉求纠正后重新返回完整结果；确实缺信息才追问。"
+    if unresolved:
+        return ClarificationNeeded(questions=list(unresolved.values())[:12])
+    raise RuntimeError("模型暂未能综合出可审核的公约，请重试。")
 
 
 def proposal_errors(state, output):
     sources = {d["id"] for d in state["demands"]}
     errors = []
+    if len({c.id for c in output.clauses}) != len(output.clauses):
+        errors.append("条款标识不能重复")
     if any(not c.sources or not set(c.sources) <= sources for c in output.clauses):
         errors.append("条款缺少有效需求来源")
     if sources - {s for c in output.clauses for s in c.sources}:
@@ -330,7 +514,7 @@ def proposal_errors(state, output):
                     errors.append("原诉求含未落实的日期、范围或例外，请保留原文并设为仅文字约定")
                 if not set(actual["weekdays"]) <= set(original["weekdays"]):
                     errors.append("静音星期范围扩大了原诉求的适用范围")
-        if clause.kind == "general" and any(word in clause.text for word in ("静音", "保持安静", "安静时间")) and len(re.findall(r"\d{1,2}[:：]\d{2}", clause.text)) >= 2:
+        if clause.kind == "general" and any(word in clause.text for word in ("静音", "保持安静", "安静时间")) and quiet_rules.source_time_ranges(clause.text):
             errors.append("有具体静音时间的条款必须是 quiet 类型")
     if any("未发现" in c or "没有冲突" in c for c in output.conflicts):
         errors.append("conflicts 不可包含无冲突的说明")

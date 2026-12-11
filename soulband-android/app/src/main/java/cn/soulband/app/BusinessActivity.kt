@@ -130,8 +130,23 @@ class BusinessActivity : Activity() {
             } }
         }
         heading("需求记录")
-        objects(array("demands")).forEach { note("${name(it.getString("member_id"))} · ${recordStatus(it.optString("visibility", "public"))}\n${it.getString("text")}") }
-        button("综合公开需求生成公约草案") { mutate("/proposals/generate") }
+        val demands = objects(array("demands"))
+        demands.forEach { note("${name(it.getString("member_id"))} · ${recordStatus(it.optString("visibility", "public"))}\n${it.getString("text")}") }
+        val questions = objects(array("proposal_questions"))
+        if (questions.isNotEmpty()) heading("综合公约前需要补充")
+        questions.forEach { question ->
+            val id = question.getString("demand_id")
+            val demand = demands.firstOrNull { it.getString("id") == id } ?: return@forEach
+            val member = demand.getString("member_id")
+            val prompt = question.getString("question")
+            note("$prompt\n${name(member)} · ${demand.getString("text")}")
+            if (member == owner) button("补充诉求") {
+                form("补充诉求", listOf("$prompt\n诉求内容" to demand.getString("text"))) {
+                    mutate("/demands/$id", json("text" to it[0]), method = "PUT")
+                }
+            }
+        }
+        button(if (questions.isEmpty()) "综合公开需求生成公约草案" else "重新综合需求生成草案") { mutate("/proposals/generate") }
         val versions = objects(array("proposals"))
         versions.reversed().forEach { p ->
             heading("v${p.getInt("version")} · ${p.getString("title")} · ${recordStatus(p.getString("status"))}")

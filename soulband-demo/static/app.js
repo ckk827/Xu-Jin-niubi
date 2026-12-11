@@ -299,16 +299,22 @@ function agreementPage(){
   const isLatest=p&&p.id===latest()?.id;const isActive=p?.id===ui.state.active_id;
   const disabled=p&&(!isLatest||p.approvals.includes(ui.member)||p.conflicts.length||isActive);
   const modelBusy=Boolean(ui.state.runtime?.busy);
+  const questions=ui.state.proposal_questions||[];
   return heading('诉求与公约','先收集诉求，再由大家一起审核共同公约。')+
   `
 
   <div class="two-col"><section class="card panel"><div class="panel-title">${icon('chat',17)} 大家的诉求 <span class="tag">${ui.state.demands.length} 条公开需求</span></div><div class="affairs-actions">${ui.state.demands.length?button('删除诉求','demands-delete','small secondary task-delete'):''}</div>${ui.state.demands.map(d=>`<article class="demand-card" data-demand-id="${esc(d.id)}"><div class="demand-head">${avatar(person(d.member_id))}<strong>${esc(person(d.member_id).name)}</strong>${canManageDemand(d)?button('编辑','demand-edit','small secondary','',`data-id="${esc(d.id)}" aria-label="编辑诉求：${esc(d.text)}"`):''}</div><p>${esc(d.text)}</p></article>`).join('')}
   <form id="demand-form" class="mt-5"><div class="field"><label for="demand-text">${esc(me().name)}，你希望怎样一起生活？</label><textarea id="demand-text" maxlength="1500" required placeholder="比如：希望23:30到07:00保持安静，戴耳机玩游戏没关系…">${esc(ui.demand)}</textarea></div><div class="form-footer"><small class="fineprint">提交后在寝室内公开，请勿填写私人原因。</small><button class="btn small" type="submit" ${ui.busy?'disabled':''}>${icon('plus',13)}提交诉求</button></div></form></section>
   <div class="stack"><section class="card panel"><div class="panel-title">${icon('spark',17)} ${p?'共同公约':'准备好，共建第一版公约'} ${p?`<span class="tag ${isActive?'green':'amber'}">${isActive?'生效中':p.status==='archived'?'历史版本':'待审核'}</span>`:''}</div>
+  ${questions.length?`<div class="conflict"><strong>综合公约前需要补充</strong>${questions.map((q,i)=>{
+    const d=ui.state.demands.find(d=>d.id===q.demand_id);
+    if(!d)return '';
+    return `<div class="mt-3"><p>${esc(q.question)}</p><p class="fineprint">${esc(person(d.member_id).name)} · ${esc(d.text)}</p>${canManageDemand(d)?button('补充诉求','demand-edit','small secondary','',`data-id="${esc(d.id)}" data-question-index="${i}"`):''}</div>`;
+  }).join('')}<p class="mt-3">保存补充内容后，点击下方按钮重新综合。</p></div>`:''}
   ${ui.state.proposals.length?`<div class="version-tabs">${ui.state.proposals.map(v=>`<button type="button" data-action="select-proposal" data-id="${v.id}" class="${p?.id===v.id?'selected':''}">v${v.version}${v.id===ui.state.active_id?' · 生效':''}</button>`).join('')}</div>`:''}
   ${p?`<h3 class="proposal-title">${esc(p.title)}</h3>${p.conflicts.length?`<div class="conflict">待协商，暂不能确认：<br>${p.conflicts.map(esc).join('<br>')}</div>`:''}${p.clauses.map((c,i)=>`<div class="clause-block"><h3>${esc(c.title)}</h3><p>${esc(c.text)}</p><div class="clause-details">${c.kind!=='quiet'?'<small>共同文字约定 · 当前不根据设备状态自动执行</small>':''}${c.kind==='quiet'?`<small>${icon('moon',12)} 提醒适用时段：${esc(c.start)} — ${esc(c.end)}<br>${esc(scopeLabel(c))}</small>`:''}<small>来源：${c.sources.map(esc).join('、')||'人工补充，待审核'}</small></div></div>`).join('')}
   <div class="approval-list">${ui.state.members.map(m=>`<span class="approval ${p.approvals.includes(m.id)?'done':''}">${p.approvals.includes(m.id)?icon('check',12):icon('clock',12)}${esc(m.name)} · ${p.approvals.includes(m.id)?'已确认':'待审核'}</span>`).join('')}</div><div class="form-footer">${button('修改为新版本','revise','secondary small','edit',`data-id="${p.id}" ${!isLatest?'disabled data-fixed-disabled="true"':''}`)}<button type="button" class="btn" data-action="approve" data-id="${p.id}" ${disabled?'disabled data-fixed-disabled="true"':''}>${icon('check',15)}${isActive?'已全员确认生效':p.approvals.includes(ui.member)?'你已确认此版本':'以'+esc(me().name)+'身份确认'}</button></div><p class="fineprint mt-3">修改后需全员重新确认。</p>`:empty('先提交公开诉求<br>再生成可审核的共同公约','users')}
-  <div class="mt-5">${button(modelBusy?'模型正在自动判断，稍候再生成':(p?'重新综合需求生成草案':'综合需求，生成公约草案'),'generate','full-width ghost','spark',modelBusy?'disabled data-fixed-disabled="true"':'')}</div></section>
+  <div class="mt-5">${button(modelBusy?'模型正在自动判断，稍候再生成':(p||questions.length?'重新综合需求生成草案':'综合需求，生成公约草案'),'generate','full-width ghost','spark',modelBusy?'disabled data-fixed-disabled="true"':'')}</div></section>
 </div></div>`;
 }
 
@@ -368,7 +374,7 @@ document.addEventListener('click',async event=>{
   if(action==='simulate-pc')return act(()=>api('/devices/'+ui.member+'/pc','PUT',{signal:'unknown'}),'当前身份的电脑已切回模拟，请在概览页选择信号。');
   if(action==='revise')return reviseModal(b.dataset.id);
   if(action==='select-proposal'){ui.proposal=b.dataset.id;render();return;}
-  if(action==='generate')return act(async()=>{const p=await api('/proposals/generate','POST');ui.proposal=p.id;return p;},'草案已生成，请逐条核对并分别审核。','正在请求模型综合大家的诉求，最多约两分钟；页面会显示进度，请不要重复点击。');
+  if(action==='generate')return act(async()=>{const result=await api('/proposals/generate','POST');if(result.id)ui.proposal=result.id;return result;},result=>result.status==='clarification_required'?'请查看公约页中的问题，补充后再综合。':'草案已生成，请逐条核对并分别审核。','正在请求模型综合大家的诉求，必要时会自动重试。');
   if(action==='approve')return act(()=>api('/proposals/'+b.dataset.id+'/approve','POST'),'已确认此版本；全员确认后才会生效。');
   if(action==='analyze')return act(()=>api('/analyze','POST'),'判断已完成。请查看状态、依据和提醒收件箱。','正在请求模型判断寝室状态，最多约两分钟；请不要重复点击。');
   if(action==='toggle-task')return act(()=>api('/tasks/'+b.dataset.id+'/toggle','POST'),'任务状态已同步。');

@@ -148,13 +148,16 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
                 raise RuntimeError(response.json().get("detail", "连接失败"))
             return response.json()
 
-    def paired(value):
+    def paired(value, collect_on_join=False):
         copy_error.hide()
         account.update(value, sequence=0); code.clear(); connect.setEnabled(False); host.setEnabled(False)
         collect.setEnabled(True)
+        if collect_on_join:
+            collect.setChecked(True)
         script = QWebEngineScript(); script.setName("Soulband paired identity"); script.setInjectionPoint(QWebEngineScript.DocumentCreation); script.setWorldId(QWebEngineScript.MainWorld)
         script.setSourceCode("sessionStorage.setItem('soulband-token'," + json.dumps(account["token"]) + ");localStorage.setItem('soulband-member'," + json.dumps(account["member_id"]) + ");")
-        web.page().scripts().insert(script); web.setUrl(QUrl(account["base"])); status.setText("已配对 · " + account["member_name"])
+        web.page().scripts().insert(script); web.setUrl(QUrl(account["base"]))
+        status.setText("已配对 · " + account["member_name"] + (" · 等待首次采样" if collect.isChecked() else " · 采集未开启"))
         if embedded:
             form.hide();collect.show();layout.setStretch(2,0);web.show()
             window.window().setWindowTitle("宿伴 Soulband · " + account["member_name"] + "的寝室")
@@ -190,21 +193,29 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         entered = code.text().strip()
         if len(entered)!=10:
             status.setText('请粘贴宿主的加入邀请；手动连接时需填写 10 位成员登录码。');return
-        if invite and (trust['base']!=base or trust['pem']!=invite['ca']):
+        collect_on_join = False
+        confirm_certificate = invite and (trust['base'] != base or trust['pem'] != invite['ca'])
+        if invite and (confirm_certificate or invite.get('code')):
             dialog=QMessageBox(window);dialog.setObjectName('trust-host-dialog')
+            sampling_option = None
             dialog.setWindowTitle('确认加入寝室');dialog.setTextFormat(Qt.TextFormat.PlainText)
             fingerprint=invite['ca_sha256'].upper()
             fingerprint=' '.join(fingerprint[i:i+8] for i in range(0,len(fingerprint),8))
             if invite.get('code'):
                 dialog.setText('加入这个宿主的寝室？\n'+base+'\n\n请确认邀请来自你的舍友。软件会自动完成证书配置和成员配对，不修改系统证书。')
                 dialog.setDetailedText('证书 SHA-256：\n'+fingerprint)
+                sampling_option = QCheckBox('加入后采集这台电脑状态', dialog)
+                dialog.setCheckBox(sampling_option)
             else:dialog.setText('宿主：'+base+'\n\n证书 SHA-256：\n'+fingerprint+'\n\n请与宿主“设备联机”页面的指纹核对。只在本次连接中信任此证书，不修改系统证书。')
             dialog.setStandardButtons(QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.Cancel)
             dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
             dialog.button(QMessageBox.StandardButton.Yes).setText('加入寝室' if invite.get('code') else '核对一致，继续')
             dialog.button(QMessageBox.StandardButton.Cancel).setText('取消')
             if dialog.exec()!=QMessageBox.StandardButton.Yes:return
-            configure_web(invite['ca']);trust.update(base=base,pem=invite['ca'],bases=invite.get('addresses',[base]))
+            if sampling_option is not None:
+                collect_on_join = sampling_option.isChecked()
+            if confirm_certificate:
+                configure_web(invite['ca']);trust.update(base=base,pem=invite['ca'],bases=invite.get('addresses',[base]))
         candidates=invite.get('addresses',[base]) if invite else [base]
         def perform():
             selected=base;failures=[]
@@ -228,7 +239,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
                 return {**response.json(), "base": selected}
         status.setText('正在连接宿主…')
         copy_error.hide()
-        run(perform, paired)
+        run(perform, lambda value: paired(value, collect_on_join))
     connect.clicked.connect(pair)
 
     def tick():
@@ -245,7 +256,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
                 request("/pc/pause", {"sequence": account["sequence"]})
             return request("/state")
         def received(state):
-            status.setText("已连接 · " + account["member_name"] + (" · 本机采集中" if sensing_enabled else " · 采集已暂停"))
+            status.setText("已连接 · " + account["member_name"] + (" · 本机采集中" if sensing_enabled else " · 本机采集已关闭"))
             for reminder in state["reminders"]:
                 if "pc" not in reminder["devices"] or reminder["read"] or reminder["id"] in seen: continue
                 seen.add(reminder["id"])

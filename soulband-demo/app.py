@@ -429,6 +429,9 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
     for key in ("access_codes", "client_sessions"):
         state.pop(key, None)
     state["demands"] = [d for d in state["demands"] if d.get("visibility", "public") == "public" or d["member_id"] == x_member_id]
+    if state.get("proposal_questions"):
+        public_sources = {d["id"] for d in state["demands"] if d.get("visibility", "public") == "public"}
+        state["proposal_questions"] = [q for q in state["proposal_questions"] if q["demand_id"] in public_sources]
     state["feedbacks"] = [{k:v for k,v in f.items() if k != "reporter"} for f in state["feedbacks"]]
     state["identity"] = identity
     state["room_limits"] = {"min": MIN_ROOM_MEMBERS, "max": MAX_ROOM_MEMBERS}
@@ -483,16 +486,17 @@ async def generate_proposal():
         runtime.update(busy=True, busy_task="proposal", busy_since=time.time(), error=None)
         try:
             output = await engine.generate(snapshot)
-            clause_ids = [c.id for c in output.clauses]
-            sources = {d["id"] for d in snapshot["demands"]}
-            if len(set(clause_ids)) != len(clause_ids) or any(not set(c.sources) <= sources for c in output.clauses):
-                raise ValueError("条款标识重复或引用了不存在的需求")
             def change(state):
                 roster = [(m["id"], m["name"]) for m in state["members"]]
                 previous_roster = [(m["id"], m["name"]) for m in snapshot["members"]]
                 if (roster != previous_roster or len(state["proposals"]) != len(snapshot["proposals"])
                         or any(state.get(k) != snapshot.get(k) for k in ("demands", "mode", "model", "model_connection_revision"))):
                     raise HTTPException(409, "需求或状态已变化，请重新生成草案")
+                if isinstance(output, engine.ClarificationNeeded):
+                    result = output.model_dump()
+                    state["proposal_questions"] = result["questions"]
+                    return result
+                state.pop("proposal_questions", None)
                 item = {**output.model_dump(), "id": uid("p"), "version": len(state["proposals"]) + 1,
                         "approvals": [], "status": "draft", "source": model_connection.label(state)}
                 state["proposals"].append(item)

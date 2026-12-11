@@ -5,6 +5,63 @@ import re
 import storage as db
 
 
+_CHINESE_NUMBER = r"[零一二两三四五六七八九十]{1,3}"
+
+
+def _spoken_clock(label):
+    return (rf"(?:(?P<next_{label}>次日|翌日|第二天)\s*)?"
+            rf"(?:(?P<period_{label}>凌晨|早上|早晨|上午|中午|下午|傍晚|晚上|夜里|夜间)\s*)?"
+            rf"(?<!\d)(?P<hour_{label}>\d{{1,2}}|{_CHINESE_NUMBER})"
+            rf"(?:[:：](?P<clock_min_{label}>[0-5]\d)|\s*[点时](?:钟)?"
+            rf"(?:(?P<half_{label}>半)|(?P<spoken_min_{label}>\d{{1,2}})\s*分?|"
+            rf"(?P<chinese_min_{label}>{_CHINESE_NUMBER})\s*分)?)(?!\d)")
+
+
+_SPOKEN_RANGE = re.compile(_spoken_clock("start") + r"\s*(?:到|至|[-–—~～])\s*" + _spoken_clock("end"))
+_DIGITS = {digit: i for i, digit in enumerate("零一二三四五六七八九")}
+_DIGITS["两"] = 2
+
+
+def _number(raw):
+    if raw.isdecimal():
+        return int(raw)
+    if raw.count("十") == 1:
+        tens, _, ones = raw.partition("十")
+        return 10 * (_DIGITS.get(tens, 100) if tens else 1) + (_DIGITS.get(ones, 100) if ones else 0)
+    return _DIGITS.get(raw, 100)
+
+
+def _clock_value(match, label):
+    fields = {key: match[f"{key}_{label}"] for key in ("next", "period", "hour", "clock_min", "half", "spoken_min", "chinese_min")}
+    period, hour = fields["period"], _number(fields["hour"])
+    if hour > 23 or (hour > 12 and period in ("凌晨", "早上", "早晨", "上午", "中午")):
+        return None
+    ambiguous = period is None and fields["clock_min"] is None and not fields["next"] and 1 <= hour <= 12
+    if period in ("中午", "下午", "傍晚", "晚上", "夜里", "夜间") and 1 <= hour < 12:
+        hour += 12
+    elif period in ("凌晨", "晚上", "夜里", "夜间") and hour == 12:
+        hour = 0
+    minute = 30 if fields["half"] else _number(fields["clock_min"] or fields["spoken_min"] or fields["chinese_min"] or "0")
+    if minute > 59:
+        return None
+    return f"{hour:02}:{minute:02}", ambiguous, period is None and hour >= 13
+
+
+def source_time_ranges(text):
+    """Extract conservative explicit ranges; bare 12-hour pairs need clarification."""
+    ranges = set()
+    for match in _SPOKEN_RANGE.finditer(text):
+        start = _clock_value(match, "start")
+        end = _clock_value(match, "end")
+        if start and end and start[0] != end[0] and not start[1] and (not end[1] or start[2]):
+            ranges.add((start[0], end[0]))
+    return ranges
+
+
+def mentions_time_range(text):
+    return bool(_SPOKEN_RANGE.search(text))
+
+
 def scope(clause, members):
     """Keep old daily clauses usable; fail closed on unrepresented conditions."""
     weekdays = set(clause.get("weekdays", range(7)))

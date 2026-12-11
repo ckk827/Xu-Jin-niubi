@@ -11,8 +11,10 @@ def free_port():
 
 def main():
     quick='--quick-join' in sys.argv
+    sample_on_join=quick and '--sample-on-join' in sys.argv
     folder=ROOT/'tests/.data'/('embedded-'+uuid.uuid4().hex);folder.mkdir(parents=True)
-    out=ROOT.parent/('output/quick-join-2026-12-10/native' if quick else 'output/connection-trust-2026-12-10/native');out.mkdir(parents=True,exist_ok=True)
+    out=folder/'artifacts' if sample_on_join else ROOT.parent/('output/quick-join-2026-12-10/native' if quick else 'output/connection-trust-2026-12-10/native')
+    out.mkdir(parents=True,exist_ok=True)
     prepare_tls.prepare(folder/'tls')
     prepare_tls.prepare(folder/'member-tls')
     local_port,remote_port=free_port(),free_port()
@@ -100,7 +102,11 @@ def main():
                     if quick:
                         assert not controls['code'].isVisible() and not controls['code'].text()
                         shot('01-empty-single-invitation-form')
-                        app.clipboard().setText(quick_link);phase['value']=30
+                        if sample_on_join:
+                            controls['host'].setText(quick_link)
+                        else:
+                            app.clipboard().setText(quick_link)
+                        phase['value']=30
                     else:
                         controls['host'].setText(remote);controls['code'].setText(code)
                         shot('01-join-form-same-window');controls['connect'].click();phase['value']=20
@@ -109,9 +115,13 @@ def main():
                     def join():
                         dialog=app.activeModalWidget()
                         if not isinstance(dialog,QMessageBox):result['dialog_error']='missing quick join confirmation';app.exit(1);return
+                        option=dialog.checkBox()
+                        if option is None or option.isChecked():result['dialog_error']='sampling must be explicit';app.exit(1);return
+                        if sample_on_join:option.click()
                         shot('02-single-join-confirmation',dialog)
                         dialog.button(QMessageBox.StandardButton.Yes).click()
-                    phase['pending']=True;QTimer.singleShot(150,join);controls['paste'].click()
+                    phase['pending']=True;QTimer.singleShot(150,join)
+                    controls['connect' if sample_on_join else 'paste'].click()
                     phase.update(value=3,pending=False)
                 elif phase['value']==20:
                     controls=mode.member.member_controls
@@ -166,7 +176,13 @@ def main():
                         assert controls['account']['base'] in original['addresses']
                         assert not controls['account']['base'].startswith('https://127.0.0.1:')
                         checks.append('unreachable-first-address-skipped-and-lan-identity-bound')
-                    controls['collect'].click();phase['value']=4
+                    assert controls['collect'].isChecked()==sample_on_join
+                    if sample_on_join:
+                        checks.append('sampling-opted-in-on-invitation-confirmation')
+                    else:
+                        assert request(remote,'/state')['members'][1]['devices'][0].get('source')!='windows_live'
+                        controls['collect'].click()
+                    phase['value']=4
                 elif phase['value']==3 and old_trust and '无法验证宿主证书' in mode.member.member_controls['status'].text():
                     raise AssertionError('旧版仅加载本机 CA 的方式在确认宿主后仍然无法连接')
                 elif phase['value']==4:
