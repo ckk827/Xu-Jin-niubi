@@ -1,9 +1,11 @@
-"""Public LAN connection invitations; no credentials or unverified network fetches."""
+"""LAN invitations: public trust data and optional short-lived one-use login code."""
 import base64
 import binascii
 import json
+import math
 import re
 import ssl
+import time
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -12,7 +14,7 @@ from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 
 PREFIX = "soulband://join/"
-CONNECTION_REVISION = "20261210-trust2"
+CONNECTION_REVISION = "20261210-join3"
 
 
 def tls_failure(error):
@@ -75,17 +77,39 @@ def invitation(base, pem):
     return PREFIX + base64.urlsafe_b64encode(json.dumps(value, separators=(",", ":")).encode()).decode()
 
 
+def join_invitation(bases, pem, code, expires_at):
+    bases=list(dict.fromkeys(address(v) for v in bases))
+    if not bases or len(bases)>8 or not re.fullmatch(r'[A-Fa-f0-9]{10}',code):
+        raise ValueError('加入邀请缺少有效地址或登录码')
+    value={'version':2,'address':bases[0],'addresses':bases,'ca':certificate(pem)['ca'],
+           'code':code.upper(),'expires_at':expires_at}
+    return PREFIX+base64.urlsafe_b64encode(json.dumps(value,separators=(',',':')).encode()).decode()
+
+
 def parse(value):
     value = value.strip()
     if not value.startswith(PREFIX) or len(value) > 20000:
         raise ValueError("请粘贴宿主在设备联机页复制的完整连接信息")
     try:
         payload = json.loads(base64.b64decode(value[len(PREFIX):], altchars=b"-_", validate=True))
-        if not isinstance(payload, dict) or set(payload) != {"version", "address", "ca"} or payload["version"] != 1:
+        if not isinstance(payload,dict):raise ValueError()
+        version=payload.get('version')
+        expected={'version','address','ca'} if version==1 else {'version','address','addresses','ca','code','expires_at'}
+        if set(payload)!=expected or type(version) is not int or version not in (1,2):
             raise ValueError()
-        return {"address": address(payload["address"]), **certificate(payload["ca"])}
+        result={"address": address(payload["address"]), **certificate(payload["ca"])}
+        if version==2:
+            bases=payload['addresses'];code=payload['code'];expiry=payload['expires_at']
+            if not isinstance(bases,list) or not 1<=len(bases)<=8 or not isinstance(code,str) or not re.fullmatch(r'[A-Fa-f0-9]{10}',code):raise ValueError()
+            if not isinstance(expiry,(int,float)) or isinstance(expiry,bool) or not math.isfinite(expiry):raise ValueError()
+            if expiry<=time.time():raise ValueError('expired invitation')
+            bases=list(dict.fromkeys(address(v) for v in bases))
+            if result['address']!=bases[0]:raise ValueError()
+            result.update(addresses=bases,code=code.upper(),expires_at=expiry)
+        return result
     except (ValueError, TypeError, AttributeError, binascii.Error) as exc:
-        raise ValueError("连接信息不完整或证书无效，请让宿主重新复制") from exc
+        if str(exc)=='expired invitation':raise ValueError('加入邀请已过期，请宿主重新复制加入邀请') from exc
+        raise ValueError("加入邀请不完整或证书无效，请让宿主重新复制") from exc
 
 
 def context(pem):

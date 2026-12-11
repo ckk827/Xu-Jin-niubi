@@ -3,6 +3,7 @@ import base64
 import json
 from pathlib import Path
 import ssl
+import time
 import sys
 import unittest
 import uuid
@@ -46,6 +47,20 @@ class LanTrustTests(unittest.TestCase):
         self.assertTrue(context.check_hostname)
         self.assertEqual(context.verify_mode,ssl.CERT_REQUIRED)
         self.assertEqual(len(context.get_ca_certs()),1)
+
+    def test_join_invitation_supplies_one_use_code_and_candidate_addresses(self):
+        addresses=['https://192.168.1.20:8766','https://10.0.0.20:8766']
+        link=lan_trust.join_invitation(addresses,self.pem,'0123456789',time.time()+300)
+        value=lan_trust.parse(link)
+        self.assertEqual(value['addresses'],addresses)
+        self.assertEqual(value['code'],'0123456789')
+        self.assertEqual(value['ca'],self.pem)
+
+    def test_expired_join_invitation_rejected_before_connecting(self):
+        link=lan_trust.join_invitation(['https://localhost:8766'],self.pem,'0123456789',time.time()-1)
+        with self.assertRaisesRegex(ValueError,'已过期'):lan_trust.parse(link)
+        link=lan_trust.join_invitation(['https://localhost:8766'],self.pem,'0123456789',float('nan'))
+        with self.assertRaises(ValueError):lan_trust.parse(link)
 
 
 if __name__=='__main__':unittest.main()

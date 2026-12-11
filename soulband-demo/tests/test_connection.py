@@ -24,7 +24,7 @@ class ConnectionTests(unittest.TestCase):
     def test_remote_and_seat_cannot_manage_host(self):
         token=self.local.post('/api/demo/seat',json={'member_id':'m2'}).json()['token']
         for client,headers in [(self.remote,{}),(self.local,{'Authorization':'Bearer '+token})]:
-            for path in ('start','stop','pair-code','revoke'):
+            for path in ('start','stop','pair-code','revoke','join-invitation'):
                 response=client.post('/api/connection/'+path,headers=headers,json={'member_id':'m1','device':'pc'})
                 self.assertIn(response.status_code,(401,403),response.text)
             self.assertIn(client.get('/api/connection/status',headers=headers).status_code,(401,403))
@@ -37,5 +37,10 @@ class ConnectionTests(unittest.TestCase):
         token=self.remote.post('/api/mobile/pair',json={'code':value['code'],'installation_id':'test-phone-install'}).json()['token']
         self.assertEqual(self.local.post('/api/connection/revoke',json={'member_id':'m2','device':'phone'}).status_code,200)
         self.assertEqual(self.remote.get('/api/state',headers={'Authorization':'Bearer '+token}).status_code,401)
+
+    def test_join_invitation_requires_active_host_before_issuing_code(self):
+        result=self.local.post('/api/connection/join-invitation',json={'member_id':'m2'})
+        self.assertEqual(result.status_code,409,result.text)
+        self.assertFalse(db.read().get('access_codes'))
 
 if __name__=='__main__':unittest.main()

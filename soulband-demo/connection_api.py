@@ -10,6 +10,7 @@ import subprocess
 import time
 
 from fastapi import APIRouter,HTTPException,Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 import uvicorn
 import storage as db
@@ -164,6 +165,24 @@ def revoke(body:PairInput,request:Request):
     if body.device=='phone':return mobile_api.revoke(request,body.member_id)
     if body.device in ('pc','web'):return access.revoke(access.CodeInput(member_id=body.member_id))
     raise HTTPException(400,'请选择设备类型')
+
+class JoinInput(BaseModel):
+    member_id:str
+
+@router.post('/join-invitation')
+def join_invitation(body:JoinInput,request:Request):
+    host_only(request)
+    info=describe(request,addresses())
+    if not info['enabled'] or not info['addresses']:raise HTTPException(409,'请先开启局域网联机')
+    try:pem=(TLS_DIR/'soulband-ca.crt').read_text(encoding='ascii');lan_trust.certificate(pem)
+    except (OSError,ValueError) as exc:raise HTTPException(409,str(exc)) from exc
+    person=require_member(db.read(),body.member_id)
+    login=access.code(access.CodeInput(member_id=body.member_id),request)
+    expiry=time.time()+login['expires_seconds']
+    value=lan_trust.join_invitation(info['addresses'],pem,login['code'],expiry)
+    return JSONResponse({'invitation':value,'member_id':person['id'],'member_name':person['name'],
+                         'expires_at':expiry,'expires_seconds':login['expires_seconds']},
+                        headers={'Cache-Control':'no-store'})
 
 @router.get('/ca')
 def public_ca(request:Request):

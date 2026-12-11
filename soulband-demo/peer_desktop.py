@@ -44,16 +44,23 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         back.clicked.connect(on_return)
     heading = QLabel("加入已有寝室"); form_layout.addWidget(heading)
     if embedded:heading.setStyleSheet("font-size:26px; font-weight:600; margin-bottom:18px;")
-    form_layout.addWidget(QLabel("宿主地址或连接信息"))
-    host = QLineEdit(args.host); host.setMaxLength(20000); host.setPlaceholderText("粘贴宿主复制的连接信息，或输入 HTTPS 地址"); form_layout.addWidget(host)
-    paste = QPushButton('粘贴连接信息');form_layout.addWidget(paste)
-    form_layout.addWidget(QLabel("成员登录码"))
+    address_label=QLabel('加入邀请' if embedded else '宿主地址或加入邀请');form_layout.addWidget(address_label)
+    host = QLineEdit('' if embedded and args.host=='https://' else args.host); host.setMaxLength(20000); host.setPlaceholderText("粘贴宿主发来的加入邀请"); form_layout.addWidget(host)
+    paste = QPushButton('粘贴邀请并加入');form_layout.addWidget(paste)
+    manual=QCheckBox('手动填写地址和登录码');form_layout.addWidget(manual)
+    code_label=QLabel('成员登录码');form_layout.addWidget(code_label)
     code = QLineEdit(pair_code); code.setMaxLength(10); code.setPlaceholderText("一次性 10 位成员登录码"); form_layout.addWidget(code)
     allow = QCheckBox("允许局域网 HTTP 样例测试；外部网络必须使用 HTTPS"); form_layout.addWidget(allow)
     if embedded:allow.hide()
+    if embedded:code_label.hide();code.hide()
+    else:manual.hide()
+    def manual_changed(checked):
+        code_label.setVisible(checked);code.setVisible(checked)
+        address_label.setText('宿主地址或加入邀请' if checked else '加入邀请')
+    manual.toggled.connect(manual_changed)
     collect = QCheckBox("采集这台电脑状态（可随时暂停）"); collect.setEnabled(False); toolbar.addWidget(collect)
     if embedded:collect.hide()
-    connect = QPushButton("配对并打开我的寝室"); form_layout.addWidget(connect)
+    connect = QPushButton("加入寝室" if embedded else "配对并打开我的寝室"); form_layout.addWidget(connect)
     if embedded:connect.setStyleSheet("background:#2c64d8; color:white;")
     status = QLabel("未连接");status.setWordWrap(True);status.setMaximumWidth(700); toolbar.addStretch(); toolbar.addWidget(status)
     copy_error=QPushButton('复制错误详情');toolbar.addWidget(copy_error);copy_error.hide()
@@ -79,19 +86,23 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     configure_web();layout.addWidget(web, 1)
     if embedded:web.hide()
     pix = QPixmap(32, 32); pix.fill(QColor("#7b65ce")); tray = QSystemTrayIcon(QIcon(pix), window); tray.setToolTip("宿伴 · 成员提醒"); tray.show()
-    account = {}; active = {"job": None}; seen = set(); trust = {"base":None,"pem":None}; incoming = {'invite':None}; diagnostics={}
+    account = {}; active = {"job": None,"address":None}; seen = set(); trust = {"base":None,"pem":None,"bases":[]}; incoming = {'invite':None}; diagnostics={}
     def paste_invitation():
         value=app.clipboard().text().strip()
         try:invite=lan_trust.parse(value)
-        except ValueError:
-            status.setText('请复制宿主页面的“连接信息”，不是“复制地址”；完整信息以 soulband://join/ 开头。');return
+        except ValueError as exc:
+            status.setText(str(exc) if value.startswith(lan_trust.PREFIX) else '请让宿主点击“复制加入邀请”，不是“复制地址”。');return
         incoming['invite']=invite;host.setText(invite['address']);code.setFocus()
-        status.setText('已导入宿主连接信息，配对时请核对证书指纹')
+        if invite.get('code'):
+            code.setText(invite['code']);pair()
+        else:
+            manual.setChecked(True)
+            status.setText('已导入旧版连接信息，请填写成员登录码；新版宿主可直接复制加入邀请。')
     paste.clicked.connect(paste_invitation)
     copy_error.clicked.connect(lambda:app.clipboard().setText(json.dumps(diagnostics,ensure_ascii=False,indent=2)))
 
     def connection_context(base):
-        return lan_trust.context(trust["pem"]) if trust["base"]==base else tls_context()
+        return lan_trust.context(trust["pem"]) if trust["base"]==base or base in trust['bases'] else tls_context()
 
     class Worker(QThread):
         finished_data = Signal(object)
@@ -111,11 +122,11 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         worker.finished_data.connect(done)
         def failed(value):
             diagnostics.clear()
-            diagnostics.update(revision=lan_trust.CONNECTION_REVISION,address=account.get('base') or host.text().strip(),
+            diagnostics.update(revision=lan_trust.CONNECTION_REVISION,address=active['address'] or account.get('base') or host.text().strip(),
                                **value)
             if diagnostics['address'].startswith(lan_trust.PREFIX):
                 diagnostics['address']=incoming['invite']['address'] if incoming['invite'] else '连接信息尚未解析'
-            confirmed=bool(trust['pem']) and trust['base']==diagnostics['address'].rstrip('/')
+            confirmed=bool(trust['pem']) and diagnostics['address'].rstrip('/') in [trust['base'],*trust['bases']]
             diagnostics['host_ca_confirmed']=confirmed
             if confirmed:diagnostics['confirmed_ca_sha256']=lan_trust.certificate(trust['pem'])['ca_sha256']
             if value['tls']:
@@ -162,6 +173,9 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         elif incoming['invite'] and value==incoming['invite']['address']:
             invite=incoming['invite']
         else:incoming['invite']=None
+        if invite and invite.get('code'):
+            if invite['expires_at']<=time.time():status.setText('加入邀请已过期，请宿主重新复制加入邀请');return
+            code.setText(invite['code'])
         base = (invite['address'] if invite else value).rstrip("/"); parsed = urlparse(base)
         if parsed.scheme not in ("https", "http") or not parsed.hostname or parsed.path or parsed.query or parsed.fragment or parsed.username:
             QMessageBox.warning(window, "地址无效", "请输入 http(s)://宿主地址:端口"); return
@@ -175,24 +189,43 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
                 QMessageBox.warning(window, "连接未授权", "HTTP 仅允许明确勾选后的局域网测试"); return
         entered = code.text().strip()
         if len(entered)!=10:
-            QMessageBox.warning(window,"登录码无效","请输入宿主生成的 10 位成员登录码");return
+            status.setText('请粘贴宿主的加入邀请；手动连接时需填写 10 位成员登录码。');return
         if invite and (trust['base']!=base or trust['pem']!=invite['ca']):
             dialog=QMessageBox(window);dialog.setObjectName('trust-host-dialog')
-            dialog.setWindowTitle('核对宿主证书');dialog.setTextFormat(Qt.TextFormat.PlainText)
+            dialog.setWindowTitle('确认加入寝室');dialog.setTextFormat(Qt.TextFormat.PlainText)
             fingerprint=invite['ca_sha256'].upper()
             fingerprint=' '.join(fingerprint[i:i+8] for i in range(0,len(fingerprint),8))
-            dialog.setText('宿主：'+base+'\n\n证书 SHA-256：\n'+fingerprint+'\n\n请与宿主“设备联机”页面的指纹核对。只在本次连接中信任此证书，不修改系统证书。')
+            if invite.get('code'):
+                dialog.setText('加入这个宿主的寝室？\n'+base+'\n\n请确认邀请来自你的舍友。软件会自动完成证书配置和成员配对，不修改系统证书。')
+                dialog.setDetailedText('证书 SHA-256：\n'+fingerprint)
+            else:dialog.setText('宿主：'+base+'\n\n证书 SHA-256：\n'+fingerprint+'\n\n请与宿主“设备联机”页面的指纹核对。只在本次连接中信任此证书，不修改系统证书。')
             dialog.setStandardButtons(QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.Cancel)
             dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
-            dialog.button(QMessageBox.StandardButton.Yes).setText('核对一致，继续')
+            dialog.button(QMessageBox.StandardButton.Yes).setText('加入寝室' if invite.get('code') else '核对一致，继续')
             dialog.button(QMessageBox.StandardButton.Cancel).setText('取消')
             if dialog.exec()!=QMessageBox.StandardButton.Yes:return
-            configure_web(invite['ca']);trust.update(base=base,pem=invite['ca'])
+            configure_web(invite['ca']);trust.update(base=base,pem=invite['ca'],bases=invite.get('addresses',[base]))
+        candidates=invite.get('addresses',[base]) if invite else [base]
         def perform():
-            with httpx.Client(timeout=10, trust_env=False, verify=connection_context(base)) as client:
-                response = client.post(base + "/api/access/redeem", json={"code": entered, "platform": "pc"})
+            selected=base;failures=[]
+            if invite and invite.get('code'):
+                for target in candidates:
+                    active['address']=target
+                    try:
+                        with httpx.Client(timeout=3,trust_env=False,verify=connection_context(target)) as probe:
+                            health=probe.get(target+'/api/health');health.raise_for_status()
+                            if health.json().get('app')!='soulband-demo':raise RuntimeError('该地址不是宿伴宿主')
+                        selected=target;break
+                    except (httpx.HTTPError,ValueError,RuntimeError) as exc:failures.append(exc)
+                else:
+                    tls=next((e for e in failures if lan_trust.tls_failure(e)),None)
+                    if tls:raise tls
+                    raise RuntimeError('邀请中的地址均无法连接，请确认同一 Wi-Fi 或热点、宿主联机已开启，并允许 Windows 专用网络访问。')
+            active['address']=selected
+            with httpx.Client(timeout=10, trust_env=False, verify=connection_context(selected)) as client:
+                response = client.post(selected + "/api/access/redeem", json={"code": entered, "platform": "pc"})
                 if not response.is_success: raise RuntimeError(response.json().get("detail", "配对失败"))
-                return {**response.json(), "base": base}
+                return {**response.json(), "base": selected}
         status.setText('正在连接宿主…')
         copy_error.hide()
         run(perform, paired)

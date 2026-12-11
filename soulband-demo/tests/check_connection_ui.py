@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright,expect
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 import lan_trust
-OUT=ROOT.parent/'output/connection-trust-2026-12-10/browser'
+OUT=ROOT.parent/'output/quick-join-2026-12-10/browser'
 def free_port():
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));return sock.getsockname()[1]
 
@@ -40,8 +40,9 @@ def main():
             expect(page.get_by_role('button',name='关闭联机',exact=True)).to_be_visible(timeout=30000)
             assert tls_request('/health')['ok']
             advertised=page.request.get(base+'/api/connection/status').json()['addresses'][0]
-            page.get_by_role('button',name='复制连接信息',exact=True).first.click()
-            expect(page.locator('#toast')).to_contain_text('连接信息已复制')
+            page.locator('#connection-device').select_option('pc')
+            page.get_by_role('button',name='复制加入邀请',exact=True).click()
+            expect(page.locator('#toast')).to_contain_text('复制加入邀请')
             copied=page.evaluate('navigator.clipboard.readText()')
             public=lan_trust.parse(copied)
             assert public['address']==advertised
@@ -49,7 +50,10 @@ def main():
             shown=' '.join(public['ca_sha256'].upper()[i:i+8] for i in range(0,64,8))
             expect(page.locator('.connection-fingerprint')).to_contain_text(shown)
             assert page.request.get(base+'/api/connection/invitation',params={'address':'https://example.org:8766'}).status==409
-            shot('02-public-connection-invitation-copied')
+            assert public['code'] and public['addresses'][0]==advertised
+            assert page.get_by_role('button',name='复制地址',exact=True).count()==0
+            shot('02-one-join-invitation-copied')
+            page.locator('#connection-device').select_option('phone')
             context=ssl.create_default_context(cafile=str(folder/'tls/soulband-ca.crt'))
             with urllib.request.urlopen(advertised+'/api/health',context=context,timeout=15) as response:
                 assert json.load(response)['ok']
@@ -66,9 +70,10 @@ def main():
             assert pair['member_id']=='m2',pair
             shot('03-phone-code-bound-to-member')
             page.locator('#connection-device').select_option('pc')
-            page.get_by_role('button',name='生成配对码',exact=True).click()
-            expect(page.locator('[data-pair-code]')).to_be_visible()
-            member_code=page.locator('[data-pair-code]').inner_text()
+            page.get_by_role('button',name='复制加入邀请',exact=True).click()
+            expect(page.locator('#toast')).to_contain_text('已为阿泽复制加入邀请')
+            member_code=lan_trust.parse(page.evaluate('navigator.clipboard.readText()'))['code']
+            assert page.locator('[data-pair-code]').count()==0
             paired=tls_request('/access/redeem',{'code':member_code,'platform':'pc'})
             assert paired['member_id']=='m2'
             headers={'Authorization':'Bearer '+paired['token'],'X-Member-Id':'m1'}

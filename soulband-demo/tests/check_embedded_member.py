@@ -10,12 +10,14 @@ def free_port():
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));return sock.getsockname()[1]
 
 def main():
+    quick='--quick-join' in sys.argv
     folder=ROOT/'tests/.data'/('embedded-'+uuid.uuid4().hex);folder.mkdir(parents=True)
-    out=ROOT.parent/'output/connection-trust-2026-12-10/native';out.mkdir(parents=True,exist_ok=True)
+    out=ROOT.parent/('output/quick-join-2026-12-10/native' if quick else 'output/connection-trust-2026-12-10/native');out.mkdir(parents=True,exist_ok=True)
     prepare_tls.prepare(folder/'tls')
     prepare_tls.prepare(folder/'member-tls')
     local_port,remote_port=free_port(),free_port()
     local=f'http://127.0.0.1:{local_port}';remote=f'https://127.0.0.1:{remote_port}'
+    admin_port=free_port();admin=f'http://127.0.0.1:{admin_port}' if quick else remote
     context=ssl.create_default_context(cafile=str(folder/'tls/soulband-ca.crt'))
     def request(base,path,data=None,token=None,method=None):
         req=urllib.request.Request(base+'/api'+path,data=None if data is None else json.dumps(data).encode(),method=method,headers={'Content-Type':'application/json',**({'Authorization':'Bearer '+token} if token else {})})
@@ -26,13 +28,22 @@ def main():
         command=[sys.executable,'-m','uvicorn','app:app','--host','127.0.0.1','--port',str(port)]
         if not secure:command=[sys.executable,'tests/run_connection_host.py','--port',str(port),'--lan-port',str(free_port()),'--tls-dir',str(folder/'local-tls')]
         if secure:command+=['--ssl-certfile',str(folder/'tls/server.crt'),'--ssl-keyfile',str(folder/'tls/server.key')]
+        if secure and quick:command=[sys.executable,'tests/run_connection_host.py','--port',str(admin_port),'--lan-port',str(remote_port),'--tls-dir',str(folder/'tls')]
         processes.append(subprocess.Popen(command,cwd=ROOT,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW))
     try:
-        for base in (local,remote):
+        for base in (local,admin):
             for _ in range(100):
                 try:request(base,'/health');break
                 except OSError:time.sleep(.1)
-        code=request(remote,'/access/code',{'member_id':'m2'})['code']
+        if quick:
+            request(admin,'/connection/start',{})
+            issued=request(admin,'/connection/join-invitation',{'member_id':'m2'})
+            original=lan_trust.parse(issued['invitation'])
+            # A real closed port first, then advertised LAN addresses. This tests
+            # fallback without mocking the network or disabling TLS validation.
+            quick_link=lan_trust.join_invitation([f'https://127.0.0.1:{free_port()}',*original['addresses']],original['ca'],original['code'],original['expires_at'])
+            code=original['code']
+        else:code=request(remote,'/access/code',{'member_id':'m2'})['code']
         os.environ['QT_QPA_PLATFORM']='windows'
         for key in ('QTWEBENGINE_CHROMIUM_FLAGS','QT_OPENGL','QTWEBENGINE_DISABLE_SANDBOX'):
             os.environ.pop(key,None)
@@ -86,8 +97,22 @@ def main():
                 elif phase['value']==2 and mode.member:
                     assert stack.currentWidget() is mode.member and mode.member.window() is window
                     controls=mode.member.member_controls
-                    controls['host'].setText(remote);controls['code'].setText(code)
-                    shot('01-join-form-same-window');controls['connect'].click();phase['value']=20
+                    if quick:
+                        assert not controls['code'].isVisible() and not controls['code'].text()
+                        shot('01-empty-single-invitation-form')
+                        app.clipboard().setText(quick_link);phase['value']=30
+                    else:
+                        controls['host'].setText(remote);controls['code'].setText(code)
+                        shot('01-join-form-same-window');controls['connect'].click();phase['value']=20
+                elif phase['value']==30:
+                    controls=mode.member.member_controls
+                    def join():
+                        dialog=app.activeModalWidget()
+                        if not isinstance(dialog,QMessageBox):result['dialog_error']='missing quick join confirmation';app.exit(1);return
+                        shot('02-single-join-confirmation',dialog)
+                        dialog.button(QMessageBox.StandardButton.Yes).click()
+                    phase['pending']=True;QTimer.singleShot(150,join);controls['paste'].click()
+                    phase.update(value=3,pending=False)
                 elif phase['value']==20:
                     controls=mode.member.member_controls
                     if '无法验证宿主证书' not in controls['status'].text() or not controls['connect'].isEnabled():return
@@ -115,7 +140,7 @@ def main():
                     assert controls['paste'].isEnabled()
                     controls['paste'].click()
                     assert controls['host'].text()==remote
-                    assert controls['status'].text().startswith('已导入宿主连接信息'),controls['status'].text()
+                    assert controls['status'].text().startswith('已导入旧版连接信息'),controls['status'].text()
                     def cancel():
                         dialog=app.activeModalWidget()
                         if not isinstance(dialog,QMessageBox):result['dialog_error']='missing cancel dialog';app.exit(1);return
@@ -137,6 +162,10 @@ def main():
                 elif phase['value']==3 and mode.member.member_controls['account']:
                     controls=mode.member.member_controls;token['value']=controls['account']['token']
                     assert controls['account']['member_id']=='m2'
+                    if quick:
+                        assert controls['account']['base'] in original['addresses']
+                        assert not controls['account']['base'].startswith('https://127.0.0.1:')
+                        checks.append('unreachable-first-address-skipped-and-lan-identity-bound')
                     controls['collect'].click();phase['value']=4
                 elif phase['value']==3 and old_trust and '无法验证宿主证书' in mode.member.member_controls['status'].text():
                     raise AssertionError('旧版仅加载本机 CA 的方式在确认宿主后仍然无法连接')
@@ -166,7 +195,7 @@ def main():
         QTimer.singleShot(75000,lambda:app.exit(1))
         window.show();view.setUrl(QUrl(local));exit_code=app.exec();mode.shutdown()
         assert exit_code==0 and result['ok'],(phase,result)
-        (out/'results.json').write_text(json.dumps({'checks':checks,'count':len(checks),'independent_room_ca':True,'untrusted_ca_rejected_before_confirmation':True,'explicit_confirmation_required':True,'one_qapplication':True,'same_window':True,'tls_verified':True,'actual_windows_sampling':True,'native_windows_platform':True,'chromium_sandbox_enabled':True,'other_physical_computer':False},ensure_ascii=False,indent=2),encoding='utf-8')
+        (out/'results.json').write_text(json.dumps({'checks':checks,'count':len(checks),'quick_join':quick,'independent_room_ca':True,'lan_address_used':quick,'explicit_confirmation_required':True,'one_qapplication':True,'same_window':True,'tls_verified':True,'actual_windows_sampling':True,'native_windows_platform':True,'chromium_sandbox_enabled':True,'other_physical_computer':False},ensure_ascii=False,indent=2),encoding='utf-8')
         print(json.dumps({'checks':checks,'count':len(checks),'phase':phase},ensure_ascii=False))
         window.close();window.deleteLater();app.processEvents()
     finally:
