@@ -8,7 +8,6 @@ import re
 import time
 import uuid
 import sys
-import ipaddress
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from decimal import Decimal
@@ -40,7 +39,7 @@ import connection_api
 from model_connection import SettingsInput
 from notification_policy import deliverable
 from members import demo_member as member
-from policy import MANUAL_STATE_LIFETIME_SECONDS
+from policy import MANUAL_STATE_LIFETIME_SECONDS, MAX_ROOM_MEMBERS, MIN_ROOM_MEMBERS
 
 ROOT = Path(__file__).resolve().parent
 INFERENCE_LOCK = asyncio.Lock()
@@ -82,10 +81,11 @@ async def acquire_inference():
 def live_view(raw):
     """Small payload for incremental pollers: freshness without a full state."""
     now = time.time()
+    simulate = sensing.simulation_enabled(raw)
     devices = []
     for person in raw["members"]:
         for device in person["devices"]:
-            view = sensing.device_view(device, now)
+            view = sensing.device_view(device, now, simulate=simulate)
             devices.append({"member_id": person["id"], "device_id": device["id"],
                             "signal": view.get("signal"), "stale": view.get("stale"),
                             "locked": view.get("locked"), "idle_seconds": view.get("idle_seconds"),
@@ -129,7 +129,8 @@ def notify(state, target, clause, cycle, message, reason, source, kind="auto"):
     mode = person["notify"]
     devices = ["pc", "phone"] if mode == "all" else (["pc"] if mode == "pc" else ["phone"])
     if mode == "active":
-        active = [d["id"] for d in person["devices"] if sensing.device_view(d)["signal"] == "active"]
+        simulate = sensing.simulation_enabled(state)
+        active = [d["id"] for d in person["devices"] if sensing.device_view(d, simulate=simulate)["signal"] == "active"]
         devices = active[:1] or ["phone"]
     state["reminders"].append({"id": uid("n"), "target": target, "clause_id": clause["id"],
                                "clause_ids": [clause["id"]],
@@ -138,6 +139,21 @@ def notify(state, target, clause, cycle, message, reason, source, kind="auto"):
                                "time": sensing.prepare(state)["clock"]["time"], "read": False,
                                "status": "应用内消息已生成", "created": time.time()})
     db.trace(state, "提醒已生成", f"{person['name']} · {clause['title']} · {kind}", source)
+
+
+def reminder_summary(active, windows, states, sent):
+    if not active:
+        return "当前没有生效公约，未发送自动提醒。"
+    prefix = f"当前按已生效的公约 v{active['version']} 判断。"
+    if sent:
+        return prefix + f"已生成 {sent} 条静音提醒。"
+    if not windows:
+        return prefix + "此刻没有适用的自动静音条款，未发送提醒。"
+    resting = {identity for identity, status in states.items() if status == "resting"}
+    if not any(resting.intersection(quiet_rules.scope(clause, states)["member_ids"])
+               for clause in active["clauses"] if clause["id"] in windows):
+        return prefix + "当前有适用的静音条款，适用成员中暂无人被判断为可能休息，未发送提醒。"
+    return prefix + "当前有适用的静音条款，本次没有生成新的提醒。"
 
 
 async def run_analysis(trigger="manual"):
@@ -157,16 +173,18 @@ async def run_analysis(trigger="manual"):
                 context = sensing.prepare(state)
                 engine.validate_analysis(context, result)
                 active = engine.active_proposal(context)
+                windows = {item["clause_id"]: item["cycle"] for item in scheduling.open_windows(context)}
                 blocked = []
+                sent = 0
                 state_map = {s.member_id: s.status for s in result.states}
                 for decision in result.decisions:
                     clause = next((c for c in active["clauses"] if c["id"] == decision.clause_id), None) if active else None
                     if not clause or clause["kind"] != "quiet":
                         blocked.append("未引用有效静音条款")
                         continue
-                    inside, cycle = engine.quiet_window(context, clause)
+                    cycle = windows.get(clause["id"])
                     eligible = quiet_rules.scope(clause, list(state_map))["member_ids"]
-                    if (not inside or decision.target not in eligible or state_map.get(decision.target) != "active"
+                    if (not cycle or decision.target not in eligible or state_map.get(decision.target) != "active"
                             or not any(state_map.get(identity) == "resting" for identity in eligible)):
                         blocked.append("时段或活动依据不满足")
                         continue
@@ -185,14 +203,16 @@ async def run_analysis(trigger="manual"):
                         blocked.append("文案包含无依据的违规或噪声认定")
                         continue
                     notify(state, decision.target, clause, cycle, decision.message, decision.reason, source)
+                    sent += 1
                 if active:
                     scheduling.mark_fired(state)
                 else:
                     state["scheduler"] = None
-                state["analysis"] = {**result.model_dump(), "source": source, "elapsed": round(time.perf_counter() - started, 3),
+                summary = reminder_summary(active, windows, state_map, sent)
+                state["analysis"] = {**result.model_dump(), "summary": summary, "source": source, "elapsed": round(time.perf_counter() - started, 3),
                                      "blocked": blocked, "time": context["clock"]["time"], "version": state["active_id"],
                                      "trigger": trigger, "context_key": sensing.analysis_key(state)}
-                db.trace(state, "活动与提醒判断", result.summary + (" 拦截：" + "；".join(blocked) if blocked else ""), source)
+                db.trace(state, "活动与提醒判断", summary + (" 拦截：" + "；".join(blocked) if blocked else ""), source)
                 return state["analysis"]
             analysis = db.mutate(commit)
             # Any completed run covers this context, so the device watcher must not repeat it.
@@ -216,8 +236,20 @@ def signature(state):
     return sensing.analysis_key(state)
 
 
+def expire_host_reading(state, config):
+    if not config["enabled"]:
+        return
+    owner = next((p for p in state["members"] if p["id"] == config["member_id"]), None)
+    if owner:
+        pc = next(d for d in owner["devices"] if d["id"] == "pc")
+        if pc.get("source") == sensing.LIVE_SOURCE and not pc.get("peer_key"):
+            pc.update(signal="unknown", expires_at=0, idle_seconds=None, locked=None,
+                      error="采集已暂停或本机已重新绑定")
+
+
 async def collect_windows_once():
-    config = db.read().get("local_sensor", sensing.defaults())
+    initial = db.read()
+    config = initial.get("local_sensor", sensing.defaults())
     if not config["enabled"] or not config["member_id"]:
         return
     try:
@@ -232,7 +264,8 @@ async def collect_windows_once():
 
     def commit(state):
         current = state.get("local_sensor", sensing.defaults())
-        if not current["enabled"] or current["generation"] != config["generation"]:
+        if (state.get("room_id") != initial.get("room_id") or not current["enabled"]
+                or current["generation"] != config["generation"]):
             return
         person = member(state, current["member_id"])
         pc = next(d for d in person["devices"] if d["id"] == "pc")
@@ -317,6 +350,13 @@ async def scheduler_worker():
 @asynccontextmanager
 async def lifespan(app):
     initial = db.read()
+    if initial.get("local_sensor", {}).get("enabled"):
+        def suspend_host_sampling(state):
+            config = state["local_sensor"]
+            expire_host_reading(state, config)
+            config.update(enabled=False, generation=config["generation"] + 1, last_error=None)
+            invalidate(state)
+        db.mutate(suspend_host_sampling)
     # A saved local choice may resume on subsequent boots; first boot never downloads.
     if initial["mode"] == "ollama" and initial.get("model_configured"):
         local_model_setup.start(initial["model"])
@@ -356,9 +396,13 @@ def health():
 @app.get("/api/state")
 def state_view(request: Request, x_member_id: str = Header(default="m1"), since: int | None = None):
     raw = db.read()
+    if request.state.local_demo and not any(m["id"] == x_member_id for m in raw["members"]):
+        x_member_id = raw["members"][0]["id"]
     identity = {"member_id": x_member_id, "local_demo": request.state.local_demo,
                 "seat": getattr(request.state, "seat", False)}
-    if since is not None and since == raw["revision"]:
+    analysis = raw.get("analysis")
+    analysis_expired = analysis and analysis.get("context_key") != sensing.analysis_key(raw)
+    if since is not None and since == raw["revision"] and not analysis_expired:
         # Unchanged structure still carries live device freshness and busy state,
         # so the client can update labels without rebuilding the page.
         return {"unchanged": True, "revision": raw["revision"], "server_time": time.time(),
@@ -366,7 +410,7 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
                 "live": live_view(raw),
                 "identity": identity}
     state = sensing.prepare(raw)
-    if state["analysis"] and state["analysis"].get("context_key") != sensing.analysis_key(state):
+    if analysis_expired:
         state["analysis"] = None
     member(state, x_member_id)
     # Shared demo data plus only the selected profile's inbox. Private requests are never stored here.
@@ -387,6 +431,7 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
     state["demands"] = [d for d in state["demands"] if d.get("visibility", "public") == "public" or d["member_id"] == x_member_id]
     state["feedbacks"] = [{k:v for k,v in f.items() if k != "reporter"} for f in state["feedbacks"]]
     state["identity"] = identity
+    state["room_limits"] = {"min": MIN_ROOM_MEMBERS, "max": MAX_ROOM_MEMBERS}
     if request.state.local_demo:
         state["api_key_saved"] = bool(model_connection.saved_key(state.get("api_base_url", "")))
         state["cache_settings"] = cache_settings.view()
@@ -431,6 +476,10 @@ async def generate_proposal():
     await acquire_inference()
     try:
         snapshot = db.read()
+        if snapshot.get("room_setup_pending"):
+            raise HTTPException(409, "请先选择寝室人数")
+        if not any(d.get("visibility", "public") == "public" for d in snapshot["demands"]):
+            raise HTTPException(409, "请先提交公开诉求，再生成公约草案")
         runtime.update(busy=True, busy_task="proposal", busy_since=time.time(), error=None)
         try:
             output = await engine.generate(snapshot)
@@ -439,12 +488,15 @@ async def generate_proposal():
             if len(set(clause_ids)) != len(clause_ids) or any(not set(c.sources) <= sources for c in output.clauses):
                 raise ValueError("条款标识重复或引用了不存在的需求")
             def change(state):
-                if any(state.get(k) != snapshot.get(k) for k in ("demands", "mode", "model", "model_connection_revision")) or len(state["proposals"]) != len(snapshot["proposals"]):
+                roster = [(m["id"], m["name"]) for m in state["members"]]
+                previous_roster = [(m["id"], m["name"]) for m in snapshot["members"]]
+                if (roster != previous_roster or len(state["proposals"]) != len(snapshot["proposals"])
+                        or any(state.get(k) != snapshot.get(k) for k in ("demands", "mode", "model", "model_connection_revision"))):
                     raise HTTPException(409, "需求或状态已变化，请重新生成草案")
                 item = {**output.model_dump(), "id": uid("p"), "version": len(state["proposals"]) + 1,
                         "approvals": [], "status": "draft", "source": model_connection.label(state)}
                 state["proposals"].append(item)
-                db.trace(state, "公约草案已生成", f"v{item['version']}，等待四名成员分别审核", item["source"])
+                db.trace(state, "公约草案已生成", f"v{item['version']}，等待 {len(roster)} 名成员分别审核", item["source"])
                 return item
             return db.mutate(change)
         except (RuntimeError, ValueError) as exc:
@@ -567,6 +619,8 @@ def signal(member_id: str, device_id: str, body: SignalInput):
         device = next((d for d in person["devices"] if d["id"] == device_id), None)
         if not device:
             raise HTTPException(404, "设备不存在")
+        if device_id == "pc" and device.get("peer_key") and device.get("expires_at", 0) > time.time():
+            raise HTTPException(409, "此电脑正在真实采集，请先暂停采集再切回模拟")
         label = device["label"]
         device.clear()
         device.update(id=device_id, label=label, signal=body.signal, source="simulation")
@@ -579,15 +633,12 @@ class SensorInput(BaseModel):
     enabled: bool
     active_within_seconds: int = Field(default=sensing.DEFAULT_ACTIVE_SECONDS, ge=1, le=300)
     rest_after_seconds: int = Field(default=sensing.DEFAULT_REST_SECONDS, ge=30, le=7200)
+    expected_generation: int | None = Field(default=None, ge=0)
 
 
 @app.put("/api/sensing")
 async def configure_sensing(body: SensorInput, request: Request, x_member_id: str = Header(default="m1")):
-    try:
-        local = ipaddress.ip_address(request.client.host).is_loopback
-    except (ValueError, AttributeError):
-        local = False
-    if not local:
+    if not request.state.local_demo:
         raise HTTPException(403, "只能在宿主机本机页面绑定或控制这台 Windows，手机页面不会采集手机状态")
     if body.enabled and sys.platform != "win32":
         raise HTTPException(409, "当前宿主不是 Windows，不能开启真实采集")
@@ -596,14 +647,14 @@ async def configure_sensing(body: SensorInput, request: Request, x_member_id: st
     def change(state):
         person = member(state, x_member_id)
         config = state.setdefault("local_sensor", sensing.defaults())
-        if config["member_id"]:
-            previous = member(state, config["member_id"])
-            old_pc = next(d for d in previous["devices"] if d["id"] == "pc")
-            if old_pc.get("source") == sensing.LIVE_SOURCE:
-                old_pc.update(signal="unknown", expires_at=0, idle_seconds=None, locked=None,
-                              error="采集已暂停或本机已重新绑定")
+        if body.expected_generation is not None and body.expected_generation != config["generation"]:
+            raise HTTPException(409, "本机采集绑定已变化，请刷新后重试")
+        expire_host_reading(state, config)
         if body.enabled:
             pc = next(d for d in person["devices"] if d["id"] == "pc")
+            if pc.get("peer_key") and pc.get("expires_at", 0) > time.time():
+                raise HTTPException(409, "另一台电脑正在为此成员采集，请先暂停它")
+            pc.pop("peer_key", None)
             pc.update(signal="unknown", source=sensing.LIVE_SOURCE, expires_at=0, error="等待首次采样")
             # Do not silently combine real PC evidence with a previously seeded sleeping phone.
             if config["member_id"] != x_member_id:
@@ -838,7 +889,7 @@ def toggle_task(task_id: str, request: Request, x_member_id: str = Header(defaul
 class BillInput(BaseModel):
     title: str = Field(min_length=1, max_length=80)
     amount: str = Field(pattern=r"^\d{1,6}(?:\.\d{1,2})?$")
-    participants: list[str] | None = Field(default=None, min_length=1, max_length=6)
+    participants: list[str] | None = Field(default=None, min_length=1, max_length=MAX_ROOM_MEMBERS)
 
 
 @app.post("/api/bills")

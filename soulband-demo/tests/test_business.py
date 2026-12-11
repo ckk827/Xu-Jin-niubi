@@ -8,6 +8,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi.testclient import TestClient
 import app
+import configure_test
 import engine
 import sensing
 import storage as db
@@ -30,6 +31,51 @@ class BusinessTests(unittest.TestCase):
         for n in range(1, 5):
             self.request(f"/proposals/{p['id']}/approve", who=f"m{n}")
         return p
+
+    def test_first_run_room_size_drives_approvals_bills_rota_and_pairing(self):
+        for count in (2, 3, 5, 6):
+            with self.subTest(count=count):
+                db.DB_PATH = Path(__file__).parent / ".data" / f"room-{uuid.uuid4().hex}.sqlite3"
+                configure_test.main()
+                state = self.request("/state", who="m4", method="GET")
+                self.assertTrue(state["room_setup_pending"])
+                self.assertEqual(state["identity"]["member_id"], "m1")
+                self.request("/room/setup", {"member_count": 7}, method="PUT", expected=422)
+                self.assertEqual(self.remote.put("/api/room/setup", json={"member_count": count}).status_code, 401)
+                self.request("/room/setup", {"member_count": count}, method="PUT")
+                configure_test.main()
+                state = self.request("/state", method="GET")
+                roster = [m["id"] for m in state["members"]]
+                self.assertEqual(roster, [f"m{i}" for i in range(1, count + 1)])
+                self.assertFalse(state["room_setup_pending"])
+                self.assertFalse(state["tasks"] or state["demands"])
+                self.request("/proposals/generate", expected=409)
+                db.mutate(lambda s: s.update(mode="demo", model_configured=True))
+                self.request("/demands", {"text": "每天 23:30 到次日 07:00 保持安静"})
+                draft = self.request("/proposals/generate")
+                for member_id in roster[:-1]:
+                    self.request(f"/proposals/{draft['id']}/approve", who=member_id)
+                self.assertIsNone(db.read()["active_id"])
+                self.request(f"/proposals/{draft['id']}/approve", who=roster[-1])
+                self.assertEqual(db.read()["active_id"], draft["id"])
+
+                bill = self.request("/bills", {"title": "公共用品", "amount": "12.00"})
+                self.assertEqual([share["member_id"] for share in bill["shares"]], roster)
+                rota = self.request("/tasks/rota", {"start": "2026-12-11", "days": count, "members": roster})
+                self.assertEqual([task["owner"] for task in rota["items"]], roster)
+                code = self.request("/access/code", {"member_id": roster[-1]})["code"]
+                paired = self.remote.post("/api/access/redeem", json={"code": code, "platform": "pc"})
+                self.assertEqual(paired.json()["member_id"], roster[-1])
+
+    def test_existing_room_and_history_are_kept_after_upgrade(self):
+        approved = self.activate()
+        db.mutate(lambda state: state.pop("room_setup_pending", None))
+        configure_test.main()
+        self.request("/room/setup", {"member_count": 2}, method="PUT", expected=409)
+        state = self.request("/state", method="GET")
+        self.assertEqual(len(state["members"]), 4)
+        self.assertEqual(state["active_id"], approved["id"])
+        self.assertEqual(len(state["demands"]), 4)
 
     def account(self, who="m2", platform="web"):
         code = self.request("/access/code", {"member_id": who})["code"]

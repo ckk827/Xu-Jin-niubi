@@ -131,6 +131,7 @@ class ModelConnectionTests(unittest.TestCase):
 
     def test_external_generate_approve_and_two_stage_analysis_use_same_provider(self):
         self.save_external()
+        db.mutate(lambda state: state.update(simulate_devices=True))
         calls = []
         def handler(request):
             task, raw = json.loads(request.content)["messages"][1]["content"].split("\n数据：", 1)

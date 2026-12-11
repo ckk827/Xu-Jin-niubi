@@ -41,6 +41,18 @@ let pointerActive=false, pendingPaint=false, flushTimer;
 
 function formatIdle(seconds){if(seconds===null||seconds===undefined)return '不可用';const n=Math.floor(seconds);return n<60?n+' 秒':Math.floor(n/60)+' 分 '+n%60+' 秒';}
 function sensorBanner(){const cfg=ui.state.local_sensor;const owner=cfg?.member_id?person(cfg.member_id):null;return `<div class="sensor-banner"><div>${icon('pc',17)}<span><strong>${cfg?.enabled?'Windows 真实采集中 · '+esc(owner.name):'Windows 真实感知已接入'}</strong><small>${cfg?.enabled?'采集的是宿主机这台电脑；手机需安装并配对原生 APK，其他未接入设备为模拟。':'到设置绑定本机和成员后开始采集，未开启前仍使用模拟信号。'}</small></span></div>${button('设备感知设置','to-settings','small secondary','settings')}</div>`;}
+function hostSensingButton(){
+  const cfg=ui.state.local_sensor;
+  if(!ui.state.identity?.local_demo||!cfg.available||deviceType==='phone')return '';
+  const collectingMine=cfg.enabled&&cfg.member_id===ui.member;
+  return button(collectingMine?'暂停采集':'绑定这台电脑',collectingMine?'pause-sensing':'start-sensing','small secondary','pc');
+}
+function sensingPayload(enabled,panel){
+  const cfg=ui.state.local_sensor;
+  return {enabled,expected_generation:cfg.generation,
+    active_within_seconds:Number(panel?.querySelector('#sensor-active-window')?.value??cfg.active_within_seconds),
+    rest_after_seconds:Number(panel?.querySelector('#sensor-rest-window')?.value??cfg.rest_after_seconds)};
+}
 function deviceControl(m,d){
   if(['windows_live','android_live'].includes(d.source)){
     return `<div class="device-control live-device" data-live-device="${m.id}:${d.id}" title="${esc(d.error||'原生设备信号')}">${icon(d.id,12)}<span data-live-label>${liveSignalLabel(d)}</span><b>实测</b></div>`;
@@ -62,8 +74,8 @@ function sensorDetails(m){
 }
 function sensingPanel(){
   const cfg=ui.state.local_sensor;const owner=cfg.member_id?person(cfg.member_id):null;const pc=owner?.devices.find(d=>d.id==='pc');
-  const disabled=!cfg.available||deviceType==='phone';
-  return `<section class="card panel sensing-panel"><div class="panel-title">${icon('pc',17)}Windows 真实设备感知<span class="tag ${cfg.enabled?'green':'gray'}">${cfg.enabled?'采集中':'未开启 / 已暂停'}</span></div><p class="panel-sub">采集宿主机当前会话；切换身份不会自动改绑。</p>
+  const disabled=!ui.state.identity?.local_demo||!cfg.available||deviceType==='phone';
+  return `<section class="card panel sensing-panel"><div class="panel-title">${icon('pc',17)}Windows 真实设备感知<span class="tag ${cfg.enabled?'green':'gray'}">${cfg.enabled?'采集中':'未开启 / 已暂停'}</span></div><p class="panel-sub">采集宿主机当前会话。离开正在采集的演示身份时会暂停，新身份可手动绑定。</p>
   <div class="sensor-reading"><strong>${owner?'当前绑定：'+esc(owner.name):'尚未绑定成员'}</strong><p>${pc?.source==='windows_live'?`电脑信号：${esc(({active:'近期有操作',idle:'持续无操作',away:'暂未操作，尚不足以判断休息',unknown:'未知'})[pc.signal])}<br>输入空闲：${formatIdle(pc.idle_seconds)} · 锁屏：${pc.locked===true?'是':pc.locked===false?'否':'未知'}<br>${pc.error?esc(pc.error):pc.stale?'数据已过期':'已收到真实 Windows API 采样'}`:'开启后会显示实际输入空闲时长与锁屏状态。'}</p></div>
   <div class="inline-fields"><div class="field"><label for="sensor-active-window">近期操作窗口（秒）</label><input id="sensor-active-window" type="number" min="1" max="300" value="${cfg.active_within_seconds}"></div><div class="field"><label for="sensor-rest-window">持续无操作观察时间（秒）</label><input id="sensor-rest-window" type="number" min="30" max="7200" value="${cfg.rest_after_seconds}"></div></div>
   <div class="sensor-actions">${button(cfg.enabled&&cfg.member_id===ui.member?'保存参数并继续采集':'绑定到'+esc(me().name)+'并开始采集','start-sensing','','pc',disabled?'disabled data-fixed-disabled="true"':'')}${button('暂停采集','pause-sensing','secondary','',!cfg.enabled||disabled?'disabled data-fixed-disabled="true"':'')}${button('当前身份电脑切回模拟','simulate-pc','ghost small','',cfg.enabled&&cfg.member_id===ui.member?'disabled data-fixed-disabled="true"':'')}</div>
@@ -152,6 +164,7 @@ async function refresh(force=true){
   const previousView=JSON.stringify([ui.state?.clock,ui.state?.members,ui.state?.analysis?.context_key,ui.state?.local_sensor]);
   const role=ui.member;
   const received=await api('/state'+(force||!ui.state?'':`?since=${ui.state.revision}`));
+  if(role!==ui.member)return;
   document.getElementById('connection-error')?.remove();
   ui.error=null;
   if(received.unchanged){
@@ -162,7 +175,6 @@ async function refresh(force=true){
     }
     return;
   }
-  if(role!==ui.member)return;
   ui.state=received;ui.member=received.identity?.member_id||ui.member;ui.error=null;
   if(!force&&ui.page==='affairs'&&previousAffairs===affairsKey(received)){
     applyLive(received.live);
@@ -261,10 +273,10 @@ function paint(){
 function heading(title,sub,action=''){return `<div class="page-heading"><div><h1>${title}</h1></div>${action}</div>`;}
 function overviewPage(){
   const proposal=active()||latest();const a=ui.state.analysis;const completed=ui.state.tasks.filter(t=>t.done).length;
-  return heading('寝室概览', '四个人的小习惯，也可以慢慢变成共同的默契。')+
+  return heading('寝室概览')+
   `${sensorBanner()}<div class="dashboard-grid"><div><section class="overview-actions"><div class="hero-actions">${button(proposal?'查看我们的公约':'开始共建公约','to-agreement','','chat')}${button('体验主动提醒','analyze','secondary','spark')}</div></section>
-  <div class="section-title"><h2>${icon('users',17)}伙伴此刻</h2><small>${ui.state.clock.mode==='real'?'实际时间':'模拟时间'} ${esc(ui.state.clock.time)} · ${ui.state.members.length} 人</small></div>
-  <div class="members">${ui.state.members.map(memberCard).join('')}</div><div class="member-footer"><span class="fineprint">实测与模拟来源分别标注。设备状态不代表真实睡眠或噪声。</span>${button('纠正我的状态','manual','small ghost','edit')}</div>
+  <div class="section-title"><h2>${icon('users',17)}伙伴此刻</h2>${hostSensingButton()}</div>
+  <div class="members">${ui.state.members.map(memberCard).join('')}</div><div class="member-footer">${button('纠正我的状态','manual','small ghost','edit')}</div>
   ${a?`<div class="panel-tip"><strong>${icon('spark',12)} ${esc(a.source)} · ${a.elapsed}s</strong><br>${esc(a.summary)}${a.blocked.length?'<br>程序拦截：'+esc(a.blocked.join('；')):''}</div>`:''}
   <div class="lower-grid"><section><div class="section-title"><h2>${icon('tasks',16)}一起完成的小事</h2><button class="text-button" data-action="to-affairs">${completed}/${ui.state.tasks.length} 已完成 ${icon('chevron',12)}</button></div><div class="card panel">${taskLines()}</div></section><section><div class="section-title"><h2>${icon('clock',16)}寝室动态</h2><button class="text-button" data-action="to-settings">查看记录 ${icon('chevron',12)}</button></div><div class="card panel">${events(3)}</div></section></div></div>
   <div class="right-col"><section class="card panel"><div class="panel-title">${icon('shield',17)} 我们的共同公约 <span class="tag ${active()?'green':'amber'}">${active()?'已生效':'待共建'}</span></div>${proposal?`<div class="covenant-preview">${proposal.clauses.slice(0,3).map((c,i)=>`<div class="clause-mini"><div><h4>${esc(c.title)}</h4><p>${esc(c.text.length>65?c.text.slice(0,65)+'…':c.text)}</p></div></div>`).join('')}</div>${approvalDots(proposal)}`:`${empty('还没有共同公约','chat')}`} ${button(proposal?'查看公约与审核':'整理第一版公约','to-agreement','full-width ghost','arrow')}</section>
@@ -295,7 +307,7 @@ function agreementPage(){
   <div class="stack"><section class="card panel"><div class="panel-title">${icon('spark',17)} ${p?'共同公约':'准备好，共建第一版公约'} ${p?`<span class="tag ${isActive?'green':'amber'}">${isActive?'生效中':p.status==='archived'?'历史版本':'待审核'}</span>`:''}</div>
   ${ui.state.proposals.length?`<div class="version-tabs">${ui.state.proposals.map(v=>`<button type="button" data-action="select-proposal" data-id="${v.id}" class="${p?.id===v.id?'selected':''}">v${v.version}${v.id===ui.state.active_id?' · 生效':''}</button>`).join('')}</div>`:''}
   ${p?`<h3 class="proposal-title">${esc(p.title)}</h3>${p.conflicts.length?`<div class="conflict">待协商，暂不能确认：<br>${p.conflicts.map(esc).join('<br>')}</div>`:''}${p.clauses.map((c,i)=>`<div class="clause-block"><h3>${esc(c.title)}</h3><p>${esc(c.text)}</p><div class="clause-details">${c.kind!=='quiet'?'<small>共同文字约定 · 当前不根据设备状态自动执行</small>':''}${c.kind==='quiet'?`<small>${icon('moon',12)} 提醒适用时段：${esc(c.start)} — ${esc(c.end)}<br>${esc(scopeLabel(c))}</small>`:''}<small>来源：${c.sources.map(esc).join('、')||'人工补充，待审核'}</small></div></div>`).join('')}
-  <div class="approval-list">${ui.state.members.map(m=>`<span class="approval ${p.approvals.includes(m.id)?'done':''}">${p.approvals.includes(m.id)?icon('check',12):icon('clock',12)}${esc(m.name)} · ${p.approvals.includes(m.id)?'已确认':'待审核'}</span>`).join('')}</div><div class="form-footer">${button('修改为新版本','revise','secondary small','edit',`data-id="${p.id}" ${!isLatest?'disabled data-fixed-disabled="true"':''}`)}<button type="button" class="btn" data-action="approve" data-id="${p.id}" ${disabled?'disabled data-fixed-disabled="true"':''}>${icon('check',15)}${isActive?'已全员确认生效':p.approvals.includes(ui.member)?'你已确认此版本':'以'+esc(me().name)+'身份确认'}</button></div><p class="fineprint mt-3">修改后需全员重新确认。</p>`:empty('先看看左边四位伙伴的需要<br>再生成可审核的共同公约','users')}
+  <div class="approval-list">${ui.state.members.map(m=>`<span class="approval ${p.approvals.includes(m.id)?'done':''}">${p.approvals.includes(m.id)?icon('check',12):icon('clock',12)}${esc(m.name)} · ${p.approvals.includes(m.id)?'已确认':'待审核'}</span>`).join('')}</div><div class="form-footer">${button('修改为新版本','revise','secondary small','edit',`data-id="${p.id}" ${!isLatest?'disabled data-fixed-disabled="true"':''}`)}<button type="button" class="btn" data-action="approve" data-id="${p.id}" ${disabled?'disabled data-fixed-disabled="true"':''}>${icon('check',15)}${isActive?'已全员确认生效':p.approvals.includes(ui.member)?'你已确认此版本':'以'+esc(me().name)+'身份确认'}</button></div><p class="fineprint mt-3">修改后需全员重新确认。</p>`:empty('先提交公开诉求<br>再生成可审核的共同公约','users')}
   <div class="mt-5">${button(modelBusy?'模型正在自动判断，稍候再生成':(p?'重新综合需求生成草案':'综合需求，生成公约草案'),'generate','full-width ghost','spark',modelBusy?'disabled data-fixed-disabled="true"':'')}</div></section>
 </div></div>`;
 }
@@ -306,7 +318,7 @@ function privatePage(){return heading('私密沟通','先说说我的处境和�
 
 function settingsPage(){return heading('演示与设置','看见判断依据，也保留自己的选择。')+`<details class="bench" open><summary class="bench-summary">${icon('settings',17)}测试与演示台</summary><div class="bench-body">
 
-${ui.state.identity?.local_demo?`<section class="card panel wide"><div class="panel-title">${icon('users',17)}同机四座位演示</div><p class="panel-sub">仅限宿主本机，各窗口使用独立成员身份。</p><div class="seat-links">${ui.state.members.map(m=>`<a class="btn small secondary" href="/?seat=${esc(m.id)}" target="_blank" rel="noopener">${icon('arrow',13)}${esc(m.name)} · 座位 ${esc(m.id)}</a>`).join('')}</div></section>`:''}
+${ui.state.identity?.local_demo?`<section class="card panel wide"><div class="panel-title">${icon('users',17)}同机 ${ui.state.members.length} 座位演示</div><p class="panel-sub">仅限宿主本机，各窗口使用独立成员身份。</p><div class="seat-links">${ui.state.members.map(m=>`<a class="btn small secondary" href="/?seat=${esc(m.id)}" target="_blank" rel="noopener">${icon('arrow',13)}${esc(m.name)} · 座位 ${esc(m.id)}</a>`).join('')}</div></section>`:''}
 ${sensingPanel()}${modelPanel()}
 <section class="card panel"><div class="panel-title">${icon('clock',17)}业务时钟</div><p class="panel-sub">实际模式按上海时区运行；模拟模式使用下方日期时间。均不修改电脑时间。</p><form id="clock-form"><div class="field"><label for="clock-mode">时钟来源</label><select id="clock-mode"><option value="simulation" ${ui.state.clock.mode!=='real'?'selected':''}>模拟时间 · 手动设置</option><option value="real" ${ui.state.clock.mode==='real'?'selected':''}>实际时间 · Asia/Shanghai</option></select></div><div class="inline-fields"><div class="field"><label for="clock-date">模拟日期</label><input id="clock-date" type="date" value="${esc(ui.state.clock.date)}" required></div><div class="field"><label for="clock-time">模拟时间</label><input id="clock-time" type="time" value="${esc(ui.state.clock.time)}" required></div></div><button class="btn small" type="submit">应用时钟设置</button></form></section>
 <section class="card panel"><div class="panel-title">${icon('bell',17)}${esc(me().name)}的通知偏好</div><div class="radio-group">${[['active','优先活动设备'],['all','两端均提示'],['pc','主要通知电脑'],['phone','主要通知手机']].map(([id,label])=>`<button data-action="notify-preference" data-value="${id}" class="${me().notify===id?'selected':''}">${label}</button>`).join('')}</div></section>
@@ -348,8 +360,9 @@ document.addEventListener('click',async event=>{
   if(action==='mobile-revoke'){if(!confirm('解除后，这台手机的旧凭据会失效，需要重新配对。是否继续？'))return;return act(()=>api('/mobile/revoke','POST'),'手机配对已解除，设备状态改为未知。');}
   if(action==='simulate-phone')return act(()=>api('/devices/'+ui.member+'/phone','PUT',{signal:'unknown'}),'手机已切回模拟，请在概览页选择信号。');
   if(action==='start-sensing'||action==='pause-sensing'){
-    const payload={enabled:action==='start-sensing',active_within_seconds:Number(document.getElementById('sensor-active-window').value),rest_after_seconds:Number(document.getElementById('sensor-rest-window').value)};
-    if(payload.enabled&&ui.state.local_sensor.enabled&&ui.state.local_sensor.member_id!==ui.member&&!confirm('这台电脑将从'+person(ui.state.local_sensor.member_id).name+'改绑到'+me().name+'，是否继续？'))return;
+    const cfg=ui.state.local_sensor;
+    const payload=sensingPayload(action==='start-sensing',b.closest('.sensing-panel'));
+    if(payload.enabled&&cfg.enabled&&cfg.member_id!==ui.member&&!confirm('这台电脑将从'+person(cfg.member_id).name+'改绑到'+me().name+'，是否继续？'))return;
     return act(()=>api('/sensing','PUT',payload),payload.enabled?'Windows 真实采集已开启，未接入的手机仍为模拟或未知。':'真实采集已暂停，电脑状态改为未知。');
   }
   if(action==='simulate-pc')return act(()=>api('/devices/'+ui.member+'/pc','PUT',{signal:'unknown'}),'当前身份的电脑已切回模拟，请在概览页选择信号。');
@@ -363,9 +376,30 @@ document.addEventListener('click',async event=>{
   if(action==='notify-preference')return act(()=>api('/notification-preference','PUT',{strategy:b.dataset.value}),'通知偏好已保存。');
   if(action.startsWith('feedback-')){const target=document.getElementById('feedback-target').value;return act(()=>api('/feedback','POST',{target,result:action==='feedback-improved'?'improved':'still'}),r=>r.message);}
 });
+function selectDemoMember(member){
+  ui.member=member;localStorage.setItem('soulband-member',member);seenNotifications.clear();
+  Object.assign(ui,{demand:'',privateText:'',privateReply:'',privateRecipient:'',privateRequest:'',privateContext:'',
+    messageDraft:null,messageRecipients:null,messageAnonymous:false,messageSent:false,pendingMessage:null,messageKey:null,
+    assistantReply:'',confirmTask:null,need:null,opinion:null,accessCode:null});
+}
 document.addEventListener('change',async event=>{
   const el=event.target;
-  if(el.id==='identity-select'){ui.member=el.value;localStorage.setItem('soulband-member',ui.member);seenNotifications.clear();ui.demand='';ui.privateText='';ui.privateReply='';ui.privateRecipient='';ui.privateRequest='';ui.privateContext='';ui.messageDraft=null;ui.messageRecipients=null;ui.messageAnonymous=false;ui.messageSent=false;ui.pendingMessage=null;ui.messageKey=null;ui.assistantReply='';ui.confirmTask=null;ui.need=null;ui.opinion=null;ui.accessCode=null;try{await refresh();}catch(error){toast(error.message);}return;}
+  if(el.id==='identity-select'){
+    const next=el.value;
+    if(next===ui.member||!ui.state.identity?.local_demo)return;
+    if(ui.busy){el.value=ui.member;return;}
+    const cfg=ui.state.local_sensor;
+    if(deviceType!=='phone'&&cfg.enabled&&cfg.member_id===ui.member){
+      el.value=ui.member;
+      return act(async()=>{
+        await api('/sensing','PUT',sensingPayload(false));
+        selectDemoMember(next);
+      },'已切换身份，原身份的本机采集已暂停。');
+    }
+    selectDemoMember(next);
+    try{await refresh();}catch(error){toast(error.message);}
+    return;
+  }
   if(el.dataset.signalMember)return act(()=>api('/devices/'+el.dataset.signalMember+'/'+el.dataset.device,'PUT',{signal:el.value}),'模拟信号已更新，公约生效时会自动安排判断。');
   if(el.id==='private-style')ui.privateStyle=el.value;
 });

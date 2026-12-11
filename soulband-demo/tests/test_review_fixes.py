@@ -88,6 +88,41 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(payload["applicable_windows"][0]["clause"]["text"], state["proposals"][-1]["clauses"][0]["text"])
         self.assertEqual(payload["applicable_windows"][0]["eligible_members"], ["m1", "m2"])
 
+    def test_pending_draft_keeps_active_window_despite_wrong_model_gate(self):
+        active = self.activate()
+        pending = self.request("POST", "/proposals/generate")
+        self.request("POST", f"/proposals/{pending['id']}/approve")
+        db.mutate(lambda state: state.update(mode="ollama", simulate_devices=False))
+        self.request("PUT", "/manual", {"status": "active"}, who="m2")
+
+        def activity_report():
+            members = sensing.prepare(db.read())["members"]
+            return engine.ActivityReport(states=[engine.Activity(member_id=m["id"], status=engine.evidence_status(m)[0],
+                                                                 reason="测试输入") for m in members])
+
+        false_gate = engine.ReminderPlan(result=engine.NoReminder(
+            gate="no_applicable_covenant", summary="当前没有适用的公约条款，因此不发送提醒。"))
+        with patch("engine.ollama", AsyncMock(side_effect=[activity_report(), false_gate])) as model:
+            analysis = self.request("POST", "/analyze")
+        self.assertEqual(analysis["version"], active["id"])
+        self.assertIn(f"公约 v{active['version']}", analysis["summary"])
+        self.assertIn("当前有适用的静音条款", analysis["summary"])
+        self.assertIn("暂无人被判断为可能休息", analysis["summary"])
+        self.assertEqual(self.request("GET", "/state")["analysis"]["summary"], analysis["summary"])
+        self.assertEqual(db.read()["reminders"], [])
+        self.assertEqual(model.await_args_list[-1].args[2]["active_covenant"]["id"], active["id"])
+        self.assertEqual(db.read()["proposals"][-1]["status"], "draft")
+
+        self.request("PUT", "/manual", {"status": "resting"}, who="m1")
+        corrected = engine.ReminderPlan(result=engine.SendReminders(gate="remind", summary="有提醒",
+            decisions=[engine.Decision(clause_id="quiet", target="m2", message="请留意音量", reason="生效静音公约")]))
+        with patch("engine.ollama", AsyncMock(side_effect=[activity_report(), false_gate, corrected])) as model:
+            analysis = self.request("POST", "/analyze")
+        self.assertEqual(model.await_count, 3)
+        self.assertEqual(model.await_args_list[-1].args[2], model.await_args_list[-2].args[2])
+        self.assertIn("已生成 1 条静音提醒", analysis["summary"])
+        self.assertEqual([(r["version"], r["target"]) for r in db.read()["reminders"]], [(active["id"], "m2")])
+
     def test_out_of_scope_model_target_is_blocked_at_commit(self):
         self.activate(member_ids=["m1", "m3"])
         state = sensing.prepare(db.read())

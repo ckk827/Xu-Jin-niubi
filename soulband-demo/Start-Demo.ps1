@@ -13,7 +13,7 @@ if ($LASTEXITCODE -ne 0) {
     if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
     Repair-SoulbandDesktopRuntime -Python $demoPython
 }
-& $demoPython -c "import storage as db; db.mutate(lambda s: s.update(mode='demo',model='qwen2.5:7b',model_configured=True))"
+& $demoPython -c "import storage as db; db.mutate(lambda s: s.update(mode='demo',model='qwen2.5:7b',model_configured=True,simulate_devices=True))"
 if ($LASTEXITCODE -ne 0) { throw 'Demo configuration failed.' }
 & $demoPython desktop.py
 if ($LASTEXITCODE -ne 0) { throw 'Demo exited with an error. See data/server.log.' }

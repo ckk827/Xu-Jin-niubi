@@ -39,6 +39,14 @@ def main():
             page.get_by_role('button',name='开启局域网联机',exact=True).click()
             expect(page.get_by_role('button',name='关闭联机',exact=True)).to_be_visible(timeout=30000)
             assert tls_request('/health')['ok']
+            own_computer=page.locator('section.panel').filter(has=page.get_by_text('这台电脑',exact=True))
+            own_computer.get_by_role('button',name='绑定这台电脑',exact=True).click()
+            expect(own_computer.get_by_text('当前绑定：小林',exact=True)).to_be_visible()
+            host_state=tls_request('/state')
+            assert host_state['local_sensor']['member_id']=='m1'
+            host_pc=host_state['members'][0]['devices'][0]
+            assert host_pc['source']=='windows_live' and host_pc['error'] is None and isinstance(host_pc['locked'],bool)
+            checks.append('host_can_bind_own_pc_while_holding_room')
             advertised=page.request.get(base+'/api/connection/status').json()['addresses'][0]
             page.locator('#connection-device').select_option('pc')
             page.get_by_role('button',name='复制加入邀请',exact=True).click()
@@ -76,6 +84,7 @@ def main():
             assert page.locator('[data-pair-code]').count()==0
             paired=tls_request('/access/redeem',{'code':member_code,'platform':'pc'})
             assert paired['member_id']=='m2'
+            assert tls_request('/state',token=paired['token'])['local_sensor']['member_id']=='m1'
             headers={'Authorization':'Bearer '+paired['token'],'X-Member-Id':'m1'}
             assert page.request.get(base+'/api/state',headers=headers).json()['identity']['member_id']=='m2'
             assert page.request.post(base+'/api/connection/stop',headers=headers).status==403
@@ -91,6 +100,9 @@ def main():
             expect(page.locator('.connection-member').filter(has_text='阿泽')).to_contain_text('电脑 · 未配对')
             assert page.request.get(base+'/api/state',headers=headers).status==401
             shot('05-revoke-selected-member')
+            own_computer.get_by_role('button',name='暂停采集',exact=True).click()
+            expect(own_computer.get_by_role('button',name='绑定这台电脑',exact=True)).to_be_visible()
+            assert tls_request('/state')['members'][0]['devices'][0]['signal']=='unknown'
             page.get_by_role('button',name='关闭联机',exact=True).click()
             expect(page.get_by_role('button',name='开启局域网联机',exact=True)).to_be_visible()
             with socket.socket() as sock:assert sock.connect_ex(('127.0.0.1',lan))!=0
@@ -99,6 +111,21 @@ def main():
             page.get_by_role('button',name='开启局域网联机',exact=True).click()
             expect(page.get_by_role('button',name='关闭联机',exact=True)).to_be_visible(timeout=30000)
             assert tls_request('/health')['ok']
+            page.get_by_role('button',name='创建新寝室',exact=True).click()
+            dialog = page.get_by_role('dialog')
+            expect(dialog.get_by_label('寝室人数（包含房主）')).to_have_value('4')
+            dialog.get_by_role('button',name='取消',exact=True).click()
+            expect(page.locator('#connection-member option')).to_have_count(4)
+            page.get_by_role('button',name='创建新寝室',exact=True).click()
+            dialog.get_by_label('寝室人数（包含房主）').select_option('2')
+            with page.expect_response(lambda r: r.url.endswith('/api/connection/new-room') and r.request.method=='POST') as response:
+                dialog.get_by_role('button',name='归档旧寝室并创建',exact=True).click()
+            assert response.value.ok, response.value.text()
+            assert Path(response.value.json()['previous_archive']).is_file()
+            expect(page.get_by_text('2 人 · 已开启',exact=True)).to_be_visible(timeout=30000)
+            expect(page.locator('#connection-member option')).to_have_count(2)
+            assert tls_request('/health')['ok']
+            shot('07-existing-room-count-selection-and-archive')
             page.set_viewport_size({'width':390,'height':844})
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             shot('07-mobile-page-no-overflow')

@@ -226,7 +226,7 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:var(--fs-xs);backg
 /* ---------- 概览栅格 ---------- */
 .dashboard-grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:var(--sp-6);align-items:start}
 .dashboard-grid>div{min-width:0}
-.members{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--sp-3)}
+.members{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:var(--sp-3)}
 .member-card{padding:var(--sp-4) var(--sp-4) var(--sp-3);position:relative;min-width:0}
 .member-top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:var(--sp-3)}
 .member-top .avatar{width:42px;height:42px;border-radius:14px;font-size:var(--fs-md)}
@@ -244,7 +244,7 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:var(--fs-xs);backg
 .sim-label{font-size:var(--fs-xs);color:var(--ink-3)}
 .live-device{gap:5px;flex-wrap:wrap;font-size:var(--fs-xs);color:var(--ok)}
 .live-device b{font-weight:600;font-size:var(--fs-xs);background:var(--ok-soft);border-radius:4px;padding:2px 5px;color:var(--ok)}
-.member-footer{margin-top:var(--sp-3);display:flex;justify-content:space-between;align-items:center;gap:var(--sp-3);flex-wrap:wrap}
+.member-footer{margin-top:var(--sp-3);display:flex;justify-content:flex-end;align-items:center;gap:var(--sp-3);flex-wrap:wrap}
 .sensor-details{font-size:var(--fs-xs);line-height:1.9;color:var(--ok);margin:var(--sp-2) 0 var(--sp-3);overflow-wrap:anywhere}
 .sensor-details span{color:var(--ink-3);font-size:var(--fs-xs)}
 
@@ -494,7 +494,6 @@ dialog::backdrop{background:#1f273359}
   .right-col{margin-top:var(--sp-5)}
   .lower-grid{grid-template-columns:1fr}
   .member-footer{align-items:flex-start}
-  .member-footer .fineprint{max-width:none}
   .panel{padding:var(--sp-5)}
   .footer{font-size:var(--fs-xs)}
   .footer span:last-child{display:none}

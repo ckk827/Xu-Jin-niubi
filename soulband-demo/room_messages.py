@@ -8,13 +8,14 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field, field_validator
 import storage as db
 from members import require_member
+from policy import MAX_ROOM_MEMBERS
 
 router = APIRouter(prefix="/api/messages", tags=["成员留言"])
 
 
 class MessageInput(BaseModel):
     text: str = Field(min_length=1, max_length=2500)
-    recipients: list[str] = Field(min_length=1, max_length=5)
+    recipients: list[str] = Field(min_length=1, max_length=MAX_ROOM_MEMBERS - 1)
     anonymous: bool = False
     request_key: str = Field(min_length=8, max_length=100)
 

@@ -5,12 +5,13 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 import engine
 import sensing
 import storage as db
-from members import require_member
+from members import new_member, require_member
+from policy import MAX_ROOM_MEMBERS, MIN_ROOM_MEMBERS
 
 router = APIRouter(prefix="/api", tags=["完整业务"])
 
@@ -32,13 +33,15 @@ def profile(body: Profile, x_member_id: str = Header(default="m1")):
 @router.post("/members")
 def add_member(body: Profile):
     def save(state):
-        if len(state["members"]) >= 6:
-            raise HTTPException(409, "本版支持最多六名成员")
+        if state.get("room_setup_pending"):
+            raise HTTPException(409, "请先选择寝室人数")
+        if len(state["members"]) >= MAX_ROOM_MEMBERS:
+            raise HTTPException(409, f"本版支持最多 {MAX_ROOM_MEMBERS} 名成员")
         if state["active_id"]:
             raise HTTPException(409, "成员范围会影响审核，请先全员同意撤销公约，再添加并重新生成审核")
         if not body.name.strip():
             raise HTTPException(400, "昵称不能为空")
-        value = {"id": "m" + str(len(state["members"]) + 1), "name": body.name.strip(), "color": "purple", "manual": None, "notify": "active", "devices": [{"id":"pc", "label":"Windows", "signal":"unknown", "source":"simulation"}, {"id":"phone", "label":"Android", "signal":"unknown", "source":"simulation"}]}
+        value = new_member(len(state["members"]) + 1, body.name.strip())
         state["members"].append(value)
         # Existing drafts remain history. A fresh draft requires the new full member set.
         for draft in state["proposals"]:
@@ -46,6 +49,31 @@ def add_member(body: Profile):
                 draft["status"] = "archived"
         state["analysis"] = None
         return value
+    return db.mutate(save)
+
+
+class RoomSetup(BaseModel):
+    member_count: int = Field(ge=MIN_ROOM_MEMBERS, le=MAX_ROOM_MEMBERS)
+
+
+@router.put("/room/setup")
+def setup_room(body: RoomSetup, request: Request):
+    if not request.state.local_demo:
+        raise HTTPException(403, "请在宿主电脑设置寝室人数")
+
+    def save(state):
+        if not state.get("room_setup_pending"):
+            if len(state["members"]) == body.member_count:
+                return {"member_count": len(state["members"])}
+            raise HTTPException(409, "寝室已设置，已有成员和记录将保留")
+        if body.member_count < len(state["members"]):
+            raise HTTPException(409, "人数不能少于已有成员")
+        first_new = len(state["members"]) + 1
+        state["members"].extend(new_member(i, f"成员 {i}") for i in range(first_new, body.member_count + 1))
+        state.update(room_setup_pending=False, room_id=uuid.uuid4().hex, analysis=None)
+        db.trace(state, "寝室已创建", f"{body.member_count} 人寝室")
+        return {"member_count": len(state["members"])}
+
     return db.mutate(save)
 
 
@@ -192,7 +220,7 @@ def task_create(body: TaskInput, x_member_id: str = Header(default="m1")):
 class RotaInput(BaseModel):
     start: str
     days: int = Field(default=7, ge=1, le=31)
-    members: list[str] = Field(min_length=1, max_length=6)
+    members: list[str] = Field(min_length=1, max_length=MAX_ROOM_MEMBERS)
     title: str = Field(default="清运垃圾与清理公共地面", min_length=1, max_length=120)
 
 

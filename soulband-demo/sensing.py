@@ -106,12 +106,22 @@ def classify(sample, config, now=None):
             "observed_at": now, "expires_at": now + STALE_SECONDS, "error": None}
 
 
-def device_view(device, now=None):
+def simulation_enabled(state):
+    # Older demo databases used the model setting for both choices.
+    return state.get("simulate_devices", state.get("mode") == "demo")
+
+
+def device_view(device, now=None, *, simulate=True):
     now = time.time() if now is None else now
     device = copy.deepcopy(device)
     device.setdefault("source", "simulation")
     device.setdefault("participating", True)
     if device["source"] == "simulation":
+        if not simulate:
+            device["signal"] = "unknown"
+            device["evidence_valid"] = False
+            device.pop("simulation_assumption", None)
+            return device
         device["evidence_valid"] = device.get("signal") != "unknown"
         device["simulation_assumption"] = {
             "idle": "人工模拟：持续无操作已达到观察阈值，当前摘要有效，非实测。",
@@ -121,9 +131,9 @@ def device_view(device, now=None):
     if device["source"] in (LIVE_SOURCE, "android_live"):
         stale = not device.get("expires_at") or device["expires_at"] <= now
         device["stale"] = stale
-        device["evidence_valid"] = not stale and not device.get("error")
-        if stale:
-            device["signal"] = "unknown"
+        device["evidence_valid"] = not stale and not device.get("error") and device.get("signal") != "unknown"
+        if not device["evidence_valid"]:
+            device.update(signal="unknown", idle_seconds=None, locked=None)
     return device
 
 
@@ -131,12 +141,13 @@ def prepare(state, now=None):
     """Project freshness and clock at read time, including when a poller stops."""
     now = time.time() if now is None else now
     state = copy.deepcopy(state)
+    simulate = simulation_enabled(state)
     state.setdefault("local_sensor", defaults())
     if state["clock"].get("mode") == "real":
         local = datetime.fromtimestamp(now, timezone(timedelta(hours=8)))
         state["clock"].update(date=local.date().isoformat(), time=local.strftime("%H:%M"))
     for person in state["members"]:
-        person["devices"] = [device_view(d, now) for d in person["devices"]]
+        person["devices"] = [device_view(d, now, simulate=simulate) for d in person["devices"]]
     return state
 
 
@@ -173,7 +184,9 @@ def analysis_key(state):
                                     for d in person["devices"] if d.get("participating", True)]})
     # No wall clock and no reminder list: entering a window is a phase change,
     # while the minute-by-minute clock and already-sent reminders are not.
-    payload = json.dumps({"members": members, "windows": window_phase(state), "active": active,
+    # Invalidate summaries saved before the server checked the effective windows itself.
+    payload = json.dumps({"summary_version": 2, "room_id": state.get("room_id"),
+                       "members": members, "windows": window_phase(state), "active": active,
                        "demands": state["demands"], "mode": state["mode"], "model": state["model"],
                        "model_connection_revision": state.get("model_connection_revision", 0),
                        "adjustments": state.get("adjustments", []), "feedbacks": state["feedbacks"]}, sort_keys=True)

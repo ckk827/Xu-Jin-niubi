@@ -11,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi.testclient import TestClient
 import app
+import configure_test
 import engine
 import sensing
 import storage as db
@@ -69,6 +70,28 @@ class SensingTests(unittest.TestCase):
         self.client.get('/api/state',headers={"X-Member-Id":"m2"})
         self.assertEqual(db.read()["local_sensor"]["member_id"],"m1")
 
+    def test_host_restart_pauses_saved_binding_without_collecting(self):
+        initial = self.enable(who="m2")
+        with patch.object(sensing.WindowsSampler, "sample") as sample_pc:
+            with TestClient(app.app, client=("127.0.0.1", 51000)) as restarted:
+                state = restarted.get('/api/state').json()
+        sample_pc.assert_not_called()
+        self.assertFalse(state["local_sensor"]["enabled"])
+        self.assertEqual(state["local_sensor"]["member_id"], "m2")
+        self.assertEqual(state["local_sensor"]["generation"], initial["local_sensor"]["generation"] + 1)
+        self.assertEqual(state["members"][1]["devices"][0]["signal"], "unknown")
+        self.assertIsNone(state["members"][1]["devices"][0]["idle_seconds"])
+
+    def test_stale_switch_cannot_pause_a_new_binding(self):
+        previous = self.enable()["local_sensor"]["generation"]
+        self.enable(who="m2")
+        response = self.client.put('/api/sensing', json={"enabled": False, "expected_generation": previous})
+        self.assertEqual(response.status_code, 409)
+        state = db.read()
+        self.assertTrue(state["local_sensor"]["enabled"])
+        self.assertEqual(state["local_sensor"]["member_id"], "m2")
+        self.assertEqual(state["members"][1]["devices"][0]["signal"], "active")
+
     def test_pause_clears_real_evidence_without_fallback_to_simulation(self):
         self.enable()
         result=self.client.put('/api/sensing',json={"enabled":False})
@@ -120,16 +143,50 @@ class SensingTests(unittest.TestCase):
     def test_freshness_hides_obsolete_member_analysis(self):
         self.enable()
         self.client.post('/api/analyze')
+        revision = self.client.get('/api/state').json()["revision"]
         def expire(state):
             state["members"][0]["devices"][0]["expires_at"]=time.time()-1
-        db.mutate(expire)
-        response=self.client.get('/api/state').json()
+        db.mutate(expire, bump=False)
+        response=self.client.get('/api/state', params={"since": revision}).json()
         self.assertIsNone(response["analysis"])
-        self.assertEqual(response["members"][0]["devices"][0]["signal"],"unknown")
+        device = response["members"][0]["devices"][0]
+        self.assertEqual(device["signal"], "unknown")
+        self.assertIsNone(device["idle_seconds"])
+        self.assertIsNone(device["locked"])
+
+    def test_default_launch_does_not_treat_legacy_simulation_as_evidence(self):
+        self.activate()
+        self.assertEqual(self.client.post('/api/analyze').status_code, 200)
+        configure_test.main()
+        self.assertEqual(db.read()["members"][1]["devices"][0]["signal"], "active")
+        response = self.client.get('/api/state').json()
+        self.assertEqual(response["mode"], "demo")
+        self.assertIsNone(response["analysis"])
+        self.assertTrue(all(d["signal"] == "unknown" and not d["evidence_valid"]
+                            for person in response["members"] for d in person["devices"]))
+
+        self.enable(who="m2")
+        response = self.client.get('/api/state').json()
+        pc, phone = response["members"][1]["devices"]
+        self.assertEqual(pc["source"], "windows_live")
+        self.assertEqual(pc["signal"], "active")
+        self.assertEqual(phone["signal"], "unknown")
+        incremental = self.client.get('/api/state', params={"since": response["revision"]}).json()
+        self.assertTrue(incremental["unchanged"])
+        self.assertEqual([d["signal"] for d in incremental["live"]["devices"] if d["member_id"] == "m2"],
+                         ["active", "unknown"])
+        analysis = self.client.post('/api/analyze')
+        self.assertEqual(analysis.status_code, 200, analysis.text)
+        self.assertEqual({a["member_id"]: a["status"] for a in analysis.json()["states"]},
+                         {"m1": "unknown", "m2": "active", "m3": "unknown", "m4": "unknown"})
 
     def test_remote_browser_cannot_bind_host_and_invalid_windows_are_rejected(self):
         remote=TestClient(app.app,client=("192.0.2.20",51001))
         self.assertEqual(remote.put('/api/sensing',json={"enabled":True}).status_code,403)
+        seat = self.client.post('/api/demo/seat', json={'member_id': 'm2'}).json()
+        response = self.client.put('/api/sensing', json={'enabled': True},
+                                   headers={'Authorization': 'Bearer ' + seat['token']})
+        self.assertEqual(response.status_code, 403)
         self.assertEqual(self.client.put('/api/sensing',json={"enabled":True,"active_within_seconds":60,"rest_after_seconds":30}).status_code,400)
 
     def test_real_clock_is_projected_in_shanghai_time(self):

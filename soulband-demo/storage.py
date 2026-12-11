@@ -14,9 +14,11 @@ import os
 import sqlite3
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
+from members import new_member
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("SOULBAND_DB", ROOT / "data" / "soulband.sqlite3"))
@@ -24,7 +26,7 @@ LOCAL_TZ = timezone(timedelta(hours=8))
 LOCK = threading.RLock()
 
 
-def seed() -> dict:
+def seed(*, sample_room=True) -> dict:
     demo = os.environ.get("SOULBAND_INITIAL_MODE") == "demo"
     names = ["小林", "阿泽", "一诺", "子航"]
     wishes = [
@@ -33,15 +35,11 @@ def seed() -> dict:
         "希望卫生轮流负责，值日完成要包括清运垃圾和清理公共地面。",
         "公共用品费用按参与人数均分；我希望有意见时可以先用中性方式表达。",
     ]
-    members = []
-    for i, name in enumerate(names):
-        members.append({"id": f"m{i+1}", "name": name,
-                        "color": ["purple", "blue", "peach", "green"][i],
-                        "manual": None, "notify": "active",
-                        "devices": [{"id": "pc", "label": "Windows", "signal": "idle" if i != 1 else "active"},
-                                    {"id": "phone", "label": "Android", "signal": "idle" if i != 1 else "active"}]})
+    members = ([new_member(i, name, "active" if i == 2 else "idle") for i, name in enumerate(names, 1)]
+               if sample_room else [new_member(1, "房主")])
     return {"revision": 1, "members": members,
-            "demands": [{"id": f"r{i+1}", "member_id": f"m{i+1}", "text": t} for i, t in enumerate(wishes)],
+            "room_setup_pending": not sample_room,
+            "demands": [{"id": f"r{i}", "member_id": f"m{i}", "text": t} for i, t in enumerate(wishes, 1)] if sample_room else [],
             "proposals": [], "active_id": None,
             "clock": {"date": "2026-10-28", "time": "00:10"},
             "mode": "demo" if demo else "unconfigured", "model": "qwen2.5:7b" if demo else "",
@@ -49,7 +47,7 @@ def seed() -> dict:
             "reminders": [], "feedbacks": [], "negotiations": [], "traces": [],
             "scheduler": None, "task_settings": [],
             "tasks": [{"id": "t1", "title": "清运垃圾与清理公共地面", "owner": "m1", "due": "今天", "done": False},
-                      {"id": "t2", "title": "核对本周公共用品清单", "owner": "m3", "due": "明天", "done": False}],
+                      {"id": "t2", "title": "核对本周公共用品清单", "owner": "m3", "due": "明天", "done": False}] if sample_room else [],
             "bills": []}
 
 
@@ -98,10 +96,10 @@ def connection():
         conn.close()
 
 
-def _load(conn) -> dict:
+def _load(conn, initial_state=seed) -> dict:
     row = conn.execute("SELECT value FROM app_state WHERE id=1").fetchone()
     if row is None:
-        value = seed()
+        value = initial_state()
         conn.execute("INSERT INTO app_state VALUES(1, ?)", (json.dumps(value, ensure_ascii=False),))
         return value
     value = json.loads(row[0])
@@ -129,7 +127,7 @@ def read() -> dict:
         return _load(conn)
 
 
-def mutate(fn, bump=True):
+def mutate(fn, bump=True, *, initial_state=seed):
     """Apply ``fn`` to the stored state and persist it.
 
     ``bump`` may be a bool or a zero-argument callable evaluated *after* ``fn``
@@ -137,13 +135,13 @@ def mutate(fn, bump=True):
     must reach disk without a new revision, otherwise every client poll sees a
     "changed" state and rebuilds the whole page (which also swallows clicks).
     """
-    return transact(lambda state, conn: fn(state), bump)
+    return transact(lambda state, conn: fn(state), bump, initial_state=initial_state)
 
 
-def transact(fn, bump=True):
+def transact(fn, bump=True, *, initial_state=seed):
     """Atomically change shared state and private tables without leaking their rows."""
     with LOCK, connection() as conn:
-        state = _load(conn)
+        state = _load(conn, initial_state)
         result = fn(state, conn)
         if bump() if callable(bump) else bump:
             state["revision"] += 1
@@ -197,4 +195,19 @@ def backup(label="auto", keep=7) -> Path | None:
     for old in sorted(folder.glob("soulband-*.sqlite3"))[:-keep]:
         old.unlink(missing_ok=True)
         old.with_suffix(".json").unlink(missing_ok=True)
+    return target
+
+
+def archive_room() -> Path:
+    """Keep a complete room snapshot apart from rotating startup backups."""
+    folder = DB_PATH.parent / "room-archives"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(LOCAL_TZ).strftime("%Y%m%d-%H%M%S")
+    target = folder / f"{DB_PATH.stem}-{stamp}-{uuid.uuid4().hex[:8]}.sqlite3"
+    with LOCK:
+        source = sqlite3.connect(DB_PATH, timeout=10)
+        try:
+            source.execute("VACUUM INTO ?", (str(target),))
+        finally:
+            source.close()
     return target

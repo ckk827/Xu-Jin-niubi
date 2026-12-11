@@ -6,19 +6,22 @@ import json
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import subprocess
 import time
+import uuid
 
 from fastapi import APIRouter,HTTPException,Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import uvicorn
 import storage as db
 import access
 import mobile_api
 import prepare_tls
 import lan_trust
-from members import require_member
+from members import new_member, require_member
+from policy import MAX_ROOM_MEMBERS, MIN_ROOM_MEMBERS
 
 router=APIRouter(prefix='/api/connection',tags=['设备联机'])
 PORT=8766
@@ -111,6 +114,8 @@ async def status(request:Request):
 async def start(request:Request):
     global server,task,listener,certificate
     host_only(request)
+    if db.read().get("room_setup_pending"):
+        raise HTTPException(409, "请先创建寝室并选择人数")
     async with lock:
         try:ips=await asyncio.to_thread(addresses)
         except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:raise HTTPException(503,str(exc)) from exc
@@ -144,6 +149,59 @@ async def stop_route(request:Request):
     if request.url.scheme=='https':raise HTTPException(409,'请在本机软件窗口关闭联机；旧加密启动器请关闭其控制台')
     async with lock:await stop()
     return {'enabled':False}
+
+
+class NewRoomInput(BaseModel):
+    member_count: int = Field(ge=MIN_ROOM_MEMBERS, le=MAX_ROOM_MEMBERS)
+    current_room_id: str | None
+
+
+def replace_room(body):
+    with db.LOCK:
+        previous = db.read()
+        if previous.get("room_id") != body.current_room_id:
+            raise HTTPException(409, "当前寝室已变化，请刷新后重试")
+        if previous.get("room_setup_pending"):
+            raise HTTPException(409, "请先完成首次建房")
+        archive = db.archive_room()
+
+        def save(state, conn):
+            room = db.seed(sample_room=False)
+            room.update(room_setup_pending=False, room_id=uuid.uuid4().hex, revision=state["revision"])
+            room["members"][0]["name"] = state["members"][0]["name"]
+            room["members"].extend(new_member(i, f"成员 {i}") for i in range(2, body.member_count + 1))
+            for key in ("mode", "model", "model_configured", "model_connection_revision", "api_base_url",
+                        "clock", "simulate_devices", "environment"):
+                if key in state:
+                    room[key] = state[key]
+            # The archive already includes the private tables. Clear their live rows for the new room.
+            conn.execute("DELETE FROM private_needs")
+            conn.execute("DELETE FROM message_senders")
+            state.clear()
+            state.update(room)
+            db.trace(state, "寝室已创建", f"{body.member_count} 人寝室")
+            return {"member_count": body.member_count, "previous_archive": str(archive)}
+
+        return db.transact(save)
+
+
+@router.post('/new-room')
+async def new_room(body: NewRoomInput, request: Request):
+    host_only(request)
+    if request.url.scheme == "https":
+        raise HTTPException(409, "请通过本机软件窗口创建新寝室")
+    async with lock:
+        current = db.read()
+        if current.get("room_id") != body.current_room_id:
+            raise HTTPException(409, "当前寝室已变化，请刷新后重试")
+        if current.get("room_setup_pending"):
+            raise HTTPException(409, "请先完成首次建房")
+        await stop()
+        try:
+            return await asyncio.to_thread(replace_room, body)
+        except (OSError, sqlite3.Error) as exc:
+            raise HTTPException(409, "原寝室归档或新寝室保存失败，原有记录已保留") from exc
+
 
 class PairInput(BaseModel):
     member_id:str

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 import storage as db
 from business import TaskInput, item, uid
 from members import require_member
+from policy import MAX_ROOM_MEMBERS
 
 router = APIRouter(prefix="/api", tags=["公共任务设置"])
 
@@ -37,7 +38,7 @@ def delete_tasks(body: TaskDeleteInput, request: Request, x_member_id: str = Hea
 class TaskSettingInput(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     standard: str = Field(default="由相关成员检查完成情况", max_length=500)
-    members: list[str] = Field(min_length=1, max_length=6)
+    members: list[str] = Field(min_length=1, max_length=MAX_ROOM_MEMBERS)
     start: str
     mode: Literal["batch", "daily"] = "batch"
     days: int = Field(default=7, ge=1, le=365)

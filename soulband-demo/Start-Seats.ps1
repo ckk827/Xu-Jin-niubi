@@ -22,8 +22,9 @@ if ($SmokeTest) {
     $env:SOULBAND_DB = Join-Path $seatTestFolder ('seat-startup-' + [guid]::NewGuid().ToString('N') + '.sqlite3')
 }
 . (Join-Path $PSScriptRoot 'host_process.ps1')
-& $hostPython -c "import storage as db; db.mutate(lambda s: s.update(mode='demo',model='qwen2.5:7b',model_configured=True))"
+$seatMembersJson = & $hostPython -c "import json, storage as db; db.mutate(lambda s: s.update(mode='demo',model='qwen2.5:7b',model_configured=True,simulate_devices=True)); print(json.dumps([m['id'] for m in db.read()['members']]))"
 if ($LASTEXITCODE -ne 0) { throw 'Demo configuration failed.' }
+$seatMembers = $seatMembersJson | ConvertFrom-Json
 Stop-SoulbandHost -Python $hostPython -Port $Port
 
 $server = Start-Process -FilePath $hostPython `
@@ -42,7 +43,7 @@ if (-not $ready) {
 
 if ($SmokeTest) {
     try {
-        foreach ($member in 'm1', 'm2', 'm3', 'm4') {
+        foreach ($member in $seatMembers) {
             $seatBody = @{member_id=$member} | ConvertTo-Json -Compress
             $seat = Invoke-RestMethod "$base/api/demo/seat" -Method Post -ContentType 'application/json' -Body $seatBody
             $seatIdentity = Invoke-RestMethod "$base/api/access/me" -Headers @{Authorization=('Bearer ' + $seat.token)}
@@ -50,17 +51,17 @@ if ($SmokeTest) {
                 throw "Seat identity check failed: $member"
             }
         }
-        Write-Host 'Startup check passed: host health and four independent seat sessions; isolated test database.' -ForegroundColor Green
+        Write-Host "Startup check passed: host health and $($seatMembers.Count) independent seat sessions; isolated test database." -ForegroundColor Green
     } finally {
         Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
     }
     return
 }
 
-Write-Host "宿伴 v0.5 同机四座位演示已启动：$base" -ForegroundColor Green
-Write-Host '四个浏览器窗口分别代表四位室友；它们走同一套会话与权限，不是绕过鉴权的多个管理员。'
+Write-Host "宿伴 v0.5 同机 $($seatMembers.Count) 座位演示已启动：$base" -ForegroundColor Green
+Write-Host '每个浏览器窗口代表一位成员。'
 Write-Host '每个窗口首次打开时会向宿主申请一个演示座位（仅限本机），之后在窗口内独立轮询。'
-foreach ($member in 'm1', 'm2', 'm3', 'm4') {
+foreach ($member in $seatMembers) {
     Start-Process "$base/?seat=$member"
     Start-Sleep -Milliseconds 400
 }

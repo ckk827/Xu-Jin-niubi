@@ -1,4 +1,5 @@
-import unittest,uuid,sys,time
+import json,sqlite3,unittest,uuid,sys,time
+from unittest.mock import patch
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from fastapi.testclient import TestClient
@@ -42,5 +43,40 @@ class ConnectionTests(unittest.TestCase):
         result=self.local.post('/api/connection/join-invitation',json={'member_id':'m2'})
         self.assertEqual(result.status_code,409,result.text)
         self.assertFalse(db.read().get('access_codes'))
+
+    def test_new_room_preserves_existing_records_in_archive_and_revokes_old_sessions(self):
+        db.mutate(lambda s: s.update(mode='demo', model='qwen2.5:7b', model_configured=True))
+        draft = self.local.post('/api/proposals/generate').json()
+        for number in range(1, 5):
+            approved = self.local.post(f'/api/proposals/{draft["id"]}/approve', headers={'X-Member-Id': f'm{number}'})
+            self.assertEqual(approved.status_code, 200, approved.text)
+        db.save_private_need('m4', '旧寝室的私密记录')
+        code = self.local.post('/api/connection/pair-code', json={'member_id': 'm4', 'device': 'pc'}).json()['code']
+        token = self.remote.post('/api/access/redeem', json={'code': code, 'platform': 'pc'}).json()['token']
+        body = {'member_count': 2, 'current_room_id': None}
+        self.assertEqual(self.remote.post('/api/connection/new-room', json=body).status_code, 401)
+        response = self.local.post('/api/connection/new-room', json=body)
+        self.assertEqual(response.status_code, 200, response.text)
+        archive = Path(response.json()['previous_archive'])
+        self.assertEqual(archive.parent.name, 'room-archives')
+        with sqlite3.connect(archive.as_uri() + '?mode=ro', uri=True) as snapshot:
+            old = json.loads(snapshot.execute('SELECT value FROM app_state WHERE id=1').fetchone()[0])
+            self.assertEqual(old['active_id'], draft['id'])
+            self.assertEqual(len(old['members']), 4)
+            self.assertEqual(snapshot.execute('SELECT member_id, text FROM private_needs').fetchone(), ('m4', '旧寝室的私密记录'))
+        new = self.local.get('/api/state').json()
+        self.assertEqual([m['id'] for m in new['members']], ['m1', 'm2'])
+        self.assertIsNone(new['active_id'])
+        self.assertFalse(new['demands'] or new['tasks'] or db.private_needs('m4'))
+        self.assertEqual(new['model'], 'qwen2.5:7b')
+        self.assertEqual(self.remote.get('/api/state', headers={'Authorization': 'Bearer ' + token}).status_code, 401)
+        self.assertEqual(self.local.post('/api/connection/new-room', json=body).status_code, 409)
+
+    def test_archive_failure_keeps_original_room(self):
+        previous = db.read()
+        with patch.object(db, 'archive_room', side_effect=PermissionError):
+            response = self.local.post('/api/connection/new-room', json={'member_count': 2, 'current_room_id': None})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(db.read(), previous)
 
 if __name__=='__main__':unittest.main()
