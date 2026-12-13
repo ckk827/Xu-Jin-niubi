@@ -1,0 +1,119 @@
+:root{
+ --surface-2:#f8f7ef;--line:#dedfd2;--line-soft:#eeeee5;--ink:#243d36;--ink-2:#42594d;--ink-3:#627368;
+ --brand:#21594c;--brand-strong:#164638;--brand-soft:#e4f3e9;--brand-line:#c8e4d5;--focus:#68a68d;
+ --r-sm:11px;--r-md:15px;--r-lg:20px;--r-xl:26px;--fs-base:15px;--fs-sm:14px;
+}
+body,.layout,.main,.content{background:var(--surface-2)}
+.layout{display:block}
+.sidebar{position:static;width:100%;height:auto;display:flex;flex-direction:row;align-items:center;padding:12px 3%;background:#fffef8;border:0;border-bottom:1px solid var(--line-soft);gap:3%}
+.brand{display:flex;padding:0;flex:none}
+.brand-name{display:block;white-space:nowrap}
+.brand-mark{background:transparent url(brand.svg) center/contain no-repeat}
+.brand-mark svg,.side-bottom,.nav button svg{display:none}
+.nav{display:flex;align-items:center;flex-direction:row;overflow:auto;gap:4px;height:auto;justify-content:flex-start}
+.nav button,.nav button span{display:block;width:auto;white-space:nowrap;flex:none;min-width:auto;max-width:none}
+.nav button{padding:11px clamp(9px,1.2vw,22px);font-size:15px}
+.nav button.active{background:#deefe5}
+.topbar,.content{max-width:1340px;margin:auto}
+.topbar{background:transparent;border:0;height:60px}
+.crumb{font-size:0;gap:0}
+.crumb>*{display:none}
+.crumb:before{content:"奶家风格UI";font-size:14px;color:var(--ink-3)}
+.content{padding-top:8px}
+.page-heading h1{font-size:29px}
+.panel,.reading-page .panel,.milk-hero,.milk-short,dialog{background:white;border-radius:24px;border:0;box-shadow:0 3px 16px #58491b07,0 1px 2px #58491b0c;min-width:0}
+.panel+.two-col,.panel+.settings-grid,.panel+.panel{margin-top:20px}
+.panel-title{font-size:18px;flex-wrap:wrap}
+.btn.secondary{background:#edf5ee}
+.btn,.btn.small{border-radius:14px}
+.check{border:2px solid #cad8ce;border-radius:8px}
+.check.done{background:#368366;color:white;border-color:#368366}
+.milk-grid,.milk-bottom{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(340px,1fr);gap:20px;margin-bottom:20px}
+.milk-hero{position:relative;background:#ffedac;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding:30px 40% 30px 32px;gap:12px}
+.milk-hero .milk-art{position:absolute;width:36%;height:93%;right:4%;object-fit:contain;top:3%}
+.milk-hero:before,.milk-hero:after{content:"✦";color:white;position:absolute;right:41%;top:11%;font-size:32px}
+.milk-hero:after{right:5%;top:18%;font-size:23px}
+.milk-hero h2{font-size:clamp(22px,2.35vw,35px);line-height:1.35}
+.milk-hero p{color:#69552f}
+.milk-hero .hero-actions{margin:6px 0 0;gap:7px}
+.milk-hero .btn.secondary{background:#fff8dc}
+.milk-links{display:grid;gap:14px}
+.milk-short{display:flex;align-items:center;gap:18px;padding:13px 22px;text-align:left;color:var(--ink);width:100%}
+.milk-short:hover{box-shadow:0 0 0 2px #86b5a2}
+.milk-short b{font-size:18px}
+.milk-short small{display:block;font-size:14px;color:var(--ink-2);margin-top:4px}
+.milk-short svg{margin-left:auto}
+.milk-short .milk-art{width:84px}
+.milk-links button:first-child{background:#deefe5}
+.milk-links button:last-child{background:#fbe6e5}
+.milk-bottom{grid-template-columns:repeat(3,minmax(0,1fr))}
+.milk-bottom img.milk-art{width:60px}
+.task-line .milk-art{width:52px}
+.milk-tasks .check{order:2}
+.milk-tasks .task-avatar{display:none}
+.milk-tasks{align-self:start}
+.milk-tasks progress{display:block;width:100%;height:6px;border:0;border-radius:6px;overflow:hidden;margin-bottom:10px;accent-color:#65ac8a}
+progress::-webkit-progress-bar{background:#efeee6}
+progress::-webkit-progress-value{background:#65ac8a}
+.milk-tasks>.btn{margin-top:16px}
+.milk-people .member-card{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:6px 12px;padding:12px 0;border-bottom:1px solid var(--line-soft)}
+.milk-people .member-top,.milk-people .member-name{margin:0;align-items:center;gap:6px}
+.milk-people .member-top .avatar{width:36px;height:36px}
+.milk-people .device-row,.milk-people .member-reason{grid-column:1/-1;margin:0;padding:0;border:0;min-height:0}
+.milk-summary{margin-bottom:20px}
+.panel:has(>#bill-form)>.panel-title:before,.panel:has(>#connection-member)>.panel-title:before{content:"";width:45px;height:45px;background:url(icons/expenses.png) center/contain no-repeat}
+.panel:has(>#bill-form)>.panel-title svg{display:none}
+.panel:has(>#connection-member)>.panel-title:before{background-image:url(icons/connect.png)}
+@media(max-width:960px){
+ .milk-grid{grid-template-columns:1fr}
+ .milk-links{grid-template-columns:1fr 1fr}
+ .milk-short{padding:13px;gap:10px}
+ .milk-hero{min-height:218px}
+ .milk-short .milk-art{width:62px}
+ .topbar{height:auto;min-height:62px}
+ .top-actions{flex-wrap:wrap}
+}
+@media(max-width:700px){
+ .sidebar{display:block;padding:8px 12px}
+ .brand-mark{width:33px;height:33px}
+ .brand-name{font-size:20px}
+ .brand:after{content:"奶家风格UI";color:var(--ink-3);font-size:12px;margin-left:auto}
+ .nav{margin-top:6px}
+ .nav button{padding:9px;font-size:14px}
+ .nav button span{font-size:14px}
+ .top-actions{gap:5px}
+ .top-actions .btn{font-size:12px;padding:4px 7px}
+ .content{padding-bottom:32px}
+ .page-heading h1{font-size:24px}
+ .milk-grid,.milk-bottom,.milk-links{gap:10px;margin-bottom:12px}
+ .milk-links{margin:0}
+ .milk-short{flex-direction:column;text-align:center;gap:4px;padding:12px 5px}
+ .milk-short svg,.milk-bottom small,.milk-hero:before{display:none}
+ .milk-short b{font-size:15px}
+ .milk-short small{font-size:12px}
+ .milk-hero{padding:20px 35% 20px 17px;gap:7px}
+ .milk-hero .milk-art{right:1%}
+ .milk-hero h2{font-size:20px}
+ .milk-hero p{font-size:13px}
+ .milk-hero .btn{font-size:13px;padding:7px 10px}
+ .panel{padding:16px}
+ .task-line .milk-art{width:38px}
+}
+.milk-stack{min-width:0}
+.stack>.panel+.panel,.bench-body>.panel+.panel,.two-col>.panel+.panel,.settings-grid>.panel+.panel{margin-top:0}
+.panel:has(#connection-member)>.panel-title:before,.private-layout>.panel:first-child>.panel-title:before,.panel:has(.approval-list)>.panel-title:before,.panel:has(.notification)>.panel-title:before{
+ content:"";width:46px;height:46px;background:url(icons/connect.png) center/contain no-repeat
+}
+.private-layout>.panel:first-child>.panel-title:before{background-image:url(icons/message.png)}
+.panel:has(.approval-list)>.panel-title:before{background-image:url(icons/agreement.png)}
+.panel:has(.notification)>.panel-title:before{background-image:url(icons/reminder.png)}
+.private-layout>.panel:first-child>.panel-title>svg,.panel:has(.approval-list)>.panel-title>svg,.panel:has(.notification)>.panel-title>svg{display:none}
+.model-onboarding:before{display:block;content:"宿伴 · 奶家风格UI";padding-left:56px;background:url(brand.svg) left center/44px no-repeat;line-height:52px;margin-bottom:16px;color:var(--brand);font-weight:600}
+@media(max-width:700px){.milk-stack .panel+.panel{margin-top:10px}.milk-grid:has(.milk-stack){display:flex;flex-direction:column}.milk-stack{display:contents}.milk-stack>.panel:last-child{order:3;margin:0}}
+@media(max-width:700px){
+ .milk-tasks{align-self:stretch}
+ .nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
+ .nav button{padding:8px 0;width:100%}
+ .nav button span{font-size:13px}
+ .milk-hero p{font-size:12px;text-wrap:balance}
+}

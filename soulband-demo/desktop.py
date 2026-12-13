@@ -85,7 +85,7 @@ def main():
     if process:
         app.aboutToQuit.connect(process.terminate)
     window = QMainWindow()
-    window.setWindowTitle("宿伴 Soulband · Demo v" + VERSION)
+    window.setWindowTitle("宿伴 Soulband · " + ("奶家风格UI · " if os.environ.get("SOULBAND_MILK_UI") == "1" else "") + "Demo v" + VERSION)
     window.resize(1440, 980)
     window.setMinimumSize(800, 650)
     view = QWebEngineView()
@@ -112,26 +112,51 @@ def main():
     tray = QSystemTrayIcon(window.windowIcon(), window)
     tray.setToolTip("宿伴 Soulband")
     tray.show()
-    tray.activated.connect(lambda _: window.showNormal())
+    companion = None
+    if os.environ.get("SOULBAND_FROG") == "1":
+        from companion import Companion
+        companion = Companion(window, tray, trial=args.smoke_test)
+    else:
+        tray.activated.connect(lambda _: window.showNormal())
     seen = set()
+    last_owner = None
     def notifications():
+        import json
         def received(value):
-            if not isinstance(value, list):
+            nonlocal last_owner
+            if not isinstance(value, str) or not value:
                 return
-            for reminder in value:
+            snapshot = json.loads(value)
+            if member_mode.member is not None or not isinstance(snapshot, dict):
+                return
+            owner = snapshot.get("owner")
+            if companion and owner != last_owner:
+                companion.bubble.hide()
+            last_owner = owner
+            if companion:
+                companion.sync(owner, snapshot.get("pet"))
+            for reminder in snapshot.get("items", []):
                 if reminder.get("id") in seen or reminder.get("read") or "pc" not in reminder.get("devices", []):
                     continue
                 seen.add(reminder["id"])
-                tray.showMessage("宿伴 · 舍友留言" if reminder.get("kind") == "peer_message" else "宿伴 · 公约提醒", reminder["message"], QSystemTrayIcon.Information, 10000)
-                import json
+                if companion:
+                    companion.notify(reminder)
+                else:
+                    tray.showMessage("宿伴 · 舍友留言" if reminder.get("kind") == "peer_message" else "宿伴 · 公约提醒", reminder["message"], QSystemTrayIcon.Information, 10000)
                 path = "/reminders/" + reminder["id"] + "/delivered"
-                view.page().runJavaScript("api(" + json.dumps(path) + ",'POST',{device:'pc'}).catch(()=>{});")
-        view.page().runJavaScript("typeof ui !== 'undefined' && ui.state ? ui.state.reminders : []", received)
+                view.page().runJavaScript("if(ui.member===" + json.dumps(reminder["target"]) + ") api(" + json.dumps(path) + ",'POST',{device:'pc'}).catch(()=>{});")
+        view.page().runJavaScript("""JSON.stringify(typeof ui !== 'undefined' && ui.state && ui.state.identity?.member_id===ui.member
+            ? {owner:ui.member, pet:ui.state.identity.companion, items:ui.state.reminders.filter(r=>r.target===ui.member && !r.read && r.devices.includes('pc'))
+              .map(({id,kind,target,devices,message})=>({id,kind,target,devices,message:window.soulbandCompanion?'':message}))}
+            : {})""", received)
     notifier = QTimer(window)
     notifier.timeout.connect(notifications)
     notifier.start(3000)
     from member_mode import MemberMode
     member_mode = MemberMode(window, stack, view, URL, notifier)
+    if companion:
+        companion.bind(member_mode)
+        member_mode.companion = companion
     attach_chooser(view, window, member_mode)
     app.aboutToQuit.connect(member_mode.shutdown)
     window.show()

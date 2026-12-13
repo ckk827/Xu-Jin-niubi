@@ -1,8 +1,10 @@
 # 宿伴 Soulband
 
-## 增加独立奶蛙程序
+## 奶家风格UI + 奶蛙动画
 
-[奶蛙小家](./Milk_Frog_Family/README.md) 是独立运行的 Windows 桌宠。下载完整目录后，双击 [start.cmd](./Milk_Frog_Family/start.cmd) 即可启动。宿伴与奶蛙分别启动，目前没有接入彼此的功能。
+配置好 [宿伴运行环境](./soulband-demo/README.md) 后，先退出旧宿主，再双击 [启动奶家风格UI.cmd](./启动奶家风格UI.cmd)。新入口沿用宿伴验收库，支持奶蛙气泡、右键快捷操作和安静时段联动。关闭主窗口会在后台继续运行，完整退出请使用奶蛙或托盘的右键菜单。
+
+[预览奶蛙四种联动.cmd](./预览奶蛙四种联动.cmd) 使用独立测试库。也可使用 [普通界面合并版](./启动宿伴和奶蛙.cmd)、[Qt 独立桌宠](./Milk_Frog_Qt/README.md) 或 [原版奶蛙小家](./Milk_Frog_Family/README.md)。请保留两个奶蛙目录，Qt 版复用原版角色和音效。
 
 宿伴的两个界面版本分别保存在 [怪猎风格-整合](./soulband-demo-hunter-ui/) 和 [怪猎风格UI-codex](./soulband-demo-hunter-ui-codex/) 目录中。
 

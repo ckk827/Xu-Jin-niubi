@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import copy
 import json
 import logging
@@ -393,6 +394,30 @@ def health():
     return {"app": "soulband-demo", "version": sensing.VERSION, "ok": True}
 
 
+def companion_status(state, owner):
+    now = db.business_now(state)
+    day = now.date().isoformat()
+    active = engine.active_proposal(state)
+    quiet = any(c["kind"] == "quiet" and quiet_rules.window(state, c, now)[0]
+                and owner in quiet_rules.scope(c, [m["id"] for m in state["members"]])["member_ids"]
+                for c in (active or {}).get("clauses", []))
+    draft = state["proposals"][-1] if state["proposals"] else {}
+    review = (draft.get("status") == "draft" and not draft.get("conflicts")
+              and owner not in draft["approvals"])
+    mine = [t for t in state["tasks"] if t["owner"] == owner]
+    def badge(task):
+        title = task["title"]
+        if re.search("采购|购买|补充|买|用品清单", title):
+            return "supplies"
+        if re.search("扫|拖地|地面|保洁|清洁", title):
+            return "sweep"
+        return "trash" if re.search("垃圾|废品", title) else "agreement"
+    return {"day": day, "quiet": quiet, "review": draft["id"] if review else None,
+            "badges": {t["id"]: badge(t) for t in mine},
+            "tasks": {t["id"]: t["done"] for t in mine},
+            "due": [t["id"] for t in mine if not t["done"] and t["due"] in ("今天", day)]}
+
+
 @app.get("/api/state")
 def state_view(request: Request, x_member_id: str = Header(default="m1"), since: int | None = None):
     raw = db.read()
@@ -401,6 +426,7 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
     identity = {"member_id": x_member_id, "local_demo": request.state.local_demo,
                 "seat": getattr(request.state, "seat", False),
                 "platform": getattr(request.state, "platform", None)}
+    identity["companion"] = companion_status(raw, x_member_id)
     analysis = raw.get("analysis")
     analysis_expired = analysis and analysis.get("context_key") != sensing.analysis_key(raw)
     if since is not None and since == raw["revision"] and not analysis_expired:
@@ -956,6 +982,11 @@ def backup_now(request: Request):
 def index():
     # Revalidate every load: the desktop window keeps its own HTTP cache, and a
     # stale index.html would hide static asset updates (scripts, styles).
+    if os.environ.get("SOULBAND_MILK_UI") == "1":
+        html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+        theme = '<link rel="stylesheet" href="/static/milk/theme.css"><script defer src="/static/milk/theme.js"></script>'
+        return Response(html.replace("</head>", theme + "</head>"), media_type="text/html",
+                        headers={"Cache-Control": "no-cache"})
     return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-cache"})
 
 

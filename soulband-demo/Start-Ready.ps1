@@ -14,8 +14,15 @@ if ($SmokeTest) {
     $env:SOULBAND_DB = Join-Path $readyTestFolder ('ready-startup-' + [guid]::NewGuid().ToString('N') + '.sqlite3')
 }
 . (Join-Path $PSScriptRoot 'host_process.ps1')
-Stop-SoulbandHost -Python $readyPython -Port 8765
-Stop-SoulbandHost -Python $readyPython -Port 8766
+if ($env:SOULBAND_FROG -eq '1') {
+    $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    if ($listeners.Port -contains 8765 -or $listeners.Port -contains 8766) {
+        throw 'Port 8765 or 8766 is in use. Close the running Soulband host before starting the companion edition.'
+    }
+} else {
+    Stop-SoulbandHost -Python $readyPython -Port 8765
+    Stop-SoulbandHost -Python $readyPython -Port 8766
+}
 & $readyPython configure_test.py
 if ($LASTEXITCODE -ne 0) { throw 'Acceptance database setup failed.' }
 if ($Lan) { & .\Launch-MobileHost.ps1 }

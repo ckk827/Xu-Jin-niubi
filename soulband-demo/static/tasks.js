@@ -7,7 +7,7 @@ function tasksDeleteModal(){
 function taskLines(editable=false){
   return ui.state.tasks.map(t=>{
     const m=person(t.owner),manage=editable&&canManageTask(t);
-    return `<div class="task-line" data-task-id="${esc(t.id)}"><button class="check ${t.done?'done':''}" data-action="toggle-task" data-id="${esc(t.id)}" aria-label="${t.done?'取消完成':'完成'}${esc(t.title)}" ${!ui.state.identity?.local_demo&&t.owner!==ui.member?'disabled data-fixed-disabled="true"':''}>${t.done?icon('check',12):''}</button><div class="task-info ${t.done?'completed':''}"><strong>${esc(t.title)}</strong><small>${esc(t.due)} · ${esc(m.name)}负责</small>${editable&&t.standard?`<small>${esc(t.standard)}</small>`:''}</div>${avatar(m,'task-avatar')}${manage?`<div class="task-controls"><button class="text-button" data-action="task-edit" data-id="${esc(t.id)}" aria-label="编辑任务：${esc(t.title)}">编辑</button></div>`:''}</div>`;
+    return `<div class="task-line" data-task-id="${esc(t.id)}"><button class="check ${t.done?'done':''}" data-action="toggle-task" data-id="${esc(t.id)}" aria-label="${t.done?'取消完成':'完成'}${esc(t.title)}" ${!ui.state.identity?.local_demo&&t.owner!==ui.member?'disabled data-fixed-disabled="true"':''}>${t.done?icon('check',12):''}</button>${window.milkTheme?.task(t.title) || ''}<div class="task-info ${t.done?'completed':''}"><strong>${esc(t.title)}</strong><small>${esc(t.due)} · ${esc(m.name)}负责</small>${editable&&t.standard?`<small>${esc(t.standard)}</small>`:''}</div>${avatar(m,'task-avatar')}${manage?`<div class="task-controls"><button class="text-button" data-action="task-edit" data-id="${esc(t.id)}" aria-label="编辑任务：${esc(t.title)}">编辑</button></div>`:''}</div>`;
   }).join('');
 }
 function taskSettingsSummary(){

@@ -269,13 +269,22 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
                 account.pop("was_collecting", None)
             return request("/state")
         def received(state):
+            if closing["value"]:
+                return
+            if getattr(window, "companion_sync", None):
+                window.companion_sync(account["member_id"], state["identity"].get("companion"))
             copy_error.hide()
             if collect.isChecked() == sensing_enabled:
                 status.setText("已连接 · " + account["member_name"] + (" · 宿主已收到这台电脑的采样" if sensing_enabled else " · 本机采集已关闭"))
             for reminder in state["reminders"]:
                 if "pc" not in reminder["devices"] or reminder["read"] or reminder["id"] in seen: continue
                 seen.add(reminder["id"])
-                tray.showMessage("宿伴 · 舍友留言" if reminder.get("kind") == "peer_message" else "宿伴 · 公约提醒", reminder["message"], QSystemTrayIcon.Information, 10000)
+                if closing["value"]:
+                    return
+                if getattr(window, "companion_notify", None):
+                    window.companion_notify(reminder)
+                else:
+                    tray.showMessage("宿伴 · 舍友留言" if reminder.get("kind") == "peer_message" else "宿伴 · 公约提醒", reminder["message"], QSystemTrayIcon.Information, 10000)
                 # Receipt means this client received the record, not that Windows displayed it.
                 with httpx.Client(timeout=2, trust_env=False, verify=connection_context(account["base"])) as client:
                     try: client.post(account["base"] + "/api/reminders/" + reminder["id"] + "/delivered", json={"device": "pc"}, headers={"Authorization": "Bearer " + account["token"]})

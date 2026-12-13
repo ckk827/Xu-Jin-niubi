@@ -202,7 +202,7 @@ async function refresh(force=true){
   }
   if(previous===undefined&&ui.state.mode==='external'&&/^https?:\/\//i.test(ui.state.model))ui.page='models';
   for(const n of ui.state.reminders){
-    if(!seenNotifications.has(n.id)&&previous!==undefined&&!n.read&&n.devices.includes(deviceType)) toast(n.message);
+    if(!window.soulbandCompanion&&!seenNotifications.has(n.id)&&previous!==undefined&&!n.read&&n.devices.includes(deviceType)) toast(n.message);
     seenNotifications.add(n.id);
   }
   // Device sampling and room activity must not replace an open connection form.
@@ -292,6 +292,7 @@ function paint(){
 
 function heading(title,sub,action=''){return `<div class="page-heading"><div><h1>${title}</h1></div>${action}</div>`;}
 function overviewPage(){
+  if(window.milkTheme)return window.milkTheme.overview();
   const proposal=active()||latest();const a=ui.state.analysis;const completed=ui.state.tasks.filter(t=>t.done).length;
   return heading('寝室概览')+
   `${sensorBanner()}<div class="dashboard-grid"><div><section class="overview-actions"><div class="hero-actions">${button(proposal?'查看我们的公约':'开始共建公约','to-agreement','','chat')}${button('体验主动提醒','analyze','secondary','spark')}</div></section>

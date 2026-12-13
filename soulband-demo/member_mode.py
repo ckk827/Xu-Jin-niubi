@@ -9,6 +9,7 @@ class MemberMode(QObject):
         super().__init__(window)
         self.window,self.stack,self.host_view,self.base,self.notifier=window,stack,host_view,base,notifier
         self.member=None
+        self.companion=None
 
     @Slot(result=str)
     def open(self):
@@ -27,6 +28,10 @@ class MemberMode(QObject):
                     raise RuntimeError('请先在软件内暂停本机宿主采集，再进入成员模式')
             from peer_desktop import create_member_widget
             self.member=create_member_widget(embedded=True,on_return=self.leave)
+            if self.companion:
+                self.companion.prepare(self.member.member_controls["web"])
+                self.member.companion_notify=self.companion.notify
+                self.member.companion_sync=self.companion.sync
             self.stack.addWidget(self.member)
             self.notifier.stop()
             self.stack.setCurrentWidget(self.member)
