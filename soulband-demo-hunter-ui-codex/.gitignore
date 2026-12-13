@@ -1,0 +1,5 @@
+data/
+screenshots/
+tests/.data/
+__pycache__/
+*.pyc

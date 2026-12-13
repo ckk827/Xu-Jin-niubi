@@ -1,5 +1,13 @@
 # 宿伴 Soulband
 
+## 增加独立奶蛙程序
+
+[奶蛙小家](./Milk_Frog_Family/README.md) 是独立运行的 Windows 桌宠。下载完整目录后，双击 [start.cmd](./Milk_Frog_Family/start.cmd) 即可启动。宿伴与奶蛙分别启动，目前没有接入彼此的功能。
+
+宿伴的两个界面版本分别保存在 [怪猎风格-整合](./soulband-demo-hunter-ui/) 和 [怪猎风格UI-codex](./soulband-demo-hunter-ui-codex/) 目录中。
+
+## 宿伴项目简介
+
 课程项目：收集寝室成员需求，由本地大模型或外部 API 生成公约，经成员审核后记录；结合电脑、手机状态判断粗粒度活动，依据生效公约主动提醒。
 
 包含 Python/FastAPI 宿主、Windows Qt 入口与成员客户端、响应式网页、Kotlin 原生 Android 应用。支持需求卡及公开范围、公约版本与全员确认、模型受控记录与查询、设备参与和人工纠正、提醒去重、临时安排审批、反馈协商、值日互换、分账与私密表达。

@@ -1,0 +1,19 @@
+/* 宿伴 Soulband · 模型设置页补充样式
+   遵循 docs/ui-design-system.md 的浅色规范；不改变任何交互行为。 */
+
+.model-onboarding{max-width:760px;margin:60px auto;padding:0 var(--sp-6)}
+.model-onboarding h1{margin-top:0;font-size:var(--fs-xl);font-weight:650;line-height:1.35}
+.model-panel{min-width:0}
+.model-actions{display:flex;flex-wrap:wrap;gap:var(--sp-3);margin-top:var(--sp-4)}
+
+.model-field-help{margin-top:var(--sp-2)}
+
+.model-setup-log{max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--fs-sm);line-height:1.8;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-md);padding:var(--sp-3) var(--sp-4);color:var(--ink-2)}
+
+@media (max-width:700px){
+  .model-connection-shortcut{display:none}
+  .model-onboarding{padding:0 var(--sp-4)}
+}
+@media (max-width:600px){.model-onboarding{margin:28px auto}}
+.cache-panel{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.cache-panel input{min-width:0;max-width:100%;box-sizing:border-box}
