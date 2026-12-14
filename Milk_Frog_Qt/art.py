@@ -320,6 +320,12 @@ class Artwork:
             angle = direction*curve([0,0,370,12,830,8,1150,11,1650,0],t)
             if action in ('protest','nuzzle'):
                 opening=curve([0,1,100,0,1260,0,1500,1],t)
+        if action=='nod':
+            dip=curve([0,0,245,1,540,0,810,.68,1220,0],t)
+            sy-=.065*dip
+            sx+=.024*dip
+            opening=min(opening,curve([0,1,205,0,315,0,500,1],t))
+            look=(look[0],look[1]+4*dip)
         if action=='stretch':
             sy=curve([0,1,310,.954,990,1.06,1320,1.055,1940,.988,2240,1],t)
             opening=curve([0,1,250,0,1410,0,1750,1],t)

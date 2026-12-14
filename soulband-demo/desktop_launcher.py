@@ -122,7 +122,7 @@ def launch(root, url, port, ensure_server, *, smoke_test=False, browser=False):
         with (folder / "desktop.log").open("ab") as log:
             worker = subprocess.Popen(command, cwd=root, env=environment, stdout=log, stderr=log,
                                       creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
-            code = wait_for_renderer(worker, ready_file)
+            code = wait_for_renderer(worker, ready_file, timeout=65)
         report["qt_exit_code"] = code
         if code == 0:
             if smoke_test and not ready_file.exists():

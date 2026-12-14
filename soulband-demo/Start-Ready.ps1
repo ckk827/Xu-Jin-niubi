@@ -1,4 +1,8 @@
-param([switch]$Lan, [switch]$SmokeTest, [switch]$Browser)
+param([switch]$Lan, [switch]$SmokeTest, [switch]$Browser, [switch]$Main)
+if ($Main) {
+    $env:SOULBAND_MILK_UI = '1'
+    $env:SOULBAND_FROG = '1'
+}
 $ErrorActionPreference = 'Stop'
 if ($Lan -and $SmokeTest) { throw 'Choose either LAN hosting or the offscreen startup check.' }
 if ($Browser -and ($Lan -or $SmokeTest)) { throw 'Browser mode cannot be combined with LAN or smoke test.' }
@@ -16,8 +20,12 @@ if ($SmokeTest) {
 . (Join-Path $PSScriptRoot 'host_process.ps1')
 if ($env:SOULBAND_FROG -eq '1') {
     $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
-    if ($listeners.Port -contains 8765 -or $listeners.Port -contains 8766) {
-        throw 'Port 8765 or 8766 is in use. Close the running Soulband host before starting the companion edition.'
+    if ($listeners.Port -contains 8766) {
+        throw 'Port 8766 is in use. Close the running LAN host before starting Soulband.'
+    }
+    if ($listeners.Port -contains 8765) {
+        if ($SmokeTest -or -not $Main) { throw 'Port 8765 is in use.' }
+        Stop-SoulbandHost -Python $readyPython -Port 8765 -OrphanOnly
     }
 } else {
     Stop-SoulbandHost -Python $readyPython -Port 8765

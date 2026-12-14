@@ -9,7 +9,7 @@ function Test-SoulbandHostInvocation {
 }
 
 function Stop-SoulbandHost {
-    param([string]$Python, [int]$Port)
+    param([string]$Python, [int]$Port, [switch]$OrphanOnly)
     $hostPythonPath = [IO.Path]::GetFullPath($Python)
     # Bound listeners can have a null State on some Windows builds.
     $hostEndpoints = @(Get-NetTCPConnection -LocalPort $Port -ErrorAction SilentlyContinue | Where-Object { $_.RemotePort -eq 0 -and $_.OwningProcess -gt 0 })
@@ -33,6 +33,23 @@ function Stop-SoulbandHost {
         }
         if (-not $hostOwned) {
             throw "Port $Port is occupied by PID $hostPid and is not a verified host from this project. It was not stopped."
+        }
+        if ($OrphanOnly) {
+            $launcher = $hostProcess
+            if (-not [string]::Equals($hostProcess.ExecutablePath, $hostPythonPath, [StringComparison]::OrdinalIgnoreCase)) {
+                $launcher = $hostParent
+            }
+            if (-not $launcher.ParentProcessId -or
+                $launcher.CommandLine -notmatch '\s--host\s+127\.0\.0\.1\s+--port\s+8765\s*$' -or
+                (Get-Process -Id $launcher.ParentProcessId -ErrorAction SilentlyContinue)) {
+                throw "Soulband is already running. Open it from the tray or the frog menu."
+            }
+            $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8765/api/health' -TimeoutSec 4
+            if ($health.app -ne 'soulband-demo' -or -not $health.ok) { throw 'Cannot verify old Soulband host.' }
+            $current = Get-CimInstance Win32_Process -Filter "ProcessId = $hostPid"
+            if (-not $current -or $current.CreationDate -ne $hostProcess.CreationDate) {
+                throw 'Host changed during startup. Please retry.'
+            }
         }
         $hostVerified += $hostPid
     }

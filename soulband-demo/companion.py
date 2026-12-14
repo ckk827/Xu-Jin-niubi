@@ -21,6 +21,8 @@ class Companion(QObject):
         self.pet = Frog(trial=trial, companion=self)
         self.menu = QMenu(window)
         self.menu.addAction("打开宿伴主窗口", self.open_window)
+        self.chat = None
+        self.menu.addAction("和奶蛙聊聊", self.open_chat)
         self.toggle = self.menu.addAction("隐藏奶蛙", self.toggle_pet)
         self.menu.addSeparator()
         self.menu.addAction("退出宿伴和奶蛙", self.quit)
@@ -62,6 +64,35 @@ class Companion(QObject):
         script.setSourceCode("window.soulbandCompanion = true")
         view.page().scripts().insert(script)
 
+    def open_chat(self):
+        if self.chat is None:
+            from frog_chat import Chat
+            self.chat = Chat(self.window, self.pet)
+            self.chat.replied.connect(self.chat_reaction)
+        chat = self.chat
+        if not chat.isVisible():
+            chat.refresh()
+            area = self.pet.screen().availableGeometry()
+            rect = self.pet.frameGeometry()
+            x = rect.left() - chat.width() - 10
+            if x < area.left():
+                x = rect.right() + 10
+            chat.move(max(area.left(), min(x, area.right()-chat.width())),
+                      max(area.top(), min(rect.bottom()-chat.height(), area.bottom()-chat.height())))
+        chat.showNormal()
+        chat.raise_()
+        chat.activateWindow()
+        chat.entry.setFocus()
+
+    def chat_reaction(self, action):
+        pet = self.pet
+        if (self.stopping or not self.chat.isVisible() or not pet.isVisible()
+                or pet.quiet or pet.down or pet.glide or pet.menu_open
+                or pet.action not in ("idle", "nap", "glance")):
+            return
+        side = 1 if self.chat.frameGeometry().center().x() > pet.frameGeometry().center().x() else -1
+        pet.act(action, side)
+
     def open_inbox(self):
         self.navigate("inbox")
 
@@ -98,6 +129,8 @@ class Companion(QObject):
             return
         context = (bool(self.mode and self.mode.member),owner) if state and owner else None
         if self.context != context:
+            if self.chat and self.context is not None:
+                self.chat.close()
             self.bubble.hide()
             self.context = context
             self.previous_tasks = {}
@@ -207,6 +240,8 @@ class Companion(QObject):
 
     def shutdown(self):
         self.stopping = True
+        if self.chat:
+            self.chat.close()
         self.bubble.hide()
         self.pet.close()
         self.tray.hide()

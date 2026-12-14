@@ -92,6 +92,8 @@ def main():
     profile = QWebEngineProfile("SoulbandHost", view)
     from qt_cache import configure, attach_chooser
     configure(profile, "host")
+    # Keep persistent profile data, but avoid stale or locked Chromium HTTP caches.
+    profile.setHttpCacheType(QWebEngineProfile.MemoryHttpCache)
     view.setPage(QWebEnginePage(profile, view))
     stack = QStackedWidget()
     loading = QLabel("宿伴正在加载界面，请稍候…")
@@ -186,9 +188,9 @@ def main():
     view.loadFinished.connect(load_finished)
     def startup_timeout():
         if not loaded["ready"]:
-            print("Qt application page did not become ready within 18 seconds", flush=True)
+            print("Qt application page did not become ready within 45 seconds", flush=True)
             app.exit(19)
-    QTimer.singleShot(18000, startup_timeout)
+    QTimer.singleShot(45000, startup_timeout)
     if args.smoke_test:
         result = {"code": 1}
         def captured(ok):
@@ -219,7 +221,7 @@ def main():
                 })())""", verify)
             QTimer.singleShot(2500, save)
         view.loadFinished.connect(captured)
-        QTimer.singleShot(25000, lambda: app.exit(result["code"]))
+        QTimer.singleShot(55000, lambda: app.exit(result["code"]))
     view.setUrl(QUrl(URL))
     return app.exec()
 

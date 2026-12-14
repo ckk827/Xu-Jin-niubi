@@ -12,7 +12,7 @@ if __package__:
 else:
     from art import Artwork, ASSETS, HERE, curve
 
-DURATION = dict(pat=1050,nuzzle=1650,tickle=1300,protest=1650,nap=5600,
+DURATION = dict(nod=1320,pat=1050,nuzzle=1650,tickle=1300,protest=1650,nap=5600,
                 tilt=1650,glance=1900,stretch=2240,wave=1650,land=420,walk=2070)
 
 
@@ -109,7 +109,11 @@ class Frog(QWidget):
         height=144-16*self.seat
         center=QPoint(round(self.width()*(.5+height*sin(angle)/580)),
                       round(self.height()*(345+32*self.seat-height*cos(angle))/760))
-        offset=QCursor.pos()-self.mapToGlobal(center)
+        chat=getattr(self.companion, "chat", None)
+        chatting=chat is not None and chat.isVisible() and not chat.isMinimized()
+        listening=chatting and chat.queue is not None and not self.quiet and not self.down and self.action=='idle'
+        focus=chat.frameGeometry().center() if listening else QCursor.pos()
+        offset=focus-self.mapToGlobal(center)
         distance=max(100,hypot(offset.x(),offset.y()))
         target=(7*offset.x()/distance,6*offset.y()/distance) if self.follow else (0,0)
         self.look=tuple(b+(a-b)*exp(-dt/55) for a,b in zip(self.look,target))
@@ -154,7 +158,10 @@ class Frog(QWidget):
                     self.act('tilt',1 if point.x()>379 else -1)
             else:
                 self.hover=None
-            if now>=self.nap_at:
+            if chatting:
+                self.nap_at=now+55000
+                self.next_idle=now+12000
+            elif now>=self.nap_at:
                 self.act('nap')
             elif now>=self.next_idle:
                 if self.stroll and not self.sitting:
@@ -244,6 +251,7 @@ class Frog(QWidget):
         menu=QMenu(self)
         if self.companion:
             menu.addAction('打开宿伴主窗口',self.companion.open_window)
+            menu.addAction('和奶蛙聊聊',self.companion.open_chat)
             for label,page in [('我的提醒','inbox'),('公共待办','affairs'),('诉求与公约','agreement'),('私密沟通','private')]:
                 menu.addAction(label,lambda checked=False,key=page:self.companion.navigate(key))
             menu.addSeparator()
