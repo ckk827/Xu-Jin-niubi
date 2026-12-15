@@ -27,7 +27,7 @@ def main():
         for _ in range(100):
             try: get("/api/health"); break
             except OSError: time.sleep(.1)
-        request = urllib.request.Request(base + "/api/settings", method="PUT", data=json.dumps({"mode": "ollama", "model": "qwen2.5:7b"}).encode(), headers={"Content-Type": "application/json"})
+        request = urllib.request.Request(base + "/api/settings", method="PUT", data=json.dumps({"mode": "ollama", "model": "qwen3:8b"}).encode(), headers={"Content-Type": "application/json"})
         urllib.request.urlopen(request, timeout=5).close()
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="msedge", headless=True)
@@ -77,7 +77,7 @@ def main():
             checks.append("mobile_no_horizontal_overflow")
             assert not errors, errors
             browser.close()
-        report = {"checks": checks, "count": len(checks), "errors": errors, "real_ollama": True, "model": "qwen2.5:7b", "reply": reply, "short_reply": short_reply, "model_download_performed": False}
+        report = {"checks": checks, "count": len(checks), "errors": errors, "real_ollama": True, "model": "qwen3:8b", "reply": reply, "short_reply": short_reply, "model_download_performed": False}
         (shots / "results.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         print(json.dumps(report, ensure_ascii=False, indent=2))
     finally: process.terminate(); process.wait(timeout=10)

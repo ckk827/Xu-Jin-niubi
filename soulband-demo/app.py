@@ -33,6 +33,7 @@ import quiet_rules
 import model_connection
 import local_model_setup
 import room_messages
+import frog_memory
 import cache_settings
 import task_settings
 import demand_api
@@ -386,6 +387,7 @@ app.include_router(demand_api.router)
 app.include_router(connection_api.router)
 app.include_router(pc_api.router)
 app.include_router(room_messages.router)
+app.include_router(frog_memory.router)
 app.middleware("http")(access.protect)
 
 
@@ -412,7 +414,7 @@ def companion_status(state, owner):
         if re.search("扫|拖地|地面|保洁|清洁", title):
             return "sweep"
         return "trash" if re.search("垃圾|废品", title) else "agreement"
-    return {"day": day, "quiet": quiet, "review": draft["id"] if review else None,
+    return {"room": state.get("room_id") or "initial", "day": day, "quiet": quiet, "review": draft["id"] if review else None,
             "badges": {t["id"]: badge(t) for t in mine},
             "tasks": {t["id"]: t["done"] for t in mine},
             "due": [t["id"] for t in mine if not t["done"] and t["due"] in ("今天", day)]}

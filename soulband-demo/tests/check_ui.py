@@ -39,6 +39,8 @@ def main():
             browser = p.chromium.launch(channel="msedge", headless=True)
             page = browser.new_page(viewport={"width":1440,"height":1080}, device_scale_factor=1)
             page.on("pageerror", lambda error: errors.append(str(error)))
+            # A local /state response used to race the later deferred scripts.
+            page.route("**/workflows.js*", lambda route: (time.sleep(.65), route.continue_()), times=1)
             page.goto(base)
             expect(page.get_by_role("heading",name="寝室概览")).to_be_visible()
             expect(page.locator("#identity-select")).to_have_value("m1")

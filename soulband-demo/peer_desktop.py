@@ -330,7 +330,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     window.shutdown_member = shutdown
     window.member_controls = {"host": host, "code": code, "connect": connect, "collect": collect,
                               "paste":paste,"copy_error":copy_error,"diagnostics":diagnostics,
-                              "status": status, "web": web, "account": account, "timer": timer}
+                              "status": status, "web": web, "account": account, "timer": timer, "connection_context": connection_context}
     return window
 
 

@@ -14,7 +14,7 @@ def main():
     import storage as db
     import engine
     state = db.seed()
-    state.update(mode="ollama", model="qwen2.5:7b")
+    state.update(mode="ollama", model="qwen3:8b")
     state["demands"] = [
         {"id":"visitors", "member_id":"m1", "text":"带访客来寝室前先征得大家同意，访客最晚18:00离开。"},
         {"id":"borrowing", "member_id":"m2", "text":"借用个人物品须先征得物主同意，用后及时归还原处。"},

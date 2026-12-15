@@ -12,6 +12,7 @@ data = root / "tests/.data"
 data.mkdir(exist_ok=True)
 os.environ["SOULBAND_DB"] = str(data / f"chat-{uuid.uuid4().hex}.sqlite3")
 os.environ["QT_QPA_PLATFORM"] = "windows"
+
 from qt_runtime import prepare_qt_runtime
 prepare_qt_runtime()
 from PySide6.QtCore import Qt
@@ -26,10 +27,15 @@ tray = QSystemTrayIcon(window)
 bridge = Companion(window, tray, trial=True)
 bridge.pet.hide()
 
-storage.mutate(lambda s: s.update(mode="ollama", model="qwen2.5:7b"))
+storage.mutate(lambda s: s.update(mode="ollama", model=os.getenv("SOULBAND_TEST_MODEL","qwen3:8b")))
 next(a for a in bridge.menu.actions() if a.text()=="和奶蛙聊聊").trigger()
 chat = bridge.chat
 assert chat.isVisible()
+original = chat.config["model"]
+chat.switch_model(1)
+assert chat.config["model"] == "qwen3:8b"
+chat.switch_model(0)
+assert chat.config["model"] == original
 
 
 def send(text):
@@ -100,6 +106,31 @@ chat.replied.emit("tickle")
 assert pet.action=="idle"
 pet.quiet=False
 chat.reset()
+# Check the full request path without letting invented assistant history become evidence.
+from queue import SimpleQueue
+import frog_chat
+def check_fact(message, memory="", previous="我今天和同学一起玩游戏了"):
+    queue = SimpleQueue()
+    history = [dict(user=previous, assistant="我看到你练射击了，上周快递还没到。", grounded=True)]
+    items = [dict(text=memory, kind="personal", owner="m1", expires=None)] if memory else []
+    with patch("engine.ollama", side_effect=AssertionError("unexpected inference")):
+        frog_chat.request(queue, dict(mode="ollama",model="qwen3:8b"), history, message,
+                          lambda: dict(owner="m1",items=items))
+    result = queue.get()
+    assert result and "射击" not in result[0] and "快递" not in result[0], result
+    return result[0]
+
+question = "你知道我玩的什么吗"
+assert "不知道" in check_fact(question)
+assert "《泰拉瑞亚》" in check_fact("我今天和同学一起玩游戏了", "我最喜欢玩泰拉瑞亚", "你好")
+assert "不知道" in check_fact(question, "我明天考试")
+assert "饥荒" in check_fact(question, previous="我刚刚和朋友玩了饥荒")
+assert "《泰拉瑞亚》" in check_fact(question, "我今天和同学玩了《泰拉瑞亚》")
+assert "《瓦罗兰特》" in check_fact(question, "我喜欢玩的游戏是瓦罗兰特")
+hint = check_fact(question, "我爱玩原神")
+assert "原神" in hint and "？" in hint
+assert "不知道" in check_fact("你说的是哪件烦心事", previous="你好")
+assert "对不起" in check_fact("这是谁说的，你别瞎编")
 if "--live" in sys.argv:
     send("今天终于交完了课程设计，想给我的小盆栽取名叫豆花。")
     assert chat.history, chat.status.text()

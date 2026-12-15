@@ -31,6 +31,7 @@ class Companion(QObject):
         tray.messageClicked.connect(self.open_inbox)
         self.mode = None
         self.context = None
+        self.memory_room = "initial"
         self.announced = set()
         self.destination = "inbox"
         self.bubble = QPushButton(None, window)
@@ -128,8 +129,10 @@ class Companion(QObject):
         if self.stopping:
             return
         context = (bool(self.mode and self.mode.member),owner) if state and owner else None
-        if self.context != context:
-            if self.chat and self.context is not None:
+        room = state.get("room", "initial") if state else "initial"
+        if self.context != context or self.memory_room != room:
+            self.memory_room = room
+            if self.chat and self.chat.isVisible():
                 self.chat.close()
             self.bubble.hide()
             self.context = context

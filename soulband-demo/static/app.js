@@ -404,6 +404,9 @@ document.addEventListener('click',async event=>{
   if(action.startsWith('feedback-')){const target=document.getElementById('feedback-target').value;return act(()=>api('/feedback','POST',{target,result:action==='feedback-improved'?'improved':'still'}),r=>r.message);}
 });
 function selectDemoMember(member){
+  if(window.soulbandCompanion && window.qt && window.QWebChannel && member!==ui.member){
+    new QWebChannel(qt.webChannelTransport, channel=>channel.objects.memberMode?.changing_identity?.());
+  }
   ui.member=member;localStorage.setItem('soulband-member',member);seenNotifications.clear();
   Object.assign(ui,{demand:'',privateText:'',privateReply:'',privateRecipient:'',privateRequest:'',privateContext:'',
     messageDraft:null,messageRecipients:null,messageAnonymous:false,messageSent:false,pendingMessage:null,messageKey:null,
@@ -489,8 +492,18 @@ async function bootstrapSeat(){
     return true;
   }catch(error){ui.error=error.message;return false;}
 }
-(async()=>{await bootstrapSeat();try{await refresh();}catch(error){ui.error=error.message;if(!document.getElementById('login-form'))render();}})();
-setInterval(poll,3000);
+// The first paint uses page functions declared by later deferred scripts.
+document.addEventListener('DOMContentLoaded',async()=>{
+  try{
+    await bootstrapSeat();
+    await refresh();
+  }catch(error){
+    ui.error=error.message;
+    if(!document.getElementById('login-form'))render();
+  }finally{
+    setInterval(poll,3000);
+  }
+},{once:true});
 
 function clauseEditor(c,index){
  return `<div class="edit-clause" data-clause-index="${index}"><div class="field"><label>板块标题</label><input class="clause-title" maxlength="80" required value="${esc(c.title)}"></div><div class="field"><label>具体约定</label><textarea class="clause-text" required maxlength="1500">${esc(c.text)}</textarea></div>${c.kind==='quiet'?`<div class="inline-fields"><div class="field"><label>开始时间</label><input type="time" class="clause-start" value="${esc(c.start)}" required></div><div class="field"><label>结束时间</label><input type="time" class="clause-end" value="${esc(c.end)}" required></div></div>${scopeFields(c)}`:'<p class="fineprint">此板块记录共同约定，当前不根据设备状态自动判断执行。</p>'}<button type="button" class="btn small secondary" data-action="remove-clause">删除此板块</button></div>`;

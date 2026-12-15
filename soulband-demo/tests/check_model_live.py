@@ -12,6 +12,7 @@ import storage as db
 
 def main():
     db.DB_PATH = Path(__file__).parent / ".data" / ("real-model-" + uuid.uuid4().hex + ".sqlite3")
+    db.mutate(lambda state: state.update(simulate_devices=True))
     client = TestClient(app.app, client=("127.0.0.1", 4000))
     results = []
     def request(path, body=None, who="m1", method="POST"):
@@ -20,7 +21,7 @@ def main():
         if r.status_code != 200:
             raise RuntimeError(path + ": " + r.text)
         return r.json(), round(time.perf_counter() - start, 3)
-    request("/settings", {"mode": "ollama", "model": "qwen2.5:7b"}, method="PUT")
+    request("/settings", {"mode": "ollama", "model": "qwen3:8b"}, method="PUT")
     try:
         need, elapsed = request("/needs/prepare", {"text": "希望23:30到07:00保持安静，不能外放，可以戴耳机。"})
         assert "23:30" in need["text"] and need["saved"] is False
@@ -59,9 +60,9 @@ def main():
         assert len(db.read()["reminders"]) == 2
         results.append({"check": "real_daytime_no_rule_expansion", "seconds": elapsed})
     finally:
-        output = Path(__file__).resolve().parents[2] / "output/release-2026-11-08/model-live.json"
+        output = Path(__file__).resolve().parents[2] / "output/qwen3-8b/model-live.json"
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(json.dumps({"model":"qwen2.5:7b", "real_ollama":True, "checks":results, "passed":len(results), "database":str(db.DB_PATH)}, ensure_ascii=False, indent=2), encoding="utf-8")
+        output.write_text(json.dumps({"model":"qwen3:8b", "real_ollama":True, "device_signals":"simulated", "checks":results, "passed":len(results), "database":str(db.DB_PATH)}, ensure_ascii=False, indent=2), encoding="utf-8")
         print(json.dumps(results, ensure_ascii=False, indent=2), flush=True)
 
 

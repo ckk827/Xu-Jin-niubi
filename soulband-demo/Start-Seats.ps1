@@ -22,7 +22,7 @@ if ($SmokeTest) {
     $env:SOULBAND_DB = Join-Path $seatTestFolder ('seat-startup-' + [guid]::NewGuid().ToString('N') + '.sqlite3')
 }
 . (Join-Path $PSScriptRoot 'host_process.ps1')
-$seatMembersJson = & $hostPython -c "import json, storage as db; db.mutate(lambda s: s.update(mode='demo',model='qwen2.5:7b',model_configured=True,simulate_devices=True)); print(json.dumps([m['id'] for m in db.read()['members']]))"
+$seatMembersJson = & $hostPython -c "import json, storage as db; db.mutate(lambda s: s.update(mode='demo',model='qwen3:8b',model_configured=True,simulate_devices=True)); print(json.dumps([m['id'] for m in db.read()['members']]))"
 if ($LASTEXITCODE -ne 0) { throw 'Demo configuration failed.' }
 $seatMembers = $seatMembersJson | ConvertFrom-Json
 Stop-SoulbandHost -Python $hostPython -Port $Port

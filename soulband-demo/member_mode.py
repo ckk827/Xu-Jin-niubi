@@ -11,6 +11,11 @@ class MemberMode(QObject):
         self.member=None
         self.companion=None
 
+    @Slot()
+    def changing_identity(self):
+        if self.companion and not self.member:
+            self.companion.sync(None, None)
+
     @Slot(result=str)
     def open(self):
         if self.member:

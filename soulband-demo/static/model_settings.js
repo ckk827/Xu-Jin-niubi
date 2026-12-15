@@ -5,7 +5,7 @@ function modelPanel(firstRun=false){
   const mode=ui.modelChoice??(ui.state.mode==='unconfigured'?'':ui.state.mode);
   const same=mode===ui.state.mode;
   const local=mode==='ollama', external=mode==='external';
-  const name=same?ui.state.model:local?'qwen2.5:7b':'';
+  const name=same?ui.state.model:local?'qwen3:8b':'';
   return `<section class="card panel model-panel">
 
     <form id="settings-form" autocomplete="off"><div class="field"><label for="model-mode">模型来源</label><select id="model-mode" required>
@@ -14,12 +14,12 @@ function modelPanel(firstRun=false){
       <option value="external" ${external?'selected':''}>外部大模型 · OpenAI 兼容 API</option>
       ${firstRun?'':`<option value="demo" ${mode==='demo'?'selected':''}>演示模式 · 模拟结果</option>`}</select></div>
     ${external?`<div class="field"><label for="model-base-url">API 地址（Base URL）</label><input id="model-base-url" type="url" required value="${esc(ui.state.api_base_url||'')}" placeholder="例如：https://api.openai.com/v1"></div>`:''}
-    ${mode?`<div class="field"><label for="model-name">${external?'模型名称（Model ID，不是网址）':'模型名称'}</label><input id="model-name" value="${esc(name)}" required maxlength="100" ${external?'pattern="(?![Hh][Tt][Tt][Pp][Ss]?://).*" title="这里填写服务商的模型 ID，例如 deepseek-chat，网址请填在 API 地址中。"':''} placeholder="${local?'qwen2.5:7b':external?'例如：deepseek-chat':'演示模型标记'}">${external?'<small class="model-field-help">请从服务商的模型列表复制模型 ID；https:// 开头的网址应填在上面的 API 地址中。</small>':''}</div>`:''}
+    ${mode?`<div class="field"><label for="model-name">${external?'模型名称（Model ID，不是网址）':'模型名称'}</label><input id="model-name" value="${esc(name)}" required maxlength="100" ${external?'pattern="(?![Hh][Tt][Tt][Pp][Ss]?://).*" title="这里填写服务商的模型 ID，例如 deepseek-chat，网址请填在 API 地址中。"':''} placeholder="${local?'qwen3:8b':external?'例如：deepseek-chat':'演示模型标记'}">${external?'<small class="model-field-help">请从服务商的模型列表复制模型 ID；https:// 开头的网址应填在上面的 API 地址中。</small>':''}</div>`:''}
     ${external?`${/^https?:\/\//i.test(name)?'<div class="notice amber">当前保存的模型名称是网址，请改成服务商提供的模型 ID 后再保存。</div>':''}
       <div class="field"><label for="model-api-key">API Key</label><input id="model-api-key" type="password" autocomplete="new-password" ${ui.state.api_key_saved?'':'required'} placeholder="${ui.state.api_key_saved?'已保存；留空保留该地址的密钥':'填写服务商提供的 API Key'}"></div>
       <div class="notice amber">模型任务所需的诉求、设备摘要和私密表达会发送到你选择的服务商，可能产生 API 费用。密钥仅保存在宿主本机，不回显给成员端。</div>
       <p class="fineprint">支持 OpenAI Chat Completions 兼容接口和 JSON 输出。Base URL 应包含服务商要求的路径（如 /v1）；也可填写完整 /chat/completions 地址。</p>`:''}
-    ${local?'<div class="notice">保存后检查并准备 Ollama 和所选模型，缺少时才下载。默认 Qwen2.5 7B 需要数 GB 空间，首次准备可能较久。</div>':''}
+    ${local?'<div class="notice">保存后检查并准备 Ollama 和所选模型，缺少时才下载。默认 Qwen3 8B 需要数 GB 空间，首次准备可能较久。</div>':''}
     <div class="model-actions"><button class="btn small" type="submit" ${!mode?'disabled':''}>${local?'保存并准备本地模型':'保存模型连接'}</button>
       ${local||external?'<button class="btn small secondary" type="button" data-model-test>测试连接</button>':''}
       ${local&&ui.state.mode==='ollama'?'<button class="btn small secondary" type="button" data-model-prepare>准备 / 重试本地模型</button>':''}</div></form>

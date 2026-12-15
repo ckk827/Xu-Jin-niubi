@@ -42,7 +42,7 @@ def seed(*, sample_room=True) -> dict:
             "demands": [{"id": f"r{i}", "member_id": f"m{i}", "text": t} for i, t in enumerate(wishes, 1)] if sample_room else [],
             "proposals": [], "active_id": None,
             "clock": {"date": "2026-10-28", "time": "00:10"},
-            "mode": "demo" if demo else "unconfigured", "model": "qwen2.5:7b" if demo else "",
+            "mode": "demo" if demo else "unconfigured", "model": "qwen3:8b" if demo else "",
             "model_configured": demo, "analysis": None,
             "reminders": [], "feedbacks": [], "negotiations": [], "traces": [],
             "scheduler": None, "task_settings": [],

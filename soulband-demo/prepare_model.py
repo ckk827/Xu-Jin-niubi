@@ -168,7 +168,7 @@ def ensure_service():
 def main():
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="qwen2.5:7b")
+    parser.add_argument("--model", default="qwen3:8b")
     args = parser.parse_args()
     ensure_service()
     try:

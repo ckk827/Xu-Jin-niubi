@@ -159,11 +159,11 @@ def main():
             def mock_setup(route):
                 if route.request.method == "POST":
                     preparation_calls.append(route.request.url)
-                route.fulfill(json={"running": True, "model": "qwen2.5:7b", "ready": False,
+                route.fulfill(json={"running": True, "model": "qwen3:8b", "ready": False,
                                     "error": None, "output": ["模拟准备任务；未实际下载"]})
             page.route("**/api/settings/local-setup", mock_setup)
             page.locator("#model-mode").select_option("ollama")
-            expect(page.locator("#model-name")).to_have_value("qwen2.5:7b")
+            expect(page.locator("#model-name")).to_have_value("qwen3:8b")
             assert not preparation_calls
             page.get_by_role("button", name="保存并准备本地模型", exact=True).click()
             expect(page.locator("#model-setup-progress")).to_contain_text("正在准备")

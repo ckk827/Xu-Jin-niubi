@@ -177,6 +177,8 @@ def replace_room(body):
             # The archive already includes the private tables. Clear their live rows for the new room.
             conn.execute("DELETE FROM private_needs")
             conn.execute("DELETE FROM message_senders")
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='frog_memories'").fetchone():
+                conn.execute("DELETE FROM frog_memories")
             state.clear()
             state.update(room)
             db.trace(state, "寝室已创建", f"{body.member_count} 人寝室")

@@ -43,7 +43,7 @@ def summarize(rows):
 
 
 async def main():
-    parser = argparse.ArgumentParser(); parser.add_argument("--model",default="qwen2.5:7b"); args=parser.parse_args()
+    parser = argparse.ArgumentParser(); parser.add_argument("--model",default="qwen3:8b"); args=parser.parse_args()
     output = Path(__file__).resolve().parents[1]/"output/release-2026-11-08/evaluation"
     output.mkdir(parents=True,exist_ok=True)
     dataset = cases()
