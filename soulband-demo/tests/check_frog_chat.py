@@ -50,7 +50,7 @@ def send(text):
 with patch("frog_chat.answer", side_effect=RuntimeError):
     send("测试失败")
     assert chat.entry.text()=="测试失败" and not chat.history
-with patch("frog_chat.answer", return_value=("好的", "nod")):
+with patch("frog_chat.answer", return_value=("好的", "nod", "肯定")):
     QTest.mouseClick(chat.submit, Qt.LeftButton)
     for _ in range(50):
         if not chat.queue:
@@ -73,7 +73,7 @@ with patch("frog_chat.settings", return_value=dict(mode="external",model="test",
     worker.assert_not_called()
 chat.reset()
 from frog_chat import ChatReply, choose_action
-assert ChatReply(reply="ok", reaction="carry").reaction=="nod"
+assert ChatReply(relation="其他",reply="ok", reaction="carry").reaction=="nod"
 assert choose_action("奶蛙，我要睡了，晚安", "nod")=="nap"
 assert choose_action("你好呀奶蛙！", "nod")=="wave"
 assert choose_action("我不是要说晚安", "tilt")=="tilt"
@@ -91,7 +91,7 @@ with patch("frog_chat.request"):
     chat.reset()
 for action in ("nod", "wave", "nuzzle", "tickle", "tilt", "stretch", "nap"):
     pet.act("idle")
-    with patch("frog_chat.answer", return_value=("收到", action)):
+    with patch("frog_chat.answer", return_value=("收到", action, "延续")):
         send("测试动作")
     assert pet.action==action, pet.action
     pet.start -= 320
@@ -106,32 +106,71 @@ chat.replied.emit("tickle")
 assert pet.action=="idle"
 pet.quiet=False
 chat.reset()
-# Check the full request path without letting invented assistant history become evidence.
+# Questions, greetings and corrections must reach the model, including short answers.
 from queue import SimpleQueue
 import frog_chat
-def check_fact(message, memory="", previous="我今天和同学一起玩游戏了"):
+for message in ("对哦","不是","换了一个","你知道我玩的什么吗","这是谁说的，你别瞎编","我今天和同学一起玩游戏了"):
     queue = SimpleQueue()
-    history = [dict(user=previous, assistant="我看到你练射击了，上周快递还没到。", grounded=True)]
-    items = [dict(text=memory, kind="personal", owner="m1", expires=None)] if memory else []
-    with patch("engine.ollama", side_effect=AssertionError("unexpected inference")):
-        frog_chat.request(queue, dict(mode="ollama",model="qwen3:8b"), history, message,
-                          lambda: dict(owner="m1",items=items))
-    result = queue.get()
-    assert result and "射击" not in result[0] and "快递" not in result[0], result
-    return result[0]
+    history = [dict(user="和同学玩游戏了",assistant="今天玩的是英雄联盟吗？",grounded=True)]
+    def model_result(config, task, payload, schema, **kwargs):
+        if schema is frog_chat.RecallReply:
+            return schema(evidence="", reaction="nod", reply="模型生成的回应")
+        return schema(relation="延续", reply="模型生成的回应")
 
-question = "你知道我玩的什么吗"
-assert "不知道" in check_fact(question)
-assert "《泰拉瑞亚》" in check_fact("我今天和同学一起玩游戏了", "我最喜欢玩泰拉瑞亚", "你好")
-assert "不知道" in check_fact(question, "我明天考试")
-assert "饥荒" in check_fact(question, previous="我刚刚和朋友玩了饥荒")
-assert "《泰拉瑞亚》" in check_fact(question, "我今天和同学玩了《泰拉瑞亚》")
-assert "《瓦罗兰特》" in check_fact(question, "我喜欢玩的游戏是瓦罗兰特")
-hint = check_fact(question, "我爱玩原神")
-assert "原神" in hint and "？" in hint
-assert "不知道" in check_fact("你说的是哪件烦心事", previous="你好")
-assert "对不起" in check_fact("这是谁说的，你别瞎编")
+    with patch("engine.ollama", side_effect=model_result) as model:
+        frog_chat.request(queue,dict(mode="ollama",model="qwen3:8b"),history,message)
+        assert queue.get()[0] == "模型生成的回应"
+        if message in ("对哦","不是","换了一个"):
+            assert model.call_args.kwargs["dialogue"][-1]["assistant"] == history[-1]["assistant"]
+# A denied guess is not an answer. A request for wording supersedes listening.
+history = [dict(user="我去看展了", assistant="是摄影展吗？"),
+           dict(user="不是", assistant="什么展呀？", relation="否定"),
+           dict(user="是陶艺展", assistant="很棒！")]
+with patch("engine.ollama", side_effect=[
+    frog_chat.RecallReply(evidence="陶艺展", reaction="nod", reply=reply)
+    for reply in ("陶艺展吗？", "你看的是陶艺展。")
+]) as model:
+    frog_chat.request(queue, chat.config, history, "我看的是什么展？")
+    assert queue.get()[0] == "你看的是陶艺展。"
+    assert model.await_count == 2
+    assert "否定" in model.call_args.args[2]["message"]
+
+history = [dict(user="我只想说说", assistant="我在听。"),
+           dict(user="我排练了两周", assistant="辛苦了。")]
+with patch("engine.ollama", side_effect=model_result) as model:
+    frog_chat.request(queue, chat.config, history, "现在该怎么跟负责人说？")
+    assert queue.get()
+    assert "第一人称" in model.call_args.kwargs["system_text"]
+    assert "我排练了两周" in model.call_args.args[2]["我的经历"]
+
+# The greeting is an assistant turn, never a fabricated user/assistant pair.
+with patch("engine.ollama", side_effect=model_result) as model:
+    send("还不错")
+    call = model.call_args
+    messages = frog_chat.engine.model_messages(call.kwargs["system_text"], call.args[1],
+                                               call.args[2], call.kwargs["dialogue"])
+    assert [m["role"] for m in messages] == ["system", "assistant", "user"]
+    assert messages[1]["content"] == frog_chat.OPENING
+    assert len(chat.history) == 1
+chat.reset()
+with patch("engine.ollama", return_value=ChatReply(relation="延续", reply="那就好啦～今天过得怎么样呀？")) as model:
+    send("还不错")
+    assert model.await_count == 2 and not chat.history and chat.entry.text() == "还不错"
+chat.reset()
+with patch("engine.ollama", return_value=ChatReply(relation="延续", reply="我在听。")) as model:
+    send("我想聊聊天")
+    send("我还想聊")
+    assert model.await_count == 3 and len(chat.history) == 1
+chat.reset()
 if "--live" in sys.argv:
+    for count in (1, 2):
+        send("还不错")
+        assert len(chat.history) == count, chat.status.text()
+        reply = chat.history[-1]["assistant"]
+        print("还不错", reply, flush=True)
+        assert not any(word in reply for word in ("今天过得怎么样", "？", "?"))
+    assert chat.history[0]["assistant"] != chat.history[1]["assistant"]
+    chat.reset()
     send("今天终于交完了课程设计，想给我的小盆栽取名叫豆花。")
     assert chat.history, chat.status.text()
     send("还记得我的盆栽叫什么吗？")

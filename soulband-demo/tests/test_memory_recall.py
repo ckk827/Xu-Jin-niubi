@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from queue import SimpleQueue
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from memory_recall import recall, context
+from memory_recall import recall, context, dialogue_state, confirmation_target
 
 def data(*texts):
     return dict(owner="m1",items=[dict(text=t,kind="personal",owner="m1",expires=None) for t in texts])
@@ -32,7 +32,7 @@ class RecallTests(unittest.TestCase):
 
     def test_correction_chain(self):
         h = [dict(user="明天考试", assistant="好", grounded=True),
-             dict(user="我的盆栽叫什么？", assistant="桂圆", grounded=True),
+             dict(user="我的盆栽叫什么？", assistant="桂圆", grounded=True, relation="换题"),
              dict(user="你记错了，它改名叫豆花了", assistant="豆花", grounded=True)]
         self.assertEqual([t["user"] for t in context(h,"那现在叫什么？")], [t["user"] for t in h[1:]])
         self.assertEqual(len(context(h,"我的盆栽叫什么？")), 2)
@@ -47,6 +47,30 @@ class RecallTests(unittest.TestCase):
         self.assertEqual(len(context([previous],msg)), 1)
         self.assertFalse(context([previous],"我好伤心"))
 
+    def test_state_scope(self):
+        h=[dict(user="去听演出了",assistant="钢琴演奏会吗？",grounded=True),
+           dict(user="是啊",assistant="开心吗？",relation="肯定")]
+        self.assertIn("钢琴",dialogue_state(h,context(h,"刚才说了什么")))
+        h.append(dict(user="换个话题，聊饮食",assistant="好",relation="换题"))
+        self.assertEqual(dialogue_state(h,context(h,"继续")), "")
+        self.assertEqual(len(context(h*10,"继续")),1)
+        self.assertEqual(len(context([h[0]]*15,"继续")),10)
+
+    def test_confirmed_question_only(self):
+        self.assertEqual(confirmation_target("我猜是周三。今天打球吗？"), "今天打球吗")
+        for question in ("看喜剧还是科幻片？", "去哪里？", "看什么电影吗？", "去吗？玩得好吗？", "我猜你去了"):
+            self.assertFalse(confirmation_target(question))
+            h = [dict(user="出去玩", assistant=question),
+                 dict(user="对哦", assistant="好", relation="肯定")]
+            self.assertFalse(dialogue_state(h, context(h, "后来呢")))
+
+    def test_other_owner(self):
+        d = data("我的猫叫雪球", "我的猫叫橘子")
+        d["items"][0]["owner"] = "m2"
+        self.assertEqual([m["内容"] for m in recall(d, "猫叫什么")], ["我的猫叫橘子"])
+        d["items"][0]["kind"] = "room"
+        self.assertEqual([m["内容"] for m in recall(d, "我的猫叫什么")], ["我的猫叫橘子"])
+
     def test_limit(self):
         d=data("考试A","考试A","考试B","考试C","考试D")
         d["items"][-1]["expires"]=1
@@ -54,9 +78,11 @@ class RecallTests(unittest.TestCase):
 
     def test_history(self):
         h=[dict(user="明天考试",assistant="考试加油，晚安",grounded=True)]
-        for msg in ["你为什么一直重复？","我好伤心","聊聊音乐","那今晚吃什么"]:
+        for msg in ["你为什么一直重复？","我好伤心"]:
             self.assertEqual(context(h,msg),[])
-        self.assertEqual(len(context(h,"那怎么准备呢？")),1)
+        for msg in ["对哦","不是","换了一个","那怎么准备呢？"]:
+            self.assertEqual(len(context(h,msg)),1)
+        self.assertFalse(context(h,"换个话题，聊聊音乐"))
         h.append(dict(user="你为什么一直重复？",assistant="考试加油"))
         self.assertEqual(context(h,"周末去哪里玩"),[])
 
@@ -68,10 +94,10 @@ if __name__=="__main__" and "--live" in sys.argv:
     for msg in ["你为什么一直重复？","我好伤心","我的盆栽叫什么？","我的考试是哪天？"]:
         q=SimpleQueue()
         frog_chat.request(q,dict(mode="ollama",model=os.getenv("SOULBAND_TEST_MODEL","qwen3:8b")),h,msg,lambda:data("我明天考试","我的盆栽叫桂圆"))
-        reply,_,flag=q.get()
+        reply,_,flag,relation=q.get()
         print(msg,reply,flag,flush=True)
         if msg in ["你为什么一直重复？","我好伤心"]:
             assert not flag and "考试" not in reply and "晚安" not in reply
         else:
             assert flag and ("桂圆" if "盆栽" in msg else "明天") in reply
-        h.append(dict(user=msg,assistant=reply,grounded=flag))
+        h.append(dict(user=msg,assistant=reply,grounded=flag,relation=relation))

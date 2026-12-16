@@ -251,6 +251,8 @@ def model_messages(system, task, payload, dialogue):
     if dialogue is None:
         current = task + "\n数据：" + json.dumps(payload, ensure_ascii=False)
     else:
+        if payload.get("opening"):
+            messages.append({"role": "assistant", "content": payload["opening"]})
         for turn in dialogue:
             for role in ("user", "assistant"):
                 messages.append({"role": role, "content": turn[role]})

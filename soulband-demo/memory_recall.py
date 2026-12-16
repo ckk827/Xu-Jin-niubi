@@ -35,7 +35,7 @@ TOPICS = {
 }
 SWITCH = re.compile(r"^(?:我们)?(?:换个话题|换个话头|聊点别的)[，,。！!：:\s]+(.+)$")
 LISTEN = re.compile(r"不(?:想要|需要|用|要).{0,5}(?:建议|办法|分析|道理)|别.{0,4}(?:建议|分析|讲道理)|只想.{0,5}(?:倾诉|吐槽|说说)|听我说")
-CORRECTION = re.compile(r"记错|改名|改叫|说错|不是[^，,。？?]{1,16}[，,]?(?:而?是|叫)")
+CORRECTION = re.compile(r"记错|改名|改叫|改成|改到|说错|不是[^，,。？?]{1,16}[，,]?(?:而?是|叫)")
 GENERIC = {"名字","叫啥","叫什","叫做","什么","记错","来着","推荐","帮忙","告诉","一下","一下子","提醒","准备","明白","好像","需要","改名","时间","哪天","记得","说说"}
 
 
@@ -75,7 +75,7 @@ def recall(data, message):
     for row in data["items"]:
         if row["expires"] and row["expires"] <= now:
             continue
-        if row["owner"] != data["owner"] and ("#游戏" in topics or re.search(r"我(?!们)", message)):
+        if row["owner"] != data["owner"] and (row["kind"] != "room" or "#游戏" in topics or re.search(r"我(?!们)", message)):
             continue
         keys = terms(row["text"])
         matched = query & keys
@@ -101,38 +101,47 @@ def recall(data, message):
 
 
 def context(history, message):
-    """Keep explicit follow-ups, cut off prior topics after a correction."""
+    """Retain complete pairs. Relevance gates apply to saved memories, not replies."""
     if boundary(message):
         return []
     recent = []
     budget = 3600
-    focus = terms(message)
-    follow = FOLLOW.match(message.strip()) or GAME_QUESTION.search(message)
-    turns = history[-6:]
-    for index in reversed(range(len(turns))):
-        turn = turns[index]
+    for turn in reversed(history[-10:]):
         user, reply = turn["user"], turn["assistant"]
-        if RESET.search(search_text(user)):
+        if RESET.search(user) and not SWITCH.match(user.strip()):
             break
-        related = focus & terms(search_text(user))
-        if not related and (FOLLOW.match(user.strip()) or CORRECTION.search(user)):
-            for earlier in reversed(turns[:index]):
-                if boundary(earlier["user"]):
-                    break
-                related = focus & terms(earlier["user"])
-                if related or not (FOLLOW.match(earlier["user"].strip()) or CORRECTION.search(earlier["user"])):
-                    break
-        if GAME_QUESTION.search(message) and not related and not GAME_QUESTION.search(user):
-            break
-        if not follow and not related:
-            if recent or turn.get("grounded") or any(w.startswith("#") for w in focus):
-                break
         budget -= len(user) + len(reply)
         if budget < 0:
             break
         recent.insert(0, {"user": user, "assistant": reply})
-        if boundary(user):
+        if boundary(user) or turn.get("relation") == "换题":
             break
-        focus.update(terms(user))
-        follow = FOLLOW.match(user.strip()) or CORRECTION.search(user)
     return recent
+
+
+def confirmation_target(reply):
+    """Only the single closed question can be affirmed, never a preceding claim."""
+    if reply.count("？") + reply.count("?") != 1:
+        return ""
+    question = re.split(r"[。！!；;\n]", reply.strip().rstrip("？?"))[-1].strip()
+    if not reply.strip().endswith(("？", "?")) or re.search(
+            r"还是|或者|什么|哪|谁|怎么|几|多久|为什么|是否|要不要|有没有|是不是没|不想|没有|难道", question):
+        return ""
+    return question if re.search(r"吗[呀啊呢]?$|对吧$|是不是", question) else ""
+
+
+def dialogue_state(history, recent):
+    """Keep evidence verbatim, never persist model-written summaries as facts."""
+    if not recent:
+        return ""
+    turns = history[-len(recent):]
+    events = []
+    for previous, turn in zip(turns, turns[1:]):
+        relation = turn.get("relation")
+        if relation == "肯定":
+            target = confirmation_target(previous["assistant"])
+            if target:
+                events.append(f"肯定：用户已确认「{target}」")
+        elif relation in ("否定", "纠正"):
+            events.append(f"{relation}：奶蛙说「{previous['assistant'][:100]}」→室友说「{turn['user'][:100]}」")
+    return "\n".join(events[-3:])
