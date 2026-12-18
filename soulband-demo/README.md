@@ -30,6 +30,8 @@ v0.5.2 · 2026-12-10：Windows 快速加入改为一份邀请。宿主在“设�
 
 内嵌窗口白屏已定位为虚拟环境 Python/Qt 运行文件的 Windows Low 完整性标记错误。桌面启动脚本会恢复运行文件的正常 Medium 标记，保持 Chromium 沙箱开启；完整原生窗口加载与截图检查为 `tests/check_native_desktop.py`（独立数据库）。
 
+Windows 日常使用请双击项目根目录的奶蛙图标「宿伴 Soulband」或「宿伴 · 首次体验」。两者通过 pythonw 调用同一套启动脚本，不显示命令行。原有 .cmd 入口保留供调试。项目移目录或重新克隆后，配置好虚拟环境，在项目根目录执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\soulband-demo\Create-Shortcuts.ps1` 可重建快捷方式。
+
 主入口 [一键启动宿伴.cmd](../一键启动宿伴.cmd) 默认启动奶家界面和奶蛙桌宠，沿用独立验收库，首次在界面选择本地 Ollama + Qwen 或外部 OpenAI 兼容 API，不再于启动前下载模型。外部模式支持 API 地址、模型名、密钥和连接测试；详见 [模型连接](../docs/MODELS.md)。`../启动四座位演示.cmd` 使用模拟结果，不需要 Ollama。多端使用 `../启动加密双端测试.cmd`；证书和防火墙见 [HTTPS 说明](../docs/HTTPS.md)。
 
 ## 已接入的功能

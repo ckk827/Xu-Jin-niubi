@@ -26,21 +26,26 @@ function modelPanel(firstRun=false){
     ${cachePanel()}<div id="model-setup-progress" aria-live="polite">${modelSetupProgress()}</div></section>`;
 }
 
-function modelLabel(){return ({demo:'演示模式 · 模拟推断',ollama:'Ollama · 真实调用',external:'外部 API · 真实调用',unconfigured:'尚未选择模型'})[ui.state.mode]||'尚未选择模型';}
+function modelLabel(){return ({demo:'演示模式 · 模拟推断',ollama:'本地模型 · Ollama',external:'外部模型 · API',unconfigured:'尚未选择模型'})[ui.state.mode]||'尚未选择模型';}
 
 function modelsPage(){
-  return heading('模型连接','随时选择本地大模型或外部 API，保存后生效。')+modelPanel();
+  if(window.milkTheme)return heading('模型与存储','',button('返回设置','to-settings','secondary small'))+
+    (ui.state.room_setup_pending?'':button('回到寝室','to-overview','small'))+modelPanel();
+  return heading('模型连接')+modelPanel();
 }
 
 function modelSetupPage(){
   if(!ui.state.identity?.local_demo)return `<main class="model-onboarding"><h1>等待宿主配置模型</h1><p class="panel-sub">请在宿主电脑选择本地模型或外部 API。</p></main>`;
+  if(window.milkTheme)return `<main class="model-onboarding"><h1>为寝室选择 AI</h1>
+    <p class="panel-sub">使用这台电脑运行模型，或连接已有的外部服务。之后可在设置中更改。</p>
+    ${modelPanel(true)}${button('设备联机','to-connection','secondary')}</main>`;
   return `<main class="model-onboarding"><h1>选择你的大模型</h1>${modelPanel(true)}${button('设备联机','to-connection','secondary')}</main>`;
 }
 
 function modelSetupProgress(){
   const s=ui.localSetup;
   if(!s||(!s.running&&!s.error&&!s.ready))return '';
-  return `<div class="panel-tip"><strong>${s.running?'本地模型正在准备…':s.ready?'本地模型已准备好':esc(s.error)}</strong><pre class="model-setup-log">${esc(s.output.join('\n'))}</pre></div>`;
+  return `<div class="panel-tip"><strong>${s.running?'本地模型正在准备…':s.ready?'本地模型已准备好':esc(s.error)}</strong><details><summary>查看准备详情</summary><pre class="model-setup-log">${esc(s.output.join('\n'))}</pre></details></div>`;
 }
 
 function modelFormPayload(){

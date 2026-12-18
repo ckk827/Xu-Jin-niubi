@@ -1,5 +1,7 @@
 """Local recall. Never send chat text to the room host to search memories."""
 import re
+import httpx
+import cache_settings
 import time
 import unicodedata
 
@@ -25,13 +27,13 @@ GAME_QUESTION = re.compile(r"玩(?:的|了|过|的是)?(?:什么|啥|哪)|哪(?:
 TOPICS = {
     "游戏": r"游戏|开黑|打排位|玩的是|玩什么|玩啥|玩哪|玩的什么|玩了什么|玩过什么|玩(?:了|的是)?《|(?:常玩|爱玩|喜欢玩|在玩|一起玩|玩了)(?!玩具|水|雪|滑板|一天|一会|多久|几个小时)[a-zA-Z\u4e00-\u9fff]{2,}",
 
-    "饮食": r"吃什么|吃点|口味|忌口|早餐|午餐|晚餐|早饭|午饭|晚饭|夜宵|点餐|点外卖|辣椒|怕辣|吃辣|吃素|不吃|爱吃|推荐.{0,4}菜",
+    "饮食": r"吃什么|吃点|口味|忌口|喜欢吃|喜欢什么菜|过敏|早餐|午餐|晚餐|早饭|午饭|晚饭|夜宵|点餐|点外卖|辣椒|怕辣|吃辣|吃素|不吃|爱吃|推荐.{0,4}菜",
     "音乐": r"音乐|听歌|歌手|听谁唱|的歌|歌曲|歌单",
     "盆栽": r"盆栽|绿植|盆花|植物",
     "猫": r"猫咪|小猫|家猫|养的猫|的猫|猫叫|猫粮|猫猫",
     "狗": r"狗狗|小狗|家狗|养的狗|的狗|狗叫|狗粮",
     "考试": r"考试|测验|期[中末]考|备考|应考",
-    "值日": r"值日|值班|轮值|打扫|大扫除|搞卫生",
+    "值日": r"值日|值班|轮值|打扫|大扫除|搞卫生|扫地(?!机器人)|拖地|清扫|卫生(?:任务|安排|轮班|分工)|(?:地上|地板|地面).{0,7}(?:脏|灰|碎屑|头发)|倒垃圾|清理垃圾",
 }
 SWITCH = re.compile(r"^(?:我们)?(?:换个话题|换个话头|聊点别的)[，,。！!：:\s]+(.+)$")
 LISTEN = re.compile(r"不(?:想要|需要|用|要).{0,5}(?:建议|办法|分析|道理)|别.{0,4}(?:建议|分析|讲道理)|只想.{0,5}(?:倾诉|吐槽|说说)|听我说")
@@ -62,7 +64,28 @@ def terms(text):
     return words - GENERIC
 
 
-def recall(data, message):
+EMBED_MODEL = "qwen3-embedding:0.6b"
+
+
+def similarities(message, texts):
+    """Local batch only. Do not persist text or vectors across identity changes."""
+    base = cache_settings.model_base_url()
+    if base not in {"http://127.0.0.1:11435", "http://127.0.0.1:11434"}:
+        return []
+    try:
+        response = httpx.post(base + "/api/embed", trust_env=False, timeout=6,
+                              json={"model": EMBED_MODEL, "input": [message, *texts],
+                                    "options": {"num_gpu": 0}})
+        response.raise_for_status()
+        query, *rows = response.json()["embeddings"]
+        if not query or len(rows) != len(texts):
+            return []
+        return [sum(a*b for a,b in zip(query, row, strict=True)) for row in rows]
+    except (httpx.HTTPError, ValueError, TypeError, KeyError):
+        return []
+
+
+def recall(data, message, *, semantic=False):
     message = search_text(message)
     if boundary(message) or CORRECTION.search(message):
         return []
@@ -71,6 +94,7 @@ def recall(data, message):
         return []
     now = time.time()
     ranked = []
+    candidates = []
     topics = {w for w in query if w.startswith("#")}
     for row in data["items"]:
         if row["expires"] and row["expires"] <= now:
@@ -81,9 +105,25 @@ def recall(data, message):
         matched = query & keys
         if topics and not matched.intersection(topics) and any(w.startswith("#") for w in keys):
             continue
+        if semantic and row["owner"] == data["owner"]:
+            candidates.append(row)
         if matched:
             score = sum(3 if w.startswith("#") else 2 for w in matched)
             ranked.append((score, row))
+    # Prefer explicit evidence. Only expand a miss or break a broad topic tie.
+    if semantic and candidates and (not ranked or len(ranked) > 1) and len(message) >= 4:
+        pool = ([row for _, row in ranked if row["owner"] == data["owner"]]
+                if ranked else candidates)[:32]
+        scores = similarities(message, [row["text"] for row in pool]) if pool else []
+        if scores:
+            if ranked:
+                weights = {id(row): score for row, score in zip(pool, scores)}
+                ranked.sort(key=lambda pair: -weights.get(id(pair[1]), 0))
+            else:
+                order = sorted(range(len(scores)), key=scores.__getitem__, reverse=True)
+                best = scores[order[0]]
+                if best >= .63 and (len(order) == 1 or best - scores[order[1]] >= .05):
+                    ranked.append((1, pool[order[0]]))
     # Stable order keeps the newest entry first for equally strong matches.
     result = []
     seen = set()

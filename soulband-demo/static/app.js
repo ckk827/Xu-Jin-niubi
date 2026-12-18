@@ -71,7 +71,7 @@ function deviceControl(m,d){
   }
   const paired=(d.id==='pc'?ui.state.windows_paired:ui.state.mobile_paired)?.includes(m.id);
   if(paired||!ui.state.simulate_devices||!ui.state.identity?.local_demo){
-    return `<div class="device-control" data-device-status="${m.id}:${d.id}">${icon(d.id,12)}<span>${d.id==='pc'?'电脑':'手机'} · ${paired?'已配对，尚无采样':'未收到采样'}</span></div>`;
+    return `<div class="device-control" data-device-status="${m.id}:${d.id}">${icon(d.id,12)}<span>${d.id==='pc'?'电脑':'手机'} · ${paired?'已配对，暂无数据':'暂无数据'}</span></div>`;
   }
   const label=`${esc(m.name)} ${d.label} 模拟信号`;
   const current=(signalOptions.find(s=>s[0]===d.signal)||signalOptions[2])[1];
@@ -86,6 +86,7 @@ function mobilePanel(){
   return `<section class="card panel mobile-panel"><div class="panel-title">${icon('phone',17)}原生 Android 配对与采集<span class="tag ${paired?'green':'gray'}">${paired?'手机已配对':'待配对'}</span></div><p class="panel-sub">先启动局域网联调服务，将 APK 安装到 Android 手机；为当前成员生成一次性配对码，在手机填写宿主局域网地址和配对码。</p><div class="sensor-actions">${button('为'+esc(me().name)+'生成手机配对码','mobile-code','','phone',disabled?'disabled data-fixed-disabled="true"':'')}${button('解除当前成员手机配对','mobile-revoke','secondary','',!paired||disabled?'disabled data-fixed-disabled="true"':'')}${button('当前身份手机切回模拟','simulate-phone','ghost small','',paired?'disabled data-fixed-disabled="true"':'')}</div>${code?`<div class="sensor-reading"><strong>一次性配对码：<code class="pairing-code">${esc(code.code)}</code></strong><p>仅用于 ${esc(me().name)}，5 分钟内有效。请勿把配对码发给无关人员。</p></div>`:''}${phone.source==='android_live'?`<div class="sensor-reading"><strong>Android 原生来源 · ${phone.stale?'暂停 / 数据过期':'近期有采样'}</strong><p>${esc(phone.error||'锁屏：'+(phone.locked?'是':'否')+' · 屏幕交互态：'+(phone.interactive?'亮屏':'熄屏'))}</p></div>`:''}<div class="panel-tip">需要手机开启采集及通知权限；缺少权限或数据过期时显示未知。</div></section>`;
 }
 function sensorDetails(m){
+  if(window.milkTheme&&ui.page==='overview')return '';
   return m.devices.filter(d=>['windows_live','android_live'].includes(d.source)).map(d=>`<div class="sensor-details" data-live-idle="${m.id}:${d.id}">${d.id==='pc'?'电脑':'手机'}实测：${liveDetailText(d)}<br><span>来源：${d.id==='pc'?'Windows API':'Android 原生 APK'}</span></div>`).join('');
 }
 function sensingPanel(){
@@ -95,10 +96,10 @@ function sensingPanel(){
   }
   const cfg=ui.state.local_sensor;const owner=cfg.member_id?person(cfg.member_id):null;const pc=owner?.devices.find(d=>d.id==='pc');
   const disabled=!cfg.available||deviceType==='phone';
-  return `<section class="card panel sensing-panel"><div class="panel-title">${icon('pc',17)}Windows 真实设备感知<span class="tag ${cfg.enabled?'green':'gray'}">${cfg.enabled?'采集中':'未开启 / 已暂停'}</span></div><p class="panel-sub">采集宿主机当前会话。离开正在采集的演示身份时会暂停，新身份可手动绑定。</p>
-  <div class="sensor-reading"><strong>${owner?'当前绑定：'+esc(owner.name):'尚未绑定成员'}</strong><p>${pc?.source==='windows_live'?`电脑信号：${esc(({active:'近期有操作',idle:'持续无操作',away:'暂未操作，尚不足以判断休息',unknown:'未知'})[pc.signal])}<br>输入空闲：${formatIdle(pc.idle_seconds)} · 锁屏：${pc.locked===true?'是':pc.locked===false?'否':'未知'}<br>${pc.error?esc(pc.error):pc.stale?'数据已过期':'已收到真实 Windows API 采样'}`:'开启后会显示实际输入空闲时长与锁屏状态。'}</p></div>
+  return `<section class="card panel sensing-panel"><div class="panel-title">${icon('pc',17)}电脑状态采集<span class="tag ${cfg.enabled?'green':'gray'}">${cfg.enabled?'采集中':'未开启 / 已暂停'}</span></div><p class="panel-sub">切换成员后，当前成员的采集会暂停。</p>
+  <div class="sensor-reading"><strong>${owner?'当前绑定：'+esc(owner.name):'尚未绑定成员'}</strong><p>${pc?.source==='windows_live'?`电脑信号：${esc(({active:'近期有操作',idle:'持续无操作',away:'暂未操作，尚不足以判断休息',unknown:'未知'})[pc.signal])}<br>输入空闲：${formatIdle(pc.idle_seconds)} · 锁屏：${pc.locked===true?'是':pc.locked===false?'否':'未知'}<br>${pc.error?esc(pc.error):pc.stale?'数据已过期':'已收到本机状态'}`:'开启后会显示实际输入空闲时长与锁屏状态。'}</p></div>
   <div class="inline-fields"><div class="field"><label for="sensor-active-window">近期操作窗口（秒）</label><input id="sensor-active-window" type="number" min="1" max="300" value="${cfg.active_within_seconds}"></div><div class="field"><label for="sensor-rest-window">持续无操作观察时间（秒）</label><input id="sensor-rest-window" type="number" min="30" max="7200" value="${cfg.rest_after_seconds}"></div></div>
-  <div class="sensor-actions">${button(cfg.enabled&&cfg.member_id===ui.member?'保存参数并继续采集':'绑定到'+esc(me().name)+'并开始采集','start-sensing','','pc',disabled?'disabled data-fixed-disabled="true"':'')}${button('暂停采集','pause-sensing','secondary','',!cfg.enabled||disabled?'disabled data-fixed-disabled="true"':'')}${button('当前身份电脑切回模拟','simulate-pc','ghost small','',cfg.enabled&&cfg.member_id===ui.member?'disabled data-fixed-disabled="true"':'')}</div>
+  <div class="sensor-actions">${button(cfg.enabled&&cfg.member_id===ui.member?'保存参数并继续采集':'绑定到'+esc(me().name)+'并开始采集','start-sensing','','pc',disabled?'disabled data-fixed-disabled="true"':'')}${button('暂停采集','pause-sensing','secondary','',!cfg.enabled||disabled?'disabled data-fixed-disabled="true"':'')}${window.milkTheme?'':button('当前身份电脑切回模拟','simulate-pc','ghost small','',cfg.enabled&&cfg.member_id===ui.member?'disabled data-fixed-disabled="true"':'')}</div>
   <div class="panel-tip">只采集输入空闲和锁屏状态，不采集按键内容、屏幕或应用明细。</div>${disabled?'<p class="fineprint mt-3">请在宿主 Windows 的本机页面控制采集；手机入口不能采集 Android 状态。</p>':''}</section>`;
 }
 
@@ -180,7 +181,7 @@ async function refresh(force=true){
   const previous=ui.state?.revision;
   const affairsKey=s=>s?JSON.stringify([s.tasks,s.task_settings,s.bills,s.swaps,s.members.map(m=>[m.id,m.name,m.color]),s.identity,s.mode,s.runtime?.error,s.reminders.filter(n=>!n.read).map(n=>n.id)]):null;
   const previousAffairs=ui.page==='affairs'?affairsKey(ui.state):null;
-  const previousConnection=JSON.stringify([ui.state?.mode,ui.state?.model,ui.state?.api_base_url,ui.state?.api_key_saved,ui.state?.identity?.local_demo]);
+  const previousConnection=JSON.stringify([ui.state?.mode,ui.state?.model,ui.state?.api_base_url,ui.state?.api_key_saved,ui.state?.identity?.local_demo,ui.state?.room_setup_pending]);
   const previousView=JSON.stringify([ui.state?.clock,ui.state?.members,ui.state?.analysis?.context_key,ui.state?.local_sensor]);
   const role=ui.member;
   const received=await api('/state'+(force||!ui.state?'':`?since=${ui.state.revision}`));
@@ -207,8 +208,8 @@ async function refresh(force=true){
   }
   // Device sampling and room activity must not replace an open connection form.
   const connectionView=ui.page==='models'||(ui.state.mode==='unconfigured'&&ui.state.identity?.local_demo);
-  const sameConnection=previousConnection===JSON.stringify([ui.state.mode,ui.state.model,ui.state.api_base_url,ui.state.api_key_saved,ui.state.identity?.local_demo]);
-  if(!force&&connectionView&&sameConnection)return;
+  const sameConnection=previousConnection===JSON.stringify([ui.state.mode,ui.state.model,ui.state.api_base_url,ui.state.api_key_saved,ui.state.identity?.local_demo,ui.state.room_setup_pending]);
+  if(!force&&connectionView&&sameConnection&&ui.page!=='connection')return;
   const typing=['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)||!!document.querySelector('.signal-menu:not([hidden])');
   const changedView=previousView!==JSON.stringify([ui.state.clock,ui.state.members,ui.state.analysis?.context_key,ui.state.local_sensor]);
   if(force || previous!==ui.state.revision || changedView){
@@ -273,7 +274,12 @@ function render(){
 
 function paint(){
   if(!ui.state){document.getElementById('app').innerHTML=`<div class="boot">${esc(ui.error||'正在连接寝室…')}<br><br><button class="btn" onclick="location.reload()">重新连接</button></div>`;return;}
-  if(ui.state.mode==='unconfigured'&&ui.state.identity?.local_demo&&ui.page!=='connection'){document.getElementById('app').innerHTML=modelSetupPage();return;}
+  if(window.milkTheme&&ui.state.room_setup_pending&&ui.state.identity?.local_demo&&ui.page!=='connection'){
+    patchApplication(milkTheme.welcome());return;
+  }
+  if(ui.state.mode==='unconfigured'&&ui.state.identity?.local_demo&&ui.page!=='connection'){
+    patchApplication(modelSetupPage());return;
+  }
   const current=me();const unread=ui.state.reminders.filter(n=>!n.read).length;
   const navButton=(id,[title,name])=>`<button type="button" data-action="nav" data-page="${id}" class="${ui.page===id&&!ui.inbox?'active':''}" ${ui.page===id?'aria-current="page"':''}>${icon(name,20)}<span>${title}</span></button>`;
   const navHtml=navGroups.map(([label,ids])=>`${ids.filter(id=>pages[id]).map(id=>navButton(id,pages[id])).join('')}`).join('');
@@ -282,11 +288,12 @@ function paint(){
     <nav class="nav" aria-label="主导航">${navHtml}</nav>
     <div class="side-bottom"><div class="room-pill"><div class="room-icon">${icon('home',19)}</div><div><strong>我们的寝室</strong></div></div></div>
   </aside><main class="main"><header class="topbar"><div class="crumb">我们的寝室 ${icon('chevron',12)} <b>${ui.inbox?'提醒收件箱':pages[ui.page][0]}</b></div>
-    <div class="top-actions"><button class="btn small secondary model-connection-shortcut" data-action="to-models">${icon('spark',15)}切换模型来源</button>${modeTag()}${ui.state.identity?.seat?`<span class="tag" title="这台电脑上的独立演示座位 ${esc(ui.member)}">同机座位 · ${esc(current.name)}</span>`:''}<button class="inbox-button" type="button" data-action="inbox" title="我的提醒" aria-label="我的提醒">${icon('bell',20)}${unread?`<span class="count">${unread}</span>`:''}</button><div class="identity">${avatar(current)}<select id="identity-select" aria-label="切换演示成员身份">${ui.state.members.map(m=>`<option value="${m.id}" ${m.id===ui.member?'selected':''}>${m.name} · 演示身份</option>`).join('')}</select></div></div>
+    ${window.milkTheme?milkTheme.account(current,unread):`    <div class="top-actions"><button class="btn small secondary model-connection-shortcut" data-action="to-models">${icon('spark',15)}切换模型来源</button>${modeTag()}${ui.state.identity?.seat?`<span class="tag" title="这台电脑上的独立演示座位 ${esc(ui.member)}">同机座位 · ${esc(current.name)}</span>`:''}<button class="inbox-button" type="button" data-action="inbox" title="我的提醒" aria-label="我的提醒">${icon('bell',20)}${unread?`<span class="count">${unread}</span>`:''}</button><div class="identity">${avatar(current)}<select id="identity-select" aria-label="切换演示成员身份">${ui.state.members.map(m=>`<option value="${m.id}" ${m.id===ui.member?'selected':''}>${m.name} · 演示身份</option>`).join('')}</select></div></div>`}
+
   </header><div class="content ${!ui.inbox&&['agreement','affairs'].includes(ui.page)?'reading-page':''}">${ui.error?`<div class="error-bar">${esc(ui.error)}</div>`:''}${ui.state.runtime.error?`<div class="error-bar">${esc(ui.state.runtime.error)} ${button('重新判断','analyze','small secondary')}</div>`:''}
   ${ui.inbox?inboxPage():({overview:overviewPage,models:modelsPage,agreement:agreementPage,affairs:affairsPage,workflows:workflowPage,private:privatePage,settings:settingsPage,connection:connectionPage}[ui.page])()}
   </div></main></div>`);
-  if(!ui.state.identity?.local_demo){const picker=document.getElementById('identity-select');picker.disabled=true;picker.options.length=0;picker.add(new Option(current.name+(ui.state.identity?.seat?' · 同机座位':' · 已配对'),current.id));}
+  if(!window.milkTheme&&!ui.state.identity?.local_demo){const picker=document.getElementById('identity-select');picker.disabled=true;picker.options.length=0;picker.add(new Option(current.name+(ui.state.identity?.seat?' · 同机座位':' · 已配对'),current.id));}
   updateRuntimeBar();
 }
 
@@ -313,7 +320,9 @@ function memberCard(m){
   return `<article class="card member-card"><div class="member-top">${avatar(m)}${m.id===ui.member?'<span class="you">我</span>':''}</div><div class="member-name">${esc(m.name)}</div><span class="status ${status}">${icon(name,12)}${labels[status]}</span>${manual||state?.reason?`<p class="member-reason">${esc(manual?'本人设置：'+(manual.activity||labels[manual.status]):state.reason)}</p>`:''}${sensorDetails(m)}<div class="device-row">${m.devices.map(d=>deviceControl(m,d)).join('')}</div></article>`;
 }
 function approvalDots(p){return `<div class="progress-row">${ui.state.members.map(m=>`<span class="progress-dot ${p.approvals.includes(m.id)?'done':''}" title="${esc(m.name)}">${p.approvals.includes(m.id)?icon('check',12):esc(m.name.slice(-1))}</span>`).join('')}<small class="muted">${p.approvals.length}/${ui.state.members.length} 已确认 · v${p.version}</small></div>`;}
-function events(count=100){return ui.state.traces.length?ui.state.traces.slice(0,count).map(t=>`<div class="event"><span class="event-dot"></span><div class="event-body"><strong>${esc(t.action)}</strong><p>${esc(t.detail)}</p><small>${esc(t.at)} · ${esc(t.source)} · 业务 ${esc(t.sim)}</small></div></div>`).join(''):empty('暂无动态','leaf');}
+function events(count=100){
+  const rows=window.milkTheme&&count<=3?ui.state.traces.filter(t=>!['宿主环境已准备','模型连接已保存','模拟时间调整','已切换到北京时间'].includes(t.action)):ui.state.traces;
+  return rows.length?rows.slice(0,count).map(t=>`<div class="event"><span class="event-dot"></span><div class="event-body"><strong>${esc(t.action)}</strong><p>${esc(t.detail)}</p><small>${esc(t.at)}${window.milkTheme&&count<=3?'':` · ${esc(t.source)}`}</small></div></div>`).join(''):empty('暂无动态','leaf');}
 
 function agreementPage(){
   let p=ui.state.proposals.find(p=>p.id===ui.proposal)||latest();
@@ -333,8 +342,8 @@ function agreementPage(){
     return `<div class="mt-3"><p>${esc(q.question)}</p><p class="fineprint">${esc(person(d.member_id).name)} · ${esc(d.text)}</p>${canManageDemand(d)?button('补充诉求','demand-edit','small secondary','',`data-id="${esc(d.id)}" data-question-index="${i}"`):''}</div>`;
   }).join('')}<p class="mt-3">保存补充内容后，点击下方按钮重新综合。</p></div>`:''}
   ${ui.state.proposals.length?`<div class="version-tabs">${ui.state.proposals.map(v=>`<button type="button" data-action="select-proposal" data-id="${v.id}" class="${p?.id===v.id?'selected':''}">v${v.version}${v.id===ui.state.active_id?' · 生效':''}</button>`).join('')}</div>`:''}
-  ${p?`<h3 class="proposal-title">${esc(p.title)}</h3>${p.conflicts.length?`<div class="conflict">待协商，暂不能确认：<br>${p.conflicts.map(esc).join('<br>')}</div>`:''}${p.clauses.map((c,i)=>`<div class="clause-block"><h3>${esc(c.title)}</h3><p>${esc(c.text)}</p><div class="clause-details">${c.kind!=='quiet'?'<small>共同文字约定 · 当前不根据设备状态自动执行</small>':''}${c.kind==='quiet'?`<small>${icon('moon',12)} 提醒适用时段：${esc(c.start)} — ${esc(c.end)}<br>${esc(scopeLabel(c))}</small>`:''}<small>来源：${c.sources.map(esc).join('、')||'人工补充，待审核'}</small></div></div>`).join('')}
-  <div class="approval-list">${ui.state.members.map(m=>`<span class="approval ${p.approvals.includes(m.id)?'done':''}">${p.approvals.includes(m.id)?icon('check',12):icon('clock',12)}${esc(m.name)} · ${p.approvals.includes(m.id)?'已确认':'待审核'}</span>`).join('')}</div><div class="form-footer">${button('修改为新版本','revise','secondary small','edit',`data-id="${p.id}" ${!isLatest?'disabled data-fixed-disabled="true"':''}`)}<button type="button" class="btn" data-action="approve" data-id="${p.id}" ${disabled?'disabled data-fixed-disabled="true"':''}>${icon('check',15)}${isActive?'已全员确认生效':p.approvals.includes(ui.member)?'你已确认此版本':'以'+esc(me().name)+'身份确认'}</button></div><p class="fineprint mt-3">修改后需全员重新确认。</p>`:empty('先提交公开诉求<br>再生成可审核的共同公约','users')}
+  ${p?`<h3 class="proposal-title">${esc(p.title)}</h3>${p.conflicts.length?`<div class="conflict">待协商，暂不能确认：<br>${p.conflicts.map(esc).join('<br>')}</div>`:''}${p.clauses.map((c,i)=>`<div class="clause-block"><h3>${esc(c.title)}</h3><p>${esc(c.text)}</p><div class="clause-details">${c.kind!=='quiet'?'<small>共同文字约定 · 当前不根据设备状态自动执行</small>':''}${c.kind==='quiet'?`<small>${icon('moon',12)} 提醒适用时段：${esc(c.start)} — ${esc(c.end)}<br>${esc(scopeLabel(c))}</small>`:''}<small>${window.milkTheme?milkTheme.clauseSource(c):'来源：'+(c.sources.map(esc).join('、')||'人工补充，待审核')}</small></div></div>`).join('')}
+  ${window.milkTheme?milkTheme.reviewPanel(p,isLatest&&p.status==="draft"):`<div class="approval-list">${ui.state.members.map(m=>`<span class="approval ${p.approvals.includes(m.id)?'done':''}">${p.approvals.includes(m.id)?icon('check',12):icon('clock',12)}${esc(m.name)} · ${p.approvals.includes(m.id)?'已确认':'待审核'}</span>`).join('')}</div>` }<div class="form-footer">${button('修改为新版本','revise','secondary small','edit',`data-id="${p.id}" ${!isLatest?'disabled data-fixed-disabled="true"':''}`)}<button type="button" class="btn" data-action="approve" data-id="${p.id}" ${disabled?'disabled data-fixed-disabled="true"':''}>${icon('check',15)}${isActive?'已全员确认生效':p.approvals.includes(ui.member)?'你已确认此版本':'以'+esc(me().name)+'身份确认'}</button></div><p class="fineprint mt-3">修改后需全员重新确认。</p>`:empty('先提交公开诉求<br>再生成可审核的共同公约','users')}
   <div class="mt-5">${button(modelBusy?'模型正在自动判断，稍候再生成':(p||questions.length?'重新综合需求生成草案':'综合需求，生成公约草案'),'generate','full-width ghost','spark',modelBusy?'disabled data-fixed-disabled="true"':'')}</div></section>
 </div></div>`;
 }
@@ -343,12 +352,12 @@ function affairsPage(){return heading('公共事务','公共事务清楚记录�
 
 function privatePage(){return heading('私密沟通','先说说我的处境和需要，再整理成我可以对舍友说的话。')+`<div class="private-layout"><section class="card panel"><div class="panel-title">${icon('lock',17)}表达内容</div><p class="panel-sub">原始输入不保存；整理后可修改，再选择是否发送。</p><form id="private-form"><div class="field"><label for="private-text">发生了什么，对我有什么影响？</label><textarea id="private-text" maxlength="1500" required class="tall" placeholder="比如：晚上能听见唱歌，有点影响休息，但我怕直接说会尴尬…">${esc(ui.privateText)}</textarea></div><div class="field"><label for="private-recipient">想和谁说？（可选）</label><input id="private-recipient" maxlength="100" value="${esc(ui.privateRecipient)}" placeholder="比如：晚上会唱歌的舍友"></div><div class="field"><label for="private-request">希望对方怎样配合？（可选）</label><textarea id="private-request" maxlength="500" placeholder="比如：我准备睡觉时先不唱，其他时间可以一起商量">${esc(ui.privateRequest)}</textarea></div><div class="field"><label for="private-context">有什么顾虑？（可选）</label><input id="private-context" maxlength="500" value="${esc(ui.privateContext)}" placeholder="比如：关系不错，不想让对方觉得我在指责"></div><div class="field"><label for="private-style">希望怎样表达？</label><select id="private-style">${[['gentle','温和商量'],['friendly','轻松友好'],['direct','清晰直接']].map(([v,l])=>`<option value="${v}" ${ui.privateStyle===v?'selected':''}>${l}</option>`).join('')}</select></div><div class="form-footer"><small class="fineprint">${ui.state.mode==='demo'?'当前使用固定话术模板，非模型生成。':ui.state.mode==='external'?'内容会发送给所选外部服务商，本软件不存数据库。':'仅发送给宿主机本地 Ollama，不存数据库。'}</small><button type="submit" class="btn" ${ui.busy?'disabled':''}>${icon('spark',15)}帮我整理表达</button></div></form>${ui.privateReply?`<p class="fineprint">我可以这样对舍友说：</p><div class="reply">${esc(ui.privateReply)}</div><p class="fineprint mt-3">未发送内容刷新后清除。</p>${peerMessageForm()}`:''}</section></div>`;}
 
-function settingsPage(){return heading('演示与设置','看见判断依据，也保留自己的选择。')+`<details class="bench" open><summary class="bench-summary">${icon('settings',17)}测试与演示台</summary><div class="bench-body">
+function settingsPage(){if(window.milkTheme)return milkTheme.settings();return heading('演示与设置','看见判断依据，也保留自己的选择。')+`<details class="bench" open><summary class="bench-summary">${icon('settings',17)}测试与演示台</summary><div class="bench-body">
 
 ${ui.state.identity?.local_demo?`<section class="card panel wide"><div class="panel-title">${icon('users',17)}同机 ${ui.state.members.length} 座位演示</div><p class="panel-sub">仅限宿主本机，各窗口使用独立成员身份。</p><div class="seat-links">${ui.state.members.map(m=>`<a class="btn small secondary" href="/?seat=${esc(m.id)}" target="_blank" rel="noopener">${icon('arrow',13)}${esc(m.name)} · 座位 ${esc(m.id)}</a>`).join('')}</div></section>`:''}
 ${sensingPanel()}${modelPanel()}
-<section class="card panel"><div class="panel-title">${icon('clock',17)}业务时钟</div><p class="panel-sub">实际模式按上海时区运行；模拟模式使用下方日期时间。均不修改电脑时间。</p><form id="clock-form"><div class="field"><label for="clock-mode">时钟来源</label><select id="clock-mode"><option value="simulation" ${ui.state.clock.mode!=='real'?'selected':''}>模拟时间 · 手动设置</option><option value="real" ${ui.state.clock.mode==='real'?'selected':''}>实际时间 · Asia/Shanghai</option></select></div><div class="inline-fields"><div class="field"><label for="clock-date">模拟日期</label><input id="clock-date" type="date" value="${esc(ui.state.clock.date)}" required></div><div class="field"><label for="clock-time">模拟时间</label><input id="clock-time" type="time" value="${esc(ui.state.clock.time)}" required></div></div><button class="btn small" type="submit">应用时钟设置</button></form></section>
-<section class="card panel"><div class="panel-title">${icon('bell',17)}${esc(me().name)}的通知偏好</div><div class="radio-group">${[['active','优先活动设备'],['all','两端均提示'],['pc','主要通知电脑'],['phone','主要通知手机']].map(([id,label])=>`<button data-action="notify-preference" data-value="${id}" class="${me().notify===id?'selected':''}">${label}</button>`).join('')}</div></section>
+${clockPanel()}
+${notificationPanel()}
 <section class="card panel"><div class="panel-title">${icon('users',17)}本人状态与模拟设备</div><p class="panel-sub">本人状态有效 30 分钟，可随时清除。</p>${button('设置或清除我的状态','manual','ghost','edit')}</section>
 
 <section class="card panel"><div class="panel-title">${icon('clock',17)}判断与执行记录</div><div class="trace-list">${events(30)}</div></section></div></details>`;}
@@ -357,7 +366,7 @@ function inboxPage(){return heading('我的提醒','提醒是共同生活的提�
 
 function openModal(content){const modal=document.getElementById('modal');modal.innerHTML=content;modal.showModal();}
 function closeModal(){document.getElementById('modal').close();}
-function manualModal(){const m=me().manual;openModal(`<div class="modal-header"><h2>这是我的真实状态</h2><button class="close" data-action="close-modal" aria-label="关闭">×</button></div><p class="panel-sub">纠正模型推断，或补充正在做的事情。仅更新当前演示身份。</p><form id="manual-form"><div class="field"><label for="manual-status">本人状态</label><select id="manual-status">${[['active','我还在活动 / 还没休息'],['resting','我正在休息'],['unknown','暂不确定'],['clear','清除人工状态，恢复设备判断']].map(([v,l])=>`<option value="${v}" ${m?.status===v?'selected':''}>${l}</option>`).join('')}</select></div><div class="field"><label for="manual-activity">具体活动（选填）</label><input id="manual-activity" maxlength="50" placeholder="例如：戴耳机学习" value="${esc(m?.activity||'')}"></div><p class="fineprint">Demo 设置有效期为 30 分钟，按实际经过时间计算，不随模拟时钟跳变。</p><div class="modal-footer"><button class="btn secondary" type="button" data-action="close-modal">取消</button><button class="btn" type="submit">确认我的状态</button></div></form>`);}
+function manualModal(){const m=me().manual;openModal(`<div class="modal-header"><h2>我的状态</h2><button class="close" data-action="close-modal" aria-label="关闭">×</button></div><p class="panel-sub">纠正模型推断，或补充正在做的事情。仅更新当前成员的状态。</p><form id="manual-form"><div class="field"><label for="manual-status">本人状态</label><select id="manual-status">${[['active','我还在活动 / 还没休息'],['resting','我正在休息'],['unknown','暂不确定'],['clear','清除人工状态，恢复设备判断']].map(([v,l])=>`<option value="${v}" ${m?.status===v?'selected':''}>${l}</option>`).join('')}</select></div><div class="field"><label for="manual-activity">具体活动（选填）</label><input id="manual-activity" maxlength="50" placeholder="例如：戴耳机学习" value="${esc(m?.activity||'')}"></div><p class="fineprint">Demo 设置有效期为 30 分钟，按实际经过时间计算，不随模拟时钟跳变。</p><div class="modal-footer"><button class="btn secondary" type="button" data-action="close-modal">取消</button><button class="btn" type="submit">确认我的状态</button></div></form>`);}
 const weekdayNames=['周一','周二','周三','周四','周五','周六','周日'];
 function scopeLabel(c){const scope=c.execution_scope;if(scope?.issue)return '仅文字约定，不自动提醒：'+scope.issue;const days=scope?.weekdays||c.weekdays||[0,1,2,3,4,5,6];const ids=scope?.member_ids||c.member_ids||[];return '适用：'+days.map(d=>weekdayNames[d]).join('、')+'；'+(ids.length?ids.map(id=>person(id)?.name||id).join('、'):'全体成员')+'；'+(c.starts_on||'不限开始日期')+' 至 '+(c.ends_on||'不限结束日期')+'（跨夜按起始日）';}
 function scopeFields(c){return `<div class="field"><label>适用星期（跨夜按开始日）</label><div class="check-inline">${weekdayNames.map((name,d)=>`<label><input class="clause-weekday" type="checkbox" value="${d}" ${(c.weekdays||[0,1,2,3,4,5,6]).includes(d)?'checked':''}>${name}</label>`).join('')}</div></div><div class="field"><label>适用成员</label><div class="check-inline">${ui.state.members.map(m=>`<label><input class="clause-member" type="checkbox" value="${m.id}" ${!c.member_ids?.length||c.member_ids.includes(m.id)?'checked':''}>${esc(m.name)}</label>`).join('')}</div></div><div class="inline-fields"><div class="field"><label>开始日期（可空）</label><input class="clause-from" type="date" value="${esc(c.starts_on||'')}"></div><div class="field"><label>结束日期（可空）</label><input class="clause-until" type="date" value="${esc(c.ends_on||'')}"></div></div><div class="field"><label>提醒执行方式</label><select class="clause-automation"><option value="automatic" ${c.automation!=='manual'?'selected':''}>按适用范围自动提醒</option><option value="manual" ${c.automation==='manual'?'selected':''}>仅文字约定，不自动提醒</option></select></div><div class="field"><label>需人工确认的其它例外（每行一条；填写后不自动提醒）</label><textarea class="clause-exceptions">${esc((c.exceptions||[]).join('\n'))}</textarea></div>`;}
@@ -378,7 +387,19 @@ document.addEventListener('click',async event=>{
     closeSignalMenus();
     return act(()=>api('/devices/'+member+'/'+device,'PUT',{signal:value}),'模拟信号已更新，公约生效时会自动安排判断。');
   }
-  if(action==='nav')return go(b.dataset.page);
+  if(action==='settings-section'){
+    ui.settingsSection=b.dataset.section;
+    return go('settings');
+  }
+  if(action==='use-clock'){
+    if(!confirm('切换后将按北京时间安排值日和提醒，过期的约定可能立即失效。确认切换？'))return;
+    const {date,time}=ui.state.clock;
+    return act(()=>api('/clock','PUT',{date,time,mode:'real'}),'已切换到北京时间');
+  }
+  if(action==='nav'){
+    if(b.dataset.page==='settings')ui.settingsSection='personal';
+    return go(b.dataset.page);
+  }
   if(action.startsWith('to-'))return go(action.slice(3));
   if(action==='inbox'){ui.inbox=true;render();return;}
   if(action==='close-modal')return closeModal();
@@ -426,8 +447,7 @@ document.addEventListener('change',async event=>{
         selectDemoMember(next);
       },'已切换身份，原身份的本机采集已暂停。');
     }
-    selectDemoMember(next);
-    try{await refresh();}catch(error){toast(error.message);}
+    return act(async()=>{selectDemoMember(next);},'已切换到 '+person(next).name);
     return;
   }
   if(el.dataset.signalMember)return act(()=>api('/devices/'+el.dataset.signalMember+'/'+el.dataset.device,'PUT',{signal:el.value}),'模拟信号已更新，公约生效时会自动安排判断。');
@@ -472,7 +492,7 @@ async function poll(){
   try{await refresh(false);}
   catch{
     if(ui.state){
-      ui.error='暂时无法连接宿主服务，请检查启动窗口；恢复后将自动同步。';
+      ui.error='与寝室的连接暂时中断，恢复后会自动同步。';
       let banner=document.getElementById('connection-error');
       if(!banner){banner=document.createElement('div');banner.id='connection-error';banner.className='error-bar';banner.setAttribute('role','alert');document.querySelector('.content,.model-onboarding')?.prepend(banner);}
       banner.textContent=ui.error;
@@ -494,6 +514,11 @@ async function bootstrapSeat(){
 }
 // The first paint uses page functions declared by later deferred scripts.
 document.addEventListener('DOMContentLoaded',async()=>{
+  if(window.milkTheme){
+    pages.settings[0]='设置';
+    pages.workflows[0]='寝室协商';
+    navGroups.splice(0,navGroups.length,['寝室',['overview','agreement','affairs','workflows','private','connection','settings']]);
+  }
   try{
     await bootstrapSeat();
     await refresh();
@@ -521,3 +546,6 @@ document.addEventListener('click',event=>{
   b.closest('[data-clause-index]').remove();
  }
 });
+
+function clockPanel(){return `<section class="card panel"><div class="panel-title">${icon('clock',17)}业务时钟</div><p class="panel-sub">实际模式按上海时区运行；模拟模式使用下方日期时间。均不修改电脑时间。</p><form id="clock-form"><div class="field"><label for="clock-mode">时钟来源</label><select id="clock-mode"><option value="simulation" ${ui.state.clock.mode!=='real'?'selected':''}>模拟时间 · 手动设置</option><option value="real" ${ui.state.clock.mode==='real'?'selected':''}>实际时间 · Asia/Shanghai</option></select></div><div class="inline-fields"><div class="field"><label for="clock-date">模拟日期</label><input id="clock-date" type="date" value="${esc(ui.state.clock.date)}" required></div><div class="field"><label for="clock-time">模拟时间</label><input id="clock-time" type="time" value="${esc(ui.state.clock.time)}" required></div></div><button class="btn small" type="submit">应用时钟设置</button></form></section>`;}
+function notificationPanel(){return `<section class="card panel"><div class="panel-title">${icon('bell',17)}${esc(me().name)}的通知偏好</div><div class="radio-group">${[['active','优先活动设备'],['all','两端均提示'],['pc','主要通知电脑'],['phone','主要通知手机']].map(([id,label])=>`<button data-action="notify-preference" data-value="${id}" class="${me().notify===id?'selected':''}">${label}</button>`).join('')}</div></section>`;}

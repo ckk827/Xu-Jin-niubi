@@ -7,7 +7,7 @@ function patchApplication(html){
   function update(old,fresh){
     if(old.nodeType!==1){if(old.nodeValue!==fresh.nodeValue)old.nodeValue=fresh.nodeValue;return;}
     const focused=old===document.activeElement;
-    for(const attr of [...old.attributes])if(!fresh.hasAttribute(attr.name)&&attr.name!=='aria-expanded'&&!(attr.name==='class'&&old.tagName==='SELECT'))old.removeAttribute(attr.name);
+    for(const attr of [...old.attributes])if(!(old.tagName==='DETAILS'&&attr.name==='open'&&old.id)&&!fresh.hasAttribute(attr.name)&&attr.name!=='aria-expanded'&&!(attr.name==='class'&&old.tagName==='SELECT'))old.removeAttribute(attr.name);
     for(const attr of [...fresh.attributes]){
       const value=attr.name==='class'&&old.classList.contains('select-menu-ready')?attr.value+' select-menu-ready':attr.value;
       if(old.getAttribute(attr.name)!==value)old.setAttribute(attr.name,value);

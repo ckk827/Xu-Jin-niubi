@@ -25,7 +25,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     args = SimpleNamespace(host=host_address, code=pair_code, smoke_test=smoke_test)
     prepare_qt_runtime()
     from PySide6.QtCore import QTimer, QUrl, QThread, Signal, Qt
-    from PySide6.QtGui import QIcon, QPixmap, QColor, QFont
+    from PySide6.QtGui import QIcon, QPixmap, QFont
     from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QLabel, QCheckBox, QSystemTrayIcon, QMessageBox
     from PySide6.QtWebEngineWidgets import QWebEngineView
     from PySide6.QtWebEngineCore import QWebEngineScript, QWebEngineProfileBuilder, QWebEnginePage
@@ -38,12 +38,49 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     form = QWidget(window)
     form_layout = QVBoxLayout(form)
     toolbar = QHBoxLayout()
+    art = Path(__file__).resolve().parent / "static" / "milk"
+    icon = QIcon(str(art / "brand.ico"))
+    if icon.isNull():
+        icon = app.windowIcon()
+    window.setWindowIcon(icon)
+    window.setObjectName("memberPage")
+    form.setObjectName("inviteCard")
+    window.setStyleSheet("""
+        QWidget {color:#243d36;font-family:'Microsoft YaHei UI';font-size:15px}
+        QWidget#memberPage, QMessageBox {background:#f8f7ef}
+        QWidget#inviteCard {background:#fff;border-radius:24px}
+        QLabel, QCheckBox {background:transparent}
+        QLabel#joinTitle {font-size:24px;font-weight:600}
+        QLabel#joinStatus {color:#526953}
+        QLineEdit {background:#fffef8;padding:11px;border:1px solid #d5dfd4;border-radius:12px;selection-background-color:#21594c}
+        QLineEdit:focus {border-color:#368366}
+        QPushButton {background:#e5f3ea;color:#21594c;padding:10px 16px;border:0;border-radius:13px;font-weight:600}
+        QPushButton:hover {background:#d5ebdf}
+        QPushButton#joinPrimary {background:#21594c;color:white}
+        QPushButton#joinPrimary:hover {background:#164638}
+        QPushButton:disabled {background:#eeeee5;color:#78867f}
+        QPushButton:focus {outline:1px solid #68a68d}
+        QCheckBox {spacing:9px;padding:5px 0}
+        QCheckBox::indicator {width:15px;height:15px;border:1px solid #849b8c;border-radius:5px;background:white}
+        QCheckBox::indicator:checked {background:#21594c;border:3px solid #b7ddc9;width:11px;height:11px}
+        QCheckBox:disabled {color:#78867f}
+    """)
+    layout.setContentsMargins(18,12,18,14)
     if embedded:
-        window.setStyleSheet("QWidget {background:white; color:#172b45; font-family:'Microsoft YaHei UI'; font-size:15px;} QLineEdit {padding:12px; border:1px solid #d8e0ec; border-radius:8px;} QPushButton {padding:10px 18px; border:0; border-radius:7px; color:#2862d4;} QPushButton:disabled {color:#8490a2;} QCheckBox {spacing:9px; padding:6px 0;}")
         back = QPushButton("返回本机寝室"); toolbar.addWidget(back)
         back.clicked.connect(on_return)
-    heading = QLabel("加入已有寝室"); form_layout.addWidget(heading)
-    if embedded:heading.setStyleSheet("font-size:26px; font-weight:600; margin-bottom:18px;")
+    banner = QWidget()
+    banner.setStyleSheet("background:#ffedac;border-radius:16px")
+    title_row = QHBoxLayout(banner)
+    title_row.setContentsMargins(20,6,16,6)
+    heading = QLabel("加入已有寝室")
+    heading.setObjectName("joinTitle")
+    title_row.addWidget(heading,1)
+    mascot = QLabel()
+    mascot.setPixmap(QPixmap(str(art / "icons/connect.png")).scaled(
+        84,84,Qt.KeepAspectRatio,Qt.SmoothTransformation))
+    title_row.addWidget(mascot)
+    form_layout.addWidget(banner)
     address_label=QLabel('加入邀请' if embedded else '宿主地址或加入邀请');form_layout.addWidget(address_label)
     host = QLineEdit('' if embedded and args.host=='https://' else args.host); host.setMaxLength(20000); host.setPlaceholderText("粘贴宿主发来的加入邀请"); form_layout.addWidget(host)
     paste = QPushButton('粘贴邀请并加入');form_layout.addWidget(paste)
@@ -61,14 +98,17 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     collect = QCheckBox("采集这台电脑状态（可随时暂停）"); collect.setEnabled(False); toolbar.addWidget(collect)
     if embedded:collect.hide()
     connect = QPushButton("加入寝室" if embedded else "配对并打开我的寝室"); form_layout.addWidget(connect)
-    if embedded:connect.setStyleSheet("background:#2c64d8; color:white;")
-    status = QLabel("未连接");status.setWordWrap(True);status.setMaximumWidth(700); toolbar.addStretch(); toolbar.addWidget(status)
+    connect.setObjectName("joinPrimary")
+    status = QLabel("未连接");status.setObjectName("joinStatus");status.setWordWrap(True);status.setMaximumWidth(700); toolbar.addStretch(); toolbar.addWidget(status)
     copy_error=QPushButton('复制错误详情');toolbar.addWidget(copy_error);copy_error.hide()
     layout.addLayout(toolbar)
-    if embedded:
-        form.setMinimumWidth(520);form.setMaximumWidth(620); form_layout.setSpacing(16)
-        layout.addWidget(form,0,Qt.AlignmentFlag.AlignHCenter);layout.addStretch()
-    else:layout.addWidget(form)
+    form.setMinimumWidth(480)
+    form.setMaximumWidth(580)
+    form_layout.setContentsMargins(24,24,24,24)
+    form_layout.setSpacing(12)
+    layout.addStretch(2)
+    layout.addWidget(form,0,Qt.AlignHCenter)
+    layout.addStretch(3)
     web = QWebEngineView()
     def configure_web(pem=None):
         profile_builder = QWebEngineProfileBuilder()
@@ -84,8 +124,8 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         if owned:old_page.destroyed.connect(old_profile.deleteLater)
         web.setPage(QWebEnginePage(profile,web))
     configure_web();layout.addWidget(web, 1)
-    if embedded:web.hide()
-    pix = QPixmap(32, 32); pix.fill(QColor("#7b65ce")); tray = QSystemTrayIcon(QIcon(pix), window); tray.setToolTip("宿伴 · 成员提醒"); tray.show()
+    web.hide()
+    tray = QSystemTrayIcon(icon, window); tray.setToolTip("宿伴 · 成员提醒"); tray.show()
     account = {}; active = {"job": None, "address": None, "sample_requested": False}; seen = set(); trust = {"base":None,"pem":None,"bases":[]}; incoming = {'invite':None}; diagnostics={}
     closing = {"value": False}
     def paste_invitation():
@@ -159,10 +199,14 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
             collect.setChecked(True)
         script = QWebEngineScript(); script.setName("Soulband paired identity"); script.setInjectionPoint(QWebEngineScript.DocumentCreation); script.setWorldId(QWebEngineScript.MainWorld)
         script.setSourceCode("sessionStorage.setItem('soulband-token'," + json.dumps(account["token"]) + ");localStorage.setItem('soulband-member'," + json.dumps(account["member_id"]) + ");")
-        web.page().scripts().insert(script); web.setUrl(QUrl(account["base"]))
+        web.page().scripts().insert(script); web.setUrl(QUrl(account["base"].rstrip("/") + "/?theme=milk"))
         status.setText("已配对 · " + account["member_name"] + (" · 等待首次采样" if collect.isChecked() else " · 采集未开启"))
+        form.hide()
+        collect.show()
+        layout.setStretch(1,0)
+        layout.setStretch(3,0)
+        web.show()
         if embedded:
-            form.hide();collect.show();layout.setStretch(2,0);web.show()
             window.window().setWindowTitle("宿伴 Soulband · " + account["member_name"] + "的寝室")
 
     def pair():
@@ -210,6 +254,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
             else:dialog.setText('宿主：'+base+'\n\n证书 SHA-256：\n'+fingerprint+'\n\n请与宿主“设备联机”页面的指纹核对。只在本次连接中信任此证书，不修改系统证书。')
             dialog.setStandardButtons(QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.Cancel)
             join_button = dialog.button(QMessageBox.StandardButton.Yes)
+            join_button.setObjectName("joinPrimary")
             dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
             join_button.setText('仅加入' if invite.get('code') else '核对一致，继续')
             if invite.get('code'):

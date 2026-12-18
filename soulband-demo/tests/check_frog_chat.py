@@ -78,6 +78,8 @@ assert choose_action("奶蛙，我要睡了，晚安", "nod")=="nap"
 assert choose_action("你好呀奶蛙！", "nod")=="wave"
 assert choose_action("我不是要说晚安", "tilt")=="tilt"
 assert choose_action("我不开心，别笑我", "tickle")=="nuzzle"
+assert choose_action("我今天累死了！", "tickle") == "nap"
+assert choose_action("我不累", "nod") == "nod"
 pet = bridge.pet
 pet.show()
 pet.act("idle")
@@ -179,6 +181,65 @@ if "--live" in sys.argv:
     QTest.qWait(250)
     chat.grab().save(str(data / "frog-chat.png"))
     assert "豆花" not in str(storage.read())
+# Exercise the real confirmation widgets and host routes on the isolated database.
+from fastapi.testclient import TestClient
+import app as host_app
+import frog_tools
+client = TestClient(host_app.app, headers={"X-Frog-Room":"initial"})
+
+def fetch_room(method="GET", suffix="", body=None):
+    result = client.request(method, "/api/frog-memory"+suffix, json=body)
+    result.raise_for_status()
+    return result.json()
+
+chat.reset()
+with patch("memory_ui.connection", return_value=fetch_room):
+    bill = frog_tools.Plan(tool="bill", day="不限", mine=False, pending=False, person="", subject="垃圾袋")
+    with patch("frog_tools.plan", return_value=bill):
+        send("记一笔垃圾袋20元")
+        assert chat.confirm.isVisible() and not storage.read()["bills"]
+        QTest.mouseClick(chat.cancel, Qt.LeftButton)
+        assert not chat.confirm.isVisible() and not storage.read()["bills"]
+        send("记一笔垃圾袋20元")
+        QTest.mouseClick(chat.confirm, Qt.LeftButton)
+        for _ in range(250):
+            if not chat.queue:
+                break
+            QTest.qWait(30)
+        assert storage.read()["bills"][0]["total_cents"] == 2000
+    if "--live-tools" in sys.argv:
+        for msg, expected in [("今天轮到谁扫地？", "小林"), ("我今天还有什么事情没做？","小林"),
+                              ("我还欠多少钱","5.00"), ("我刚买了20块钱的垃圾袋","确认记账")]:
+            send(msg)
+            print(msg, chat.history[-1], flush=True)
+            assert chat.history[-1]["user"] == msg
+            assert expected in chat.history[-1]["assistant"] or chat.confirm.isVisible() and expected == chat.confirm.text()
+        assert len(storage.read()["bills"]) == 1
+        chat.grab().save(str(data / "frog-business.png"))
+chat.reset()
+def sample_covenant(state):
+    state["active_id"] = "preview"
+    state["proposals"] = [dict(id="preview",status="active",clauses=[
+        dict(kind="general",title="周末活动",text="希望每周六下午大家可以一起打球。"),
+        dict(kind="quiet",title="夜间安静",text="晚上十一点后请降低音量。", start="23:00",end="07:00"),
+        dict(kind="general",title="公共卫生",text="值日结束后，清空垃圾桶并清扫公共地面。")])]
+storage.mutate(sample_covenant)
+with patch("memory_ui.connection", return_value=fetch_room), patch("frog_tools.plan",return_value=bill.model_copy(update={"tool":"covenant"})):
+    send("我们宿舍的公约你知道吗")
+    QTest.qWait(180)
+    card = chat.findChild(QWidget, "covenant")
+    assert card and card.isVisible() and "次日 07:00" in chat.history[-1]["assistant"]
+    assert chat.scroll.verticalScrollBar().value() <= card.y()
+    chat.grab().save(str(data/"covenant-chat.png"))
+    card.grab().save(str(data/"covenant-card.png"))
+    storage.mutate(lambda state: state["proposals"][0]["clauses"].extend(
+        [dict(kind="general", title="长条款", text="请保持公共区域整洁。" * 10)] * 4))
+    send("看看公约")
+    QTest.qWait(200)
+    long_card = chat.findChildren(QWidget, "covenant")[-1]
+    bar = chat.scroll.verticalScrollBar()
+    assert long_card.height() > chat.scroll.viewport().height()
+    assert abs(bar.value() - long_card.y()) < 5, (bar.value(), long_card.y())
 bridge.context = (False,"m1")
 bridge.sync(None,None)
 assert not chat.isVisible() and not chat.history

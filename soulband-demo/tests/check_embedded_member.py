@@ -201,7 +201,7 @@ def main():
                         if not value:return
                         checks.append('host-overview-distinguishes-pairing-from-sampling')
                         mode.member.member_controls['collect'].click();phase['value']=4
-                    host_overview.page().runJavaScript("document.querySelector('[data-device-status=\"m2:pc\"]')?.textContent.includes('已配对，尚无采样')",awaiting_sample)
+                    host_overview.page().runJavaScript("document.querySelector('[data-device-status=\"m2:pc\"]')?.textContent.includes('已配对，暂无数据')",awaiting_sample)
                 elif phase['value']==4:
                     state=request(admin,'/state');pc=state['members'][1]['devices'][0]
                     if pc.get('source')!='windows_live' or pc.get('stale') or pc.get('error'):return
@@ -223,7 +223,8 @@ def main():
                         mode.member.member_controls['collect'].click();phase['value']=5
                     mode.member.member_controls['web'].page().runJavaScript("""(() => {
                         if (typeof ui === 'undefined' || ui.state?.identity.member_id !== 'm2') return false;
-                        go('settings');
+                        if (!window.milkTheme) return false;
+                        ui.settingsSection='sensors'; go('settings');
                         return document.querySelector('.sensing-panel .panel-title')?.textContent.includes('我的设备状态')
                             && !!document.querySelector('.sensing-panel [data-live-device="m2:pc"]')
                             && !document.querySelector('.sensing-panel [data-action="start-sensing"]');

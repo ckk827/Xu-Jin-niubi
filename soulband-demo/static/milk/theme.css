@@ -18,7 +18,7 @@ body,.layout,.main,.content{background:var(--surface-2)}
 .topbar{background:transparent;border:0;height:60px}
 .crumb{font-size:0;gap:0}
 .crumb>*{display:none}
-.crumb:before{content:"奶家风格UI";font-size:14px;color:var(--ink-3)}
+.crumb:before{content:"";font-size:14px;color:var(--ink-3)}
 .content{padding-top:8px}
 .page-heading h1{font-size:29px}
 .panel,.reading-page .panel,.milk-hero,.milk-short,dialog{background:white;border-radius:24px;border:0;box-shadow:0 3px 16px #58491b07,0 1px 2px #58491b0c;min-width:0}
@@ -77,7 +77,7 @@ progress::-webkit-progress-value{background:#65ac8a}
  .sidebar{display:block;padding:8px 12px}
  .brand-mark{width:33px;height:33px}
  .brand-name{font-size:20px}
- .brand:after{content:"奶家风格UI";color:var(--ink-3);font-size:12px;margin-left:auto}
+ .brand:after{content:"";color:var(--ink-3);font-size:12px;margin-left:auto}
  .nav{margin-top:6px}
  .nav button{padding:9px;font-size:14px}
  .nav button span{font-size:14px}
@@ -108,7 +108,7 @@ progress::-webkit-progress-value{background:#65ac8a}
 .panel:has(.approval-list)>.panel-title:before{background-image:url(icons/agreement.png)}
 .panel:has(.notification)>.panel-title:before{background-image:url(icons/reminder.png)}
 .private-layout>.panel:first-child>.panel-title>svg,.panel:has(.approval-list)>.panel-title>svg,.panel:has(.notification)>.panel-title>svg{display:none}
-.model-onboarding:before{display:block;content:"宿伴 · 奶家风格UI";padding-left:56px;background:url(brand.svg) left center/44px no-repeat;line-height:52px;margin-bottom:16px;color:var(--brand);font-weight:600}
+.model-onboarding:before{display:block;content:"宿伴 Soulband";padding-left:56px;background:url(brand.svg) left center/44px no-repeat;line-height:52px;margin-bottom:16px;color:var(--brand);font-weight:600}
 @media(max-width:700px){.milk-stack .panel+.panel{margin-top:10px}.milk-grid:has(.milk-stack){display:flex;flex-direction:column}.milk-stack{display:contents}.milk-stack>.panel:last-child{order:3;margin:0}}
 @media(max-width:700px){
  .milk-tasks{align-self:stretch}
@@ -117,3 +117,56 @@ progress::-webkit-progress-value{background:#65ac8a}
  .nav button span{font-size:13px}
  .milk-hero p{font-size:12px;text-wrap:balance}
 }
+
+.welcome.model-onboarding{max-width:840px;width:94%;margin:6vh auto;padding:12px}
+.welcome-options{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:20px}
+.welcome-options .panel{margin:0;display:flex;align-items:flex-start;flex-direction:column;gap:16px}
+.welcome-options .btn{margin-top:auto}
+.welcome-options p{line-height:1.75;color:var(--ink-2)}
+.preferences{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:24px}
+.preferences button,.clock-alert,.top-actions .identity{border:0;background:transparent;cursor:pointer;padding:9px 15px;border-radius:14px;color:var(--ink-2);font-size:14px;font-weight:600}
+.preferences button[aria-pressed=true]{background:var(--brand);color:white}
+.preferences button:hover,.identity:hover{box-shadow:0 0 0 1px var(--brand-line)}
+.clock-alert{color:#79531c;background:#fff0c2;font-size:13px}
+.top-actions .identity b{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:12em}
+.topbar .crumb{display:none}
+.top-actions{margin-left:auto}
+.settings-grid details,.model-panel details{margin-top:18px}
+.settings-grid summary,.model-panel summary{color:var(--brand);cursor:pointer;font-weight:600}
+.settings-grid details .panel{padding:12px 0;box-shadow:none}
+.settings-grid .panel>p+.btn,.settings-grid .panel>form+.btn,.model-panel{margin-top:14px}
+.settings-grid .panel>p{line-height:1.7}
+@media(max-width:700px){
+ .welcome-options{grid-template-columns:1fr;gap:12px}
+ .welcome.model-onboarding{margin:8px auto}
+ .welcome .milk-hero{min-height:170px}
+ .welcome h1{font-size:23px}
+ .preferences button,.preferences .btn{padding:7px 10px;font-size:13px}
+ .top-actions .identity b{max-width:6em}
+ .identity,.clock-alert{padding:5px 7px}
+ .clock-alert{font-size:12px}
+}
+
+/* Shared interaction states for onboarding, dialogs and review. */
+.select-menu{background:#fffef9;border-color:var(--line);box-shadow:0 8px 24px #243d361e}
+.select-menu-item{color:var(--ink)}
+.select-menu-item:hover,.select-menu-item.is-highlighted{background:#f7f1da}
+.select-menu-item.is-checked{color:var(--brand);background:var(--brand-soft)}
+.select-menu-item:focus-visible{outline-color:var(--focus)}
+.login-card:before,.boot:before{display:block;content:"";width:72px;height:72px;background:url(icons/connect.png) center/contain no-repeat;margin:0 auto 12px}
+.boot:before{background-image:url(brand.svg)}
+.login-card h1{text-align:center}
+.login-card .btn{width:100%}
+.milk-review{margin:22px 0}
+.review-heading,.review-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.review-heading strong{color:var(--brand);font-size:14px}
+.milk-review .approval-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));gap:10px;margin:12px 0}
+.review-member{display:flex;gap:8px;align-items:center;border-radius:14px;padding:10px;background:#fff4d5;font-size:14px;font-weight:600}
+.review-member.confirmed{background:#e3f3e9}
+.review-member .avatar{width:31px;height:31px;flex:none;background:#ffffffc9;color:inherit;font-size:14px}
+.review-member span{overflow-wrap:anywhere}
+.review-member small{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;margin-left:auto;color:#815408;font-size:13px}
+.review-member.confirmed small{color:#1c6249}
+.review-switch label{margin:0;color:var(--ink-2);font-size:14px}
+.review-switch select{width:auto;min-width:135px;max-width:100%;padding:8px 14px;background:#fffef9;border-radius:12px}
+.reading-page .clause-details{border-radius:14px}

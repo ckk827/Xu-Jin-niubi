@@ -39,3 +39,7 @@ output/
 cache-settings.json
 managed-ollama.json
 .soulband-runtime.json
+
+# Machine-specific Windows shortcuts
+/宿伴 Soulband.lnk
+/宿伴 · 首次体验.lnk

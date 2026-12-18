@@ -24,8 +24,9 @@ from members import new_member, require_member
 from policy import MAX_ROOM_MEMBERS, MIN_ROOM_MEMBERS
 
 router=APIRouter(prefix='/api/connection',tags=['设备联机'])
-PORT=8766
-TLS_DIR=prepare_tls.TLS
+FIRST_RUN = os.getenv("SOULBAND_FIRST_RUN") == "1"
+PORT = 18766 if FIRST_RUN else 8766
+TLS_DIR = db.DB_PATH.parent / "tls" if FIRST_RUN else prepare_tls.TLS
 server=None
 task=None
 listener=None

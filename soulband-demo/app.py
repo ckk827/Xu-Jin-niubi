@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import copy
 import json
@@ -745,7 +746,10 @@ def clock(body: ClockInput):
     def change(state):
         state["clock"] = body.model_dump()
         invalidate(state)
-        db.trace(state, "模拟时间调整", f"{body.date} {body.time}")
+        if body.mode == "real":
+            db.trace(state, "已切换到北京时间", "值日和提醒按实际时间运行")
+        else:
+            db.trace(state, "模拟时间调整", f"{body.date} {body.time}")
         return {"ok": True}
     return db.mutate(change)
 
@@ -950,6 +954,77 @@ def create_bill(body: BillInput):
     return db.mutate(change)
 
 
+def frog_records(state, owner, tool):
+    member(state, owner)
+    if state.get("room_setup_pending"):
+        raise HTTPException(409, "请先创建寝室")
+    result = dict(owner=owner, members={m["id"]: m["name"] for m in state["members"]},
+                  today=db.business_now(state).date().isoformat())
+    if tool in ("tasks", "swap", "complete"):
+        result["tasks"] = [{k: t[k] for k in ("id", "owner", "due", "title", "done")}
+                           for t in state["tasks"]]
+    elif tool == "covenant":
+        result["clauses"] = (engine.active_proposal(state) or {}).get("clauses", [])
+    elif tool == "bills":
+        result["bills"] = state["bills"]
+    elif tool not in ("bill", "demand"):
+        raise HTTPException(400, "不支持的操作")
+    # Ignore unrelated sensor updates but invalidate old forms after relevant changes.
+    stamp = [state.get("room_id"), tool, result, state.get("swaps") if tool == "swap" else None,
+             [v["id"] for v in state[{"bill":"bills", "demand":"demands"}[tool]]] if tool in ("bill","demand") else None]
+    result["stamp"] = hashlib.sha256(json.dumps(stamp, sort_keys=True).encode()).hexdigest()
+    return result
+
+
+def frog_state(request):
+    state = db.read()
+    if request.headers.get("x-frog-room") != (state.get("room_id") or "initial"):
+        raise HTTPException(409, "寝室已发生变化")
+    return state
+
+
+@app.get("/api/frog-memory/business/{tool}")
+def frog_query(tool: str, request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return frog_records(frog_state(request), request.state.member_id, tool)
+
+
+class FrogComplete(BaseModel):
+    task_id: str
+
+
+class FrogCommit(BaseModel):
+    tool: Literal["bill", "demand", "complete", "swap"]
+    stamp: str
+    fields: BillInput | DemandInput | business.SwapInput | FrogComplete
+
+
+@app.post("/api/frog-memory/business/confirm")
+def frog_confirm(body: FrogCommit, request: Request):
+    owner = request.state.member_id
+    # Same lock as the normal host routes. Revalidate before delegating to them.
+    with db.LOCK:
+        state = frog_state(request)
+        current = frog_records(state, owner, body.tool)
+        if current["stamp"] != body.stamp:
+            raise HTTPException(409, "记录已变化，请重新核对")
+        fields = body.fields
+        if body.tool == "bill" and isinstance(fields, BillInput):
+            create_bill(fields)
+        elif body.tool == "demand" and isinstance(fields, DemandInput):
+            add_demand(fields, owner)
+        elif body.tool == "swap" and isinstance(fields, business.SwapInput):
+            for swap in state.get("swaps", []):
+                if swap["status"] == "pending" and {swap["task_id"], swap["other_task_id"]} & {fields.task_id, fields.other_task_id}:
+                    raise HTTPException(409, "已有待处理的互换申请")
+            business.swap(fields, owner)
+        elif body.tool == "complete" and isinstance(fields, FrogComplete):
+            business.complete(fields.task_id, owner)
+        else:
+            raise HTTPException(422, "请核对操作内容")
+    return {"owner": owner, "ok": True}
+
+
 class PrivateInput(BaseModel):
     text: str = Field(min_length=2, max_length=1500)
     style: Literal["gentle", "direct", "friendly"]
@@ -981,12 +1056,12 @@ def backup_now(request: Request):
 
 
 @app.get("/")
-def index():
+def index(theme: str = ''):
     # Revalidate every load: the desktop window keeps its own HTTP cache, and a
     # stale index.html would hide static asset updates (scripts, styles).
-    if os.environ.get("SOULBAND_MILK_UI") == "1":
+    if theme == "milk" or os.environ.get("SOULBAND_MILK_UI") == "1":
         html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        theme = '<link rel="stylesheet" href="/static/milk/theme.css"><script defer src="/static/milk/theme.js"></script>'
+        theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=1218"><script defer src="/static/milk/theme.js?v=1218"></script>'
         return Response(html.replace("</head>", theme + "</head>"), media_type="text/html",
                         headers={"Cache-Control": "no-cache"})
     return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-cache"})

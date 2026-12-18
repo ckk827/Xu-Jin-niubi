@@ -1,6 +1,8 @@
 import os
 import sys
 import unittest
+from unittest.mock import patch
+import httpx
 from pathlib import Path
 from queue import SimpleQueue
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -10,6 +12,35 @@ def data(*texts):
     return dict(owner="m1",items=[dict(text=t,kind="personal",owner="m1",expires=None) for t in texts])
 
 class RecallTests(unittest.TestCase):
+    def test_duty_topics(self):
+        d = data("我每周三负责扫地", "我周六去游泳")
+        for message in ("值日", "谁负责打扫寝室", "地板全是灰", "卫生任务是什么", "今天轮到谁值日"):
+            self.assertEqual([r["内容"] for r in recall(d, message)], ["我每周三负责扫地"])
+        self.assertFalse(recall(d, "我想玩游戏"))
+        self.assertFalse(recall(d, "不想聊值日"))
+
+    def test_semantic_eligibility(self):
+        d = data("周六游泳", "我家住在海边", "我在海边", "我喜欢花生")
+        d["items"][1]["expires"] = 1
+        d["items"][2]["owner"] = "m2"
+        with patch("memory_recall.similarities", return_value=[.75, .31]) as scores:
+            self.assertEqual(recall(d, "我何时去泳池", semantic=True)[0]["内容"], "周六游泳")
+            scores.assert_called_once_with("我何时去泳池", ["周六游泳", "我喜欢花生"])
+            scores.return_value = [.75, .74]
+            self.assertFalse(recall(d, "我何时去泳池", semantic=True))
+            scores.return_value = [.52, .34]
+            self.assertFalse(recall(d, "我何时去泳池", semantic=True))
+
+    @patch("memory_recall.cache_settings.model_base_url", return_value="http://127.0.0.1:11435")
+    @patch("memory_recall.httpx.post", side_effect=httpx.ConnectError("offline"))
+    def test_offline(self, post, base):
+        d = data("我每周三扫地")
+        self.assertFalse(recall(d, "我何时去泳池", semantic=True))
+        self.assertTrue(recall(d, "值日", semantic=True))
+        base.return_value = "https://example.org"
+        self.assertFalse(recall(d, "我何时去泳池", semantic=True))
+        self.assertEqual(post.call_count, 1)
+
     def test_relevance(self):
         d=data("我明天考试，有点紧张","我的盆栽叫桂圆","我们周五大扫除")
         for msg in ["我好伤心","你为什么一直重复？","我明天想去散步","我的耳机在哪里","今晚吃什么","我不想聊考试","晚安"]:
@@ -101,3 +132,10 @@ if __name__=="__main__" and "--live" in sys.argv:
         else:
             assert flag and ("桂圆" if "盆栽" in msg else "明天") in reply
         h.append(dict(user=msg,assistant=reply,grounded=flag,relation=relation))
+
+if __name__ == "__main__" and "--embedding" in sys.argv:
+    d = data("我每周三负责扫地", "我每周六去游泳", "我明天考试", "我的盆栽叫桂圆")
+    assert not recall(d, "我什么时候去泳池？")
+    assert [r["内容"] for r in recall(d, "我什么时候去泳池？", semantic=True)] == ["我每周六去游泳"]
+    assert not recall(d, "明天想去散步", semantic=True)
+    print("Local embedding OK")

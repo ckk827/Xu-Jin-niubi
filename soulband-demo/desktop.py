@@ -71,7 +71,7 @@ def main():
     prepare_qt_runtime()
     from PySide6.QtCore import QTimer, QUrl
     from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
-    from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QSystemTrayIcon, QLabel, QStackedWidget
+    from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QSystemTrayIcon, QStackedWidget
     from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
     from PySide6.QtWebEngineWidgets import QWebEngineView
 
@@ -85,21 +85,27 @@ def main():
     if process:
         app.aboutToQuit.connect(process.terminate)
     window = QMainWindow()
-    window.setWindowTitle("宿伴 Soulband · " + ("奶家风格UI · " if os.environ.get("SOULBAND_MILK_UI") == "1" else "") + "Demo v" + VERSION)
+    first_run = os.getenv("SOULBAND_FIRST_RUN") == "1"
+    window.setWindowTitle("宿伴 Soulband · 首次体验（重新启动将创建新寝室）" if first_run else "宿伴 Soulband")
+    app.setApplicationVersion(VERSION)
     window.resize(1440, 980)
     window.setMinimumSize(800, 650)
     view = QWebEngineView()
     profile = QWebEngineProfile("SoulbandHost", view)
     from qt_cache import configure, attach_chooser
-    configure(profile, "host")
+    configure(profile, "first-run/" + Path(os.environ["SOULBAND_DB"]).parent.name if first_run else "host")
     # Keep persistent profile data, but avoid stale or locked Chromium HTTP caches.
     profile.setHttpCacheType(QWebEngineProfile.MemoryHttpCache)
     view.setPage(QWebEnginePage(profile, view))
     stack = QStackedWidget()
-    loading = QLabel("宿伴正在加载界面，请稍候…")
-    loading.setStyleSheet("background:#f5f7fa;color:#2f6fde;font-size:18px;padding:40px")
+    from startup_intro import StartupIntro
+    loading = StartupIntro()
+    view.page().setBackgroundColor(QColor("#f8f7ef"))
     stack.addWidget(loading)
     stack.addWidget(view)
+    from PySide6.QtWidgets import QStackedLayout
+    stack.layout().setStackingMode(QStackedLayout.StackAll)
+    loading.raise_()
     window.setCentralWidget(stack)
     pixmap = QPixmap(64, 64)
     pixmap.fill(QColor("#7b65ce"))
@@ -110,9 +116,11 @@ def main():
     painter.setFont(font)
     painter.drawText(14, 45, "宿")
     painter.end()
-    window.setWindowIcon(QIcon(pixmap))
+    brand = QIcon(str(ROOT / "static" / "milk" / "brand.svg"))
+    window.setWindowIcon(brand if not brand.pixmap(64, 64).isNull() else QIcon(pixmap))
+    app.setWindowIcon(window.windowIcon())
     tray = QSystemTrayIcon(window.windowIcon(), window)
-    tray.setToolTip("宿伴 Soulband")
+    tray.setToolTip(window.windowTitle())
     tray.show()
     companion = None
     if os.environ.get("SOULBAND_FROG") == "1":
@@ -161,16 +169,26 @@ def main():
         member_mode.companion = companion
     attach_chooser(view, window, member_mode)
     app.aboutToQuit.connect(member_mode.shutdown)
+    loaded = {"ready": False, "intro": False}
+    def reveal():
+        if loaded["ready"] and loaded["intro"]:
+            loading.reveal_page(stack, view)
+            print("Qt application UI rendered successfully.", flush=True)
+    def intro_finished():
+        loaded["intro"] = True
+        reveal()
+    if not args.smoke_test and (not companion or companion.pet.sound):
+        loading.enable_sound()
+    loading.finished.connect(intro_finished)
     window.show()
-    loaded = {"ready": False}
     def mark_ready(value):
         if not value or loaded["ready"]:
             return
         loaded["ready"] = True
         if args.ready_file:
             args.ready_file.write_text("ready", encoding="ascii")
-        stack.setCurrentWidget(view)
-        print("Qt application UI rendered successfully.", flush=True)
+        startup_timer.stop()
+        reveal()
     def probe_page():
         if not loaded["ready"]:
             view.page().runJavaScript("typeof ui !== 'undefined' && !!ui.state && !!document.querySelector('h1')", mark_ready)
@@ -198,13 +216,18 @@ def main():
                 app.exit(1)
                 return
             def save():
+                if stack.currentWidget() is not view:
+                    QTimer.singleShot(100, save)
+                    return
                 target = ROOT / "screenshots" / "desktop-window.png"
+                if first_run:
+                    target = Path(os.environ["SOULBAND_DB"]).parent / "welcome.png"
                 target.parent.mkdir(exist_ok=True)
                 def verify(payload):
                     import json
                     details = json.loads(payload or "{}")
                     text = details.get("text", "")
-                    if not any(marker in (text or "") for marker in ("寝室概览", "选择你的大模型")):
+                    if not any(marker in (text or "") for marker in ("寝室概览", "选择你的大模型", "欢迎来到宿伴", "为寝室选择 AI")):
                         print("Desktop UI did not finish rendering", flush=True)
                         app.exit(1)
                         return
