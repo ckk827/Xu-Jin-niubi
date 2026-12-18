@@ -81,24 +81,22 @@ assert choose_action("我不开心，别笑我", "tickle")=="nuzzle"
 assert choose_action("我今天累死了！", "tickle") == "nap"
 assert choose_action("我不累", "nod") == "nod"
 pet = bridge.pet
-pet.show()
-pet.act("idle")
-chat.move(pet.x()-chat.width(), pet.y())
+assert not pet.isVisible() and chat.room.isVisible()
+chat.room.react("idle")
 with patch("frog_chat.request"):
     chat.entry.setText("你在听吗")
     chat.send()
-    pet.next_idle = pet.nap_at = 0
     QTest.qWait(180)
-    assert pet.look[0]<0 and pet.action=="idle"
+    assert chat.room.action=="tilt" and not pet.isVisible()
     chat.reset()
 for action in ("nod", "wave", "nuzzle", "tickle", "tilt", "stretch", "nap"):
-    pet.act("idle")
     with patch("frog_chat.answer", return_value=("收到", action, "延续")):
         send("测试动作")
-    assert pet.action==action, pet.action
-    pet.start -= 320
+    assert chat.room.action==action, chat.room.action
+    assert not pet.isVisible() and not pet.timer.isActive()
+    chat.room.start -= 320
     QTest.qWait(120)
-    assert not chat.avatar.pixmap().isNull()
+    assert not chat.room.grab().isNull()
 pet.act("carry")
 chat.replied.emit("wave")
 assert pet.action=="carry"

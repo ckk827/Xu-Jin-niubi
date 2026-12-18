@@ -29,7 +29,7 @@ const icons = {
 };
 const icon = (name, size=19) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.info}</svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const pages = {overview:['寝室概览','grid'], models:['模型连接','spark'], agreement:['诉求与公约','chat'], affairs:['公共事务','tasks'], workflows:['协商与工具','chat'], private:['私密沟通','heart'], connection:['设备联机','pc'], settings:['演示与设置','settings']};
+const pages = {room:['奶蛙','heart'], overview:['寝室概览','grid'], models:['模型连接','spark'], agreement:['诉求与公约','chat'], affairs:['公共事务','tasks'], workflows:['协商与工具','chat'], private:['私密沟通','heart'], connection:['设备联机','pc'], settings:['演示与设置','settings']};
 const navGroups = [['从这里开始',['overview','models']],['一起生活',['agreement','affairs','workflows']],['我的空间',['private','connection','settings']]];
 const ui = {page:'overview', member:localStorage.getItem('soulband-member') || 'm1', state:null, busy:false, busyLabel:'', demand:'', privateText:'', privateStyle:'gentle', privateReply:'', privateRecipient:'', privateRequest:'', privateContext:'', proposal:null, inbox:false, error:null};
 const deviceType = new URLSearchParams(location.search).get('device') === 'phone' ? 'phone' : 'pc';
@@ -125,6 +125,7 @@ function go(page){ui.page=page;ui.inbox=false;render();if(page==='connection')lo
 const busyLabels={analysis:'判断寝室状态并安排提醒',proposal:'综合需求生成公约草案'};
 function busyBarText(runtime){
   if(!runtime?.busy)return '';
+  if(window.milkTheme)return ({analysis:'正在检查提醒',proposal:'正在生成公约草案'})[runtime.busy_task]||'奶蛙正在处理';
   return '宿主正在'+(busyLabels[runtime.busy_task]||'处理模型任务')+'，页面可以继续浏览；模型返回后按钮会自动恢复。';
 }
 function updateRuntimeBar(){
@@ -196,6 +197,7 @@ async function refresh(force=true){
     }
     return;
   }
+  if(ui.member!==received.identity?.member_id||ui.state?.room_id!==received.room_id)ui.homeDraft='';
   ui.state=received;ui.member=received.identity?.member_id||ui.member;ui.error=null;
   if(!force&&ui.page==='affairs'&&previousAffairs===affairsKey(received)){
     applyLive(received.live);
@@ -226,7 +228,7 @@ async function refresh(force=true){
   }
 }
 async function act(fn, success, busyText){
-  if(ui.busy){toast('上一个操作还在处理，请等它结束再点；按钮会自动恢复。');return;}
+  if(ui.busy){toast('正在处理，请稍候。');return;}
   ui.busy=true;
   document.querySelectorAll('button[data-action]').forEach(b=>b.disabled=true);
   document.body.setAttribute('aria-busy','true');
@@ -281,23 +283,32 @@ function paint(){
     patchApplication(modelSetupPage());return;
   }
   const current=me();const unread=ui.state.reminders.filter(n=>!n.read).length;
-  const navButton=(id,[title,name])=>`<button type="button" data-action="nav" data-page="${id}" class="${ui.page===id&&!ui.inbox?'active':''}" ${ui.page===id?'aria-current="page"':''}>${icon(name,20)}<span>${title}</span></button>`;
+  const section=window.milkTheme?(ui.page==='settings'&&ui.settingsSection==='activity'?'overview':{room:'private',models:'settings',connection:'settings',workflows:'agreement'}[ui.page]||ui.page):ui.page;
+  const navButton=(id,[title,name])=>`<button type="button" data-action="nav" data-page="${id}" class="${section===id&&!ui.inbox?'active':''}" ${section===id?'aria-current="page"':''}>${icon(name,20)}<span>${title}</span></button>`;
   const navHtml=navGroups.map(([label,ids])=>`${ids.filter(id=>pages[id]).map(id=>navButton(id,pages[id])).join('')}`).join('');
   patchApplication(`<div class="layout">
   <aside class="sidebar"><div class="brand"><div class="brand-mark">${icon('home',27)}</div><div class="brand-name">宿伴</div></div>
-    <nav class="nav" aria-label="主导航">${navHtml}</nav>
+    <nav class="nav" aria-label="主导航">${navHtml}</nav>${window.milkTheme?milkTheme.account(current,unread):''}
     <div class="side-bottom"><div class="room-pill"><div class="room-icon">${icon('home',19)}</div><div><strong>我们的寝室</strong></div></div></div>
   </aside><main class="main"><header class="topbar"><div class="crumb">我们的寝室 ${icon('chevron',12)} <b>${ui.inbox?'提醒收件箱':pages[ui.page][0]}</b></div>
-    ${window.milkTheme?milkTheme.account(current,unread):`    <div class="top-actions"><button class="btn small secondary model-connection-shortcut" data-action="to-models">${icon('spark',15)}切换模型来源</button>${modeTag()}${ui.state.identity?.seat?`<span class="tag" title="这台电脑上的独立演示座位 ${esc(ui.member)}">同机座位 · ${esc(current.name)}</span>`:''}<button class="inbox-button" type="button" data-action="inbox" title="我的提醒" aria-label="我的提醒">${icon('bell',20)}${unread?`<span class="count">${unread}</span>`:''}</button><div class="identity">${avatar(current)}<select id="identity-select" aria-label="切换演示成员身份">${ui.state.members.map(m=>`<option value="${m.id}" ${m.id===ui.member?'selected':''}>${m.name} · 演示身份</option>`).join('')}</select></div></div>`}
+    ${window.milkTheme?'':`    <div class="top-actions"><button class="btn small secondary model-connection-shortcut" data-action="to-models">${icon('spark',15)}切换模型来源</button>${modeTag()}${ui.state.identity?.seat?`<span class="tag" title="这台电脑上的独立演示座位 ${esc(ui.member)}">同机座位 · ${esc(current.name)}</span>`:''}<button class="inbox-button" type="button" data-action="inbox" title="我的提醒" aria-label="我的提醒">${icon('bell',20)}${unread?`<span class="count">${unread}</span>`:''}</button><div class="identity">${avatar(current)}<select id="identity-select" aria-label="切换演示成员身份">${ui.state.members.map(m=>`<option value="${m.id}" ${m.id===ui.member?'selected':''}>${m.name} · 演示身份</option>`).join('')}</select></div></div>`}
 
   </header><div class="content ${!ui.inbox&&['agreement','affairs'].includes(ui.page)?'reading-page':''}">${ui.error?`<div class="error-bar">${esc(ui.error)}</div>`:''}${ui.state.runtime.error?`<div class="error-bar">${esc(ui.state.runtime.error)} ${button('重新判断','analyze','small secondary')}</div>`:''}
-  ${ui.inbox?inboxPage():({overview:overviewPage,models:modelsPage,agreement:agreementPage,affairs:affairsPage,workflows:workflowPage,private:privatePage,settings:settingsPage,connection:connectionPage}[ui.page])()}
+  ${ui.inbox?inboxPage():({room:()=>heading('奶蛙','',button('室友留言','to-private','secondary small','chat'))+'<div id="frog-room-slot"></div>',overview:overviewPage,models:modelsPage,agreement:agreementPage,affairs:affairsPage,workflows:workflowPage,private:privatePage,settings:settingsPage,connection:connectionPage}[ui.page])()}
   </div></main></div>`);
   if(!window.milkTheme&&!ui.state.identity?.local_demo){const picker=document.getElementById('identity-select');picker.disabled=true;picker.options.length=0;picker.add(new Option(current.name+(ui.state.identity?.seat?' · 同机座位':' · 已配对'),current.id));}
   updateRuntimeBar();
 }
 
-function heading(title,sub,action=''){return `<div class="page-heading"><div><h1>${title}</h1></div>${action}</div>`;}
+function heading(title,sub,action=''){
+  if(window.milkTheme){
+    if(ui.page==='agreement')action+=button('调整与协商','to-workflows','secondary small');
+    if(ui.page==='workflows')action+=button('返回公约','to-agreement','secondary small');
+    if(ui.page==='connection'&&title!=='设置')action+=button('返回设置','to-settings','secondary small');
+    if(ui.page==='private'&&window.qt&&window.QWebChannel&&window.soulbandCompanion&&ui.state.identity?.local_demo)action+=button('回奶蛙小屋','visit-room','secondary small');
+    title=({agreement:'寝室公约',affairs:'共同生活',private:'整理表达与室友留言'}[ui.page]||title);
+  }
+  return `<div class="page-heading"><div><h1>${title}</h1></div>${action}</div>`;}
 function overviewPage(){
   if(window.milkTheme)return window.milkTheme.overview();
   const proposal=active()||latest();const a=ui.state.analysis;const completed=ui.state.tasks.filter(t=>t.done).length;
@@ -325,32 +336,35 @@ function events(count=100){
   return rows.length?rows.slice(0,count).map(t=>`<div class="event"><span class="event-dot"></span><div class="event-body"><strong>${esc(t.action)}</strong><p>${esc(t.detail)}</p><small>${esc(t.at)}${window.milkTheme&&count<=3?'':` · ${esc(t.source)}`}</small></div></div>`).join(''):empty('暂无动态','leaf');}
 
 function agreementPage(){
+  const milk=window.milkTheme;
   let p=ui.state.proposals.find(p=>p.id===ui.proposal)||latest();
   const isLatest=p&&p.id===latest()?.id;const isActive=p?.id===ui.state.active_id;
-  const disabled=p&&(!isLatest||p.approvals.includes(ui.member)||p.conflicts.length||isActive);
+  const disabled=p&&(p.status==='archived'||p.status==='revoked'||!isLatest||p.approvals.includes(ui.member)||p.conflicts.length||isActive);
   const modelBusy=Boolean(ui.state.runtime?.busy);
   const questions=ui.state.proposal_questions||[];
   return heading('诉求与公约','先收集诉求，再由大家一起审核共同公约。')+
   `
 
-  <div class="two-col"><section class="card panel"><div class="panel-title">${icon('chat',17)} 大家的诉求 <span class="tag">${ui.state.demands.length} 条公开需求</span></div><div class="affairs-actions">${ui.state.demands.length?button('删除诉求','demands-delete','small secondary task-delete'):''}</div>${ui.state.demands.map(d=>`<article class="demand-card" data-demand-id="${esc(d.id)}"><div class="demand-head">${avatar(person(d.member_id))}<strong>${esc(person(d.member_id).name)}</strong>${canManageDemand(d)?button('编辑','demand-edit','small secondary','',`data-id="${esc(d.id)}" aria-label="编辑诉求：${esc(d.text)}"`):''}</div><p>${esc(d.text)}</p></article>`).join('')}
-  <form id="demand-form" class="mt-5"><div class="field"><label for="demand-text">${esc(me().name)}，你希望怎样一起生活？</label><textarea id="demand-text" maxlength="1500" required placeholder="比如：希望23:30到07:00保持安静，戴耳机玩游戏没关系…">${esc(ui.demand)}</textarea></div><div class="form-footer"><small class="fineprint">提交后在寝室内公开，请勿填写私人原因。</small><button class="btn small" type="submit" ${ui.busy?'disabled':''}>${icon('plus',13)}提交诉求</button></div></form></section>
-  <div class="stack"><section class="card panel"><div class="panel-title">${icon('spark',17)} ${p?'共同公约':'准备好，共建第一版公约'} ${p?`<span class="tag ${isActive?'green':'amber'}">${isActive?'生效中':p.status==='archived'?'历史版本':'待审核'}</span>`:''}</div>
+  <div class="two-col agreement-columns"><section class="card panel"><div class="panel-title">${icon('chat',17)} 大家的诉求 <span class="tag">${ui.state.demands.length} 条公开需求</span></div>
+  ${milk&&!ui.state.demands.length?'<p class="panel-sub">先写一条生活建议，再请奶蛙整理成公约。</p>':''}
+  ${ui.state.demands.map(d=>`<article class="demand-card" data-demand-id="${esc(d.id)}"><div class="demand-head">${avatar(person(d.member_id))}<strong>${esc(person(d.member_id).name)}</strong>${canManageDemand(d)?button('编辑','demand-edit','small secondary','',`data-id="${esc(d.id)}" aria-label="编辑诉求：${esc(d.text)}"`):''}</div><p>${esc(d.text)}</p></article>`).join('')}
+  <form id="demand-form" class="mt-5"><div class="field"><label for="demand-text">${esc(me().name)}，你希望怎样一起生活？</label><textarea id="demand-text" maxlength="1500" required placeholder="例如：晚上 11 点后，请戴耳机玩游戏。">${esc(ui.demand)}</textarea></div><div class="form-footer"><small class="fineprint">寝室内公开，请勿填写隐私。</small><button class="btn small" type="submit" ${ui.busy?'disabled':''}>${icon('plus',13)}提交诉求</button></div></form><div class="affairs-actions">${ui.state.demands.length?button('删除诉求','demands-delete','small secondary task-delete'):''}</div></section>
+  <div class="stack"><section class="card panel"><div class="panel-title">${icon('spark',17)} ${milk||p?'共同公约':'准备好，共建第一版公约'} ${p?`<span class="tag ${isActive?'green':'amber'}">${milk?'v'+p.version+' · ':''}${isActive?'生效中':p.status==='archived'?'历史版本':p.status==='revoked'?'已撤销':'待审核'}</span>`:''}</div>
   ${questions.length?`<div class="conflict"><strong>综合公约前需要补充</strong>${questions.map((q,i)=>{
     const d=ui.state.demands.find(d=>d.id===q.demand_id);
     if(!d)return '';
     return `<div class="mt-3"><p>${esc(q.question)}</p><p class="fineprint">${esc(person(d.member_id).name)} · ${esc(d.text)}</p>${canManageDemand(d)?button('补充诉求','demand-edit','small secondary','',`data-id="${esc(d.id)}" data-question-index="${i}"`):''}</div>`;
   }).join('')}<p class="mt-3">保存补充内容后，点击下方按钮重新综合。</p></div>`:''}
-  ${ui.state.proposals.length?`<div class="version-tabs">${ui.state.proposals.map(v=>`<button type="button" data-action="select-proposal" data-id="${v.id}" class="${p?.id===v.id?'selected':''}">v${v.version}${v.id===ui.state.active_id?' · 生效':''}</button>`).join('')}</div>`:''}
-  ${p?`<h3 class="proposal-title">${esc(p.title)}</h3>${p.conflicts.length?`<div class="conflict">待协商，暂不能确认：<br>${p.conflicts.map(esc).join('<br>')}</div>`:''}${p.clauses.map((c,i)=>`<div class="clause-block"><h3>${esc(c.title)}</h3><p>${esc(c.text)}</p><div class="clause-details">${c.kind!=='quiet'?'<small>共同文字约定 · 当前不根据设备状态自动执行</small>':''}${c.kind==='quiet'?`<small>${icon('moon',12)} 提醒适用时段：${esc(c.start)} — ${esc(c.end)}<br>${esc(scopeLabel(c))}</small>`:''}<small>${window.milkTheme?milkTheme.clauseSource(c):'来源：'+(c.sources.map(esc).join('、')||'人工补充，待审核')}</small></div></div>`).join('')}
-  ${window.milkTheme?milkTheme.reviewPanel(p,isLatest&&p.status==="draft"):`<div class="approval-list">${ui.state.members.map(m=>`<span class="approval ${p.approvals.includes(m.id)?'done':''}">${p.approvals.includes(m.id)?icon('check',12):icon('clock',12)}${esc(m.name)} · ${p.approvals.includes(m.id)?'已确认':'待审核'}</span>`).join('')}</div>` }<div class="form-footer">${button('修改为新版本','revise','secondary small','edit',`data-id="${p.id}" ${!isLatest?'disabled data-fixed-disabled="true"':''}`)}<button type="button" class="btn" data-action="approve" data-id="${p.id}" ${disabled?'disabled data-fixed-disabled="true"':''}>${icon('check',15)}${isActive?'已全员确认生效':p.approvals.includes(ui.member)?'你已确认此版本':'以'+esc(me().name)+'身份确认'}</button></div><p class="fineprint mt-3">修改后需全员重新确认。</p>`:empty('先提交公开诉求<br>再生成可审核的共同公约','users')}
-  <div class="mt-5">${button(modelBusy?'模型正在自动判断，稍候再生成':(p||questions.length?'重新综合需求生成草案':'综合需求，生成公约草案'),'generate','full-width ghost','spark',modelBusy?'disabled data-fixed-disabled="true"':'')}</div></section>
+  ${!milk&&ui.state.proposals.length?`<div class="version-tabs">${ui.state.proposals.map(v=>`<button type="button" data-action="select-proposal" data-id="${v.id}" class="${p?.id===v.id?'selected':''}">v${v.version}${v.id===ui.state.active_id?' · 生效':''}</button>`).join('')}</div>`:''}
+  ${p?`${milk?milk.agreementBody(p):`<h3 class="proposal-title">${esc(p.title)}</h3>${p.conflicts.length?`<div class="conflict">待协商，暂不能确认：<br>${p.conflicts.map(esc).join('<br>')}</div>`:''}${p.clauses.map((c,i)=>`<div class="clause-block"><h3>${esc(c.title)}</h3><p>${esc(c.text)}</p><div class="clause-details">${c.kind!=='quiet'?'<small>共同文字约定 · 当前不根据设备状态自动执行</small>':''}${c.kind==='quiet'?`<small>${icon('moon',12)} 提醒适用时段：${esc(c.start)} — ${esc(c.end)}<br>${esc(scopeLabel(c))}</small>`:''}<small>${window.milkTheme?milkTheme.clauseSource(c):'来源：'+(c.sources.map(esc).join('、')||'人工补充，待审核')}</small></div></div>`).join('')}`}
+  ${window.milkTheme?milkTheme.reviewPanel(p,isLatest&&p.status==="draft"):`<div class="approval-list">${ui.state.members.map(m=>`<span class="approval ${p.approvals.includes(m.id)?'done':''}">${p.approvals.includes(m.id)?icon('check',12):icon('clock',12)}${esc(m.name)} · ${p.approvals.includes(m.id)?'已确认':'待审核'}</span>`).join('')}</div>` }<div class="form-footer">${button('修改为新版本','revise','secondary small','edit',`data-id="${p.id}" ${!isLatest?'disabled data-fixed-disabled="true"':''}`)}<button type="button" class="btn" data-action="approve" data-id="${p.id}" ${disabled?'disabled data-fixed-disabled="true"':''}>${icon('check',15)}${isActive?'已全员确认生效':milk&&p.status!=='draft'?'此版本不可确认':milk&&p.conflicts.length?'需先解决分歧':p.approvals.includes(ui.member)?'你已确认此版本':'以'+esc(me().name)+'身份确认'}</button></div><p class="fineprint mt-3">修改后需全员重新确认。</p>`:milk?'<p class="panel-sub">'+(ui.state.demands.length?'生成草案后，所有人确认才会生效。':'提交诉求后，就能生成第一版草案。')+'</p>':empty('先提交公开诉求<br>再生成可审核的共同公约','users')}
+${milk?`<div class="draft-action">${button(p||questions.length?'重新生成草案':'生成公约草案','generate',p?'small secondary':'small','spark',modelBusy||!ui.state.demands.length?'disabled data-fixed-disabled="true"':'')}</div>`: `  <div class="mt-5">${button(modelBusy?'模型正在自动判断，稍候再生成':(p||questions.length?'重新综合需求生成草案':'综合需求，生成公约草案'),'generate','full-width ghost','spark',modelBusy?'disabled data-fixed-disabled="true"':'')}</div>` }</section>
 </div></div>`;
 }
 
-function affairsPage(){return heading('公共事务','公共事务清楚记录，计算交给程序。')+`<div class="two-col"><div class="stack"><section class="card panel"><div class="panel-title">${icon('tasks',17)}公共待办<span class="tag">${ui.state.tasks.filter(t=>!t.done).length} 项未完成</span></div><div class="affairs-actions">${button('新增任务','affairs-task-modal','small','plus','data-form="task-create-form"')}${ui.state.tasks.length?button('删除任务','tasks-delete','small secondary task-delete'):''}${button('任务设置','task-settings','small secondary','settings')}${button('任务互换','affairs-task-modal','small secondary','users','data-form="swap-form"')}</div>${taskSettingsSummary()}${ui.state.tasks.length?taskLines(true):empty('还没有公共待办，点击“新增任务”开始。','tasks')}</section>${affairsSwapRequests()}</div><section class="card panel"><div class="panel-title">${icon('wallet',17)}公共记账</div><form id="bill-form"><div class="field"><label for="bill-title">账单名称</label><input id="bill-title" maxlength="80" placeholder="例如：洗衣液与垃圾袋" required></div><div class="field"><label for="bill-amount">总金额（元）</label><input id="bill-amount" inputmode="decimal" pattern="[0-9]{1,6}([.][0-9]{1,2})?" placeholder="例如：39.90" required></div><div class="field"><label>参与分账成员</label><div class="check-row">${ui.state.members.map(m=>`<label><input name="bill-member" type="checkbox" value="${m.id}" checked> ${esc(m.name)}</label>`).join('')}</div></div><button class="btn small" type="submit">${icon('plus',13)}记一笔公共账单</button></form>${ui.state.bills.length?ui.state.bills.slice().reverse().map(b=>`<article class="bill"><div class="bill-head"><strong>${esc(b.title)}</strong><b>¥ ${(b.total_cents/100).toFixed(2)}</b></div><div class="bill-shares">${b.shares.map(s=>`<span>${esc(person(s.member_id).name)} · ¥ ${(s.cents/100).toFixed(2)}</span>`).join('')}</div>${b.shares.some(v=>v.member_id===ui.member)?button((b.settled||[]).includes(ui.member)?'本人已确认结清':'确认本人已结清','settle','small secondary','',`data-id="${b.id}"`):''}</article>`).join(''):empty('暂无账单','wallet')}</section></div>`;}
+function affairsPage(){return heading('公共事务','公共事务清楚记录，计算交给程序。')+`<div class="two-col"><div class="stack"><section class="card panel"><div class="panel-title">${icon('tasks',17)}公共待办<span class="tag">${ui.state.tasks.filter(t=>!t.done).length} 项未完成</span></div><div class="affairs-actions">${button('新增任务','affairs-task-modal','small','plus','data-form="task-create-form"')}${ui.state.tasks.length?button('删除任务','tasks-delete','small secondary task-delete'):''}${button('任务设置','task-settings','small secondary','settings')}${button('任务互换','affairs-task-modal','small secondary','users','data-form="swap-form"')}</div>${taskSettingsSummary()}${ui.state.tasks.length?taskLines(true):empty('还没有待办，点击「新增任务」开始。','tasks')}</section>${affairsSwapRequests()}</div><section class="card panel"><div class="panel-title">${icon('wallet',17)}公共记账</div><form id="bill-form"><div class="field"><label for="bill-title">账单名称</label><input id="bill-title" maxlength="80" placeholder="例如：洗衣液与垃圾袋" required></div><div class="field"><label for="bill-amount">总金额（元）</label><input id="bill-amount" inputmode="decimal" pattern="[0-9]{1,6}([.][0-9]{1,2})?" placeholder="例如：39.90" required></div><div class="field"><label>参与分账成员</label><div class="check-row">${ui.state.members.map(m=>`<label><input name="bill-member" type="checkbox" value="${m.id}" checked> ${esc(m.name)}</label>`).join('')}</div></div><button class="btn small" type="submit">${icon('plus',13)}记一笔公共账单</button></form>${ui.state.bills.length?ui.state.bills.slice().reverse().map(b=>`<article class="bill"><div class="bill-head"><strong>${esc(b.title)}</strong><b>¥ ${(b.total_cents/100).toFixed(2)}</b></div><div class="bill-shares">${b.shares.map(s=>`<span>${esc(person(s.member_id).name)} · ¥ ${(s.cents/100).toFixed(2)}</span>`).join('')}</div>${b.shares.some(v=>v.member_id===ui.member)?button((b.settled||[]).includes(ui.member)?'本人已确认结清':'确认本人已结清','settle','small secondary','',`data-id="${b.id}"`):''}</article>`).join(''):empty('暂无账单','wallet')}</section></div>`;}
 
-function privatePage(){return heading('私密沟通','先说说我的处境和需要，再整理成我可以对舍友说的话。')+`<div class="private-layout"><section class="card panel"><div class="panel-title">${icon('lock',17)}表达内容</div><p class="panel-sub">原始输入不保存；整理后可修改，再选择是否发送。</p><form id="private-form"><div class="field"><label for="private-text">发生了什么，对我有什么影响？</label><textarea id="private-text" maxlength="1500" required class="tall" placeholder="比如：晚上能听见唱歌，有点影响休息，但我怕直接说会尴尬…">${esc(ui.privateText)}</textarea></div><div class="field"><label for="private-recipient">想和谁说？（可选）</label><input id="private-recipient" maxlength="100" value="${esc(ui.privateRecipient)}" placeholder="比如：晚上会唱歌的舍友"></div><div class="field"><label for="private-request">希望对方怎样配合？（可选）</label><textarea id="private-request" maxlength="500" placeholder="比如：我准备睡觉时先不唱，其他时间可以一起商量">${esc(ui.privateRequest)}</textarea></div><div class="field"><label for="private-context">有什么顾虑？（可选）</label><input id="private-context" maxlength="500" value="${esc(ui.privateContext)}" placeholder="比如：关系不错，不想让对方觉得我在指责"></div><div class="field"><label for="private-style">希望怎样表达？</label><select id="private-style">${[['gentle','温和商量'],['friendly','轻松友好'],['direct','清晰直接']].map(([v,l])=>`<option value="${v}" ${ui.privateStyle===v?'selected':''}>${l}</option>`).join('')}</select></div><div class="form-footer"><small class="fineprint">${ui.state.mode==='demo'?'当前使用固定话术模板，非模型生成。':ui.state.mode==='external'?'内容会发送给所选外部服务商，本软件不存数据库。':'仅发送给宿主机本地 Ollama，不存数据库。'}</small><button type="submit" class="btn" ${ui.busy?'disabled':''}>${icon('spark',15)}帮我整理表达</button></div></form>${ui.privateReply?`<p class="fineprint">我可以这样对舍友说：</p><div class="reply">${esc(ui.privateReply)}</div><p class="fineprint mt-3">未发送内容刷新后清除。</p>${peerMessageForm()}`:''}</section></div>`;}
+function privatePage(){return heading('私密沟通','先说说我的处境和需要，再整理成我可以对舍友说的话。')+`<div class="private-layout"><section class="card panel"><div class="panel-title">${icon('lock',17)}表达内容</div><p class="panel-sub">原文不保存。整理后可编辑，确认后才发送。</p><form id="private-form"><div class="field"><label for="private-text">发生了什么，对我有什么影响？</label><textarea id="private-text" maxlength="1500" required class="tall" placeholder="比如：晚上能听见唱歌，有点影响休息，但我怕直接说会尴尬…">${esc(ui.privateText)}</textarea></div>${window.milkTheme?'<details class="more-info" id="expression-extra"><summary>补充对象、期望与顾虑（可选）</summary>':''}<div class="field"><label for="private-recipient">想和谁说？（可选）</label><input id="private-recipient" maxlength="100" value="${esc(ui.privateRecipient)}" placeholder="比如：晚上会唱歌的舍友"></div><div class="field"><label for="private-request">希望对方怎样配合？（可选）</label><textarea id="private-request" maxlength="500" placeholder="比如：我准备睡觉时先不唱，其他时间可以一起商量">${esc(ui.privateRequest)}</textarea></div><div class="field"><label for="private-context">有什么顾虑？（可选）</label><input id="private-context" maxlength="500" value="${esc(ui.privateContext)}" placeholder="比如：关系不错，不想让对方觉得我在指责"></div>${window.milkTheme?'</details>':''}<div class="field"><label for="private-style">希望怎样表达？</label><select id="private-style">${[['gentle','温和商量'],['friendly','轻松友好'],['direct','清晰直接']].map(([v,l])=>`<option value="${v}" ${ui.privateStyle===v?'selected':''}>${l}</option>`).join('')}</select></div><div class="form-footer"><small class="fineprint">${ui.state.mode==='demo'?'当前使用固定话术模板，非模型生成。':ui.state.mode==='external'?'内容会发送给所选外部服务商，本软件不存数据库。':'仅发送给宿主机本地 Ollama，不存数据库。'}</small><button type="submit" class="btn" ${ui.busy?'disabled':''}>${icon('spark',15)}帮我整理表达</button></div></form>${ui.privateReply?`<p class="fineprint">我可以这样对舍友说：</p><div class="reply">${esc(ui.privateReply)}</div><p class="fineprint mt-3">未发送内容刷新后清除。</p>${peerMessageForm()}`:''}</section></div>`;}
 
 function settingsPage(){if(window.milkTheme)return milkTheme.settings();return heading('演示与设置','看见判断依据，也保留自己的选择。')+`<details class="bench" open><summary class="bench-summary">${icon('settings',17)}测试与演示台</summary><div class="bench-body">
 
@@ -368,7 +382,11 @@ function openModal(content){const modal=document.getElementById('modal');modal.i
 function closeModal(){document.getElementById('modal').close();}
 function manualModal(){const m=me().manual;openModal(`<div class="modal-header"><h2>我的状态</h2><button class="close" data-action="close-modal" aria-label="关闭">×</button></div><p class="panel-sub">纠正模型推断，或补充正在做的事情。仅更新当前成员的状态。</p><form id="manual-form"><div class="field"><label for="manual-status">本人状态</label><select id="manual-status">${[['active','我还在活动 / 还没休息'],['resting','我正在休息'],['unknown','暂不确定'],['clear','清除人工状态，恢复设备判断']].map(([v,l])=>`<option value="${v}" ${m?.status===v?'selected':''}>${l}</option>`).join('')}</select></div><div class="field"><label for="manual-activity">具体活动（选填）</label><input id="manual-activity" maxlength="50" placeholder="例如：戴耳机学习" value="${esc(m?.activity||'')}"></div><p class="fineprint">Demo 设置有效期为 30 分钟，按实际经过时间计算，不随模拟时钟跳变。</p><div class="modal-footer"><button class="btn secondary" type="button" data-action="close-modal">取消</button><button class="btn" type="submit">确认我的状态</button></div></form>`);}
 const weekdayNames=['周一','周二','周三','周四','周五','周六','周日'];
-function scopeLabel(c){const scope=c.execution_scope;if(scope?.issue)return '仅文字约定，不自动提醒：'+scope.issue;const days=scope?.weekdays||c.weekdays||[0,1,2,3,4,5,6];const ids=scope?.member_ids||c.member_ids||[];return '适用：'+days.map(d=>weekdayNames[d]).join('、')+'；'+(ids.length?ids.map(id=>person(id)?.name||id).join('、'):'全体成员')+'；'+(c.starts_on||'不限开始日期')+' 至 '+(c.ends_on||'不限结束日期')+'（跨夜按起始日）';}
+function scopeLabel(c){const scope=c.execution_scope;if(scope?.issue)return '仅文字约定，不自动提醒：'+scope.issue;const days=scope?.weekdays||c.weekdays||[0,1,2,3,4,5,6];const ids=scope?.member_ids||c.member_ids||[];if(window.milkTheme){
+    const who=ids.length&&ids.length!==ui.state.members.length?ids.map(id=>person(id)?.name||id).join('、'):'全体成员';
+    return [days.length===7?'每天':days.map(d=>weekdayNames[d]).join('、'),who,c.starts_on&&'从 '+c.starts_on+' 起',c.ends_on&&'至 '+c.ends_on,c.start>c.end&&days.length!==7&&'跨夜按起始日'].filter(Boolean).join(' · ');
+  }
+  return '适用：'+days.map(d=>weekdayNames[d]).join('、')+'；'+(ids.length?ids.map(id=>person(id)?.name||id).join('、'):'全体成员')+'；'+(c.starts_on||'不限开始日期')+' 至 '+(c.ends_on||'不限结束日期')+'（跨夜按起始日）';}
 function scopeFields(c){return `<div class="field"><label>适用星期（跨夜按开始日）</label><div class="check-inline">${weekdayNames.map((name,d)=>`<label><input class="clause-weekday" type="checkbox" value="${d}" ${(c.weekdays||[0,1,2,3,4,5,6]).includes(d)?'checked':''}>${name}</label>`).join('')}</div></div><div class="field"><label>适用成员</label><div class="check-inline">${ui.state.members.map(m=>`<label><input class="clause-member" type="checkbox" value="${m.id}" ${!c.member_ids?.length||c.member_ids.includes(m.id)?'checked':''}>${esc(m.name)}</label>`).join('')}</div></div><div class="inline-fields"><div class="field"><label>开始日期（可空）</label><input class="clause-from" type="date" value="${esc(c.starts_on||'')}"></div><div class="field"><label>结束日期（可空）</label><input class="clause-until" type="date" value="${esc(c.ends_on||'')}"></div></div><div class="field"><label>提醒执行方式</label><select class="clause-automation"><option value="automatic" ${c.automation!=='manual'?'selected':''}>按适用范围自动提醒</option><option value="manual" ${c.automation==='manual'?'selected':''}>仅文字约定，不自动提醒</option></select></div><div class="field"><label>需人工确认的其它例外（每行一条；填写后不自动提醒）</label><textarea class="clause-exceptions">${esc((c.exceptions||[]).join('\n'))}</textarea></div>`;}
 function reviseModal(id){
  const p=ui.state.proposals.find(p=>p.id===id);
@@ -396,10 +414,32 @@ document.addEventListener('click',async event=>{
     const {date,time}=ui.state.clock;
     return act(()=>api('/clock','PUT',{date,time,mode:'real'}),'已切换到北京时间');
   }
+  if(action==='home-ledger'){
+    go('affairs');
+    document.querySelector('#bill-form')?.closest('.panel')?.scrollIntoView();
+    return;
+  }
+  if(action==='home-bill'){
+    const bill=ui.state.bills.at(-1);
+    if(bill)openModal(`<div class="modal-header"><h2>${esc(bill.title)} · ¥${(bill.total_cents/100).toFixed(2)}</h2><button class="close" data-action="close-modal">×</button></div>${bill.shares.map(s=>`<p>${esc(person(s.member_id).name)} · ¥${(s.cents/100).toFixed(2)} ${bill.settled?.includes(s.member_id)?'已结清':'待结清'}</p>`).join('')}`);
+    return;
+  }
+  if(action==='visit-room'||(action==='nav'&&b.dataset.page==='private'&&window.milkTheme&&window.qt&&window.QWebChannel&&window.soulbandCompanion&&ui.state.identity?.local_demo)){
+    const owner=ui.member, text=ui.page==='overview'?ui.homeDraft||'':'';
+    return new QWebChannel(qt.webChannelTransport,channel=>{
+      if(owner!==ui.member)return;
+      const mode=channel.objects.memberMode;
+      if(!mode?.visit_frog)return go('private');
+      go('room');
+      window.scrollTo({top:0,behavior:'instant'});
+      mode.visit_frog(text,ok=>{if(ok)ui.homeDraft='';else if(ui.page==='room')go('private')});
+    });
+  }
   if(action==='nav'){
     if(b.dataset.page==='settings')ui.settingsSection='personal';
     return go(b.dataset.page);
   }
+  if(action==='to-agreement'&&ui.page==='overview'&&window.milkTheme)ui.proposal=null;
   if(action.startsWith('to-'))return go(action.slice(3));
   if(action==='inbox'){ui.inbox=true;render();return;}
   if(action==='close-modal')return closeModal();
@@ -416,8 +456,8 @@ document.addEventListener('click',async event=>{
   if(action==='simulate-pc')return act(()=>api('/devices/'+ui.member+'/pc','PUT',{signal:'unknown'}),'当前身份的电脑已切回模拟，请在概览页选择信号。');
   if(action==='revise')return reviseModal(b.dataset.id);
   if(action==='select-proposal'){ui.proposal=b.dataset.id;render();return;}
-  if(action==='generate')return act(async()=>{const result=await api('/proposals/generate','POST');if(result.id)ui.proposal=result.id;return result;},result=>result.status==='clarification_required'?'请查看公约页中的问题，补充后再综合。':'草案已生成，请逐条核对并分别审核。','正在请求模型综合大家的诉求，必要时会自动重试。');
-  if(action==='approve')return act(()=>api('/proposals/'+b.dataset.id+'/approve','POST'),'已确认此版本；全员确认后才会生效。');
+  if(action==='generate')return act(async()=>{const result=await api('/proposals/generate','POST');if(result.id)ui.proposal=result.id;return result;},result=>result.status==='clarification_required'?'请查看公约页中的问题，补充后再综合。':'草案已生成，请逐条核对后确认。','正在整理大家的诉求…');
+  if(action==='approve')return act(()=>api('/proposals/'+b.dataset.id+'/approve','POST'),()=>ui.state.active_id===b.dataset.id?'全员已确认，公约已生效。':'已确认，等待其他室友。');
   if(action==='analyze')return act(()=>api('/analyze','POST'),'判断已完成。请查看状态、依据和提醒收件箱。','正在请求模型判断寝室状态，最多约两分钟；请不要重复点击。');
   if(action==='toggle-task')return act(()=>api('/tasks/'+b.dataset.id+'/toggle','POST'),'任务状态已同步。');
   if(action==='read')return act(()=>api('/reminders/'+b.dataset.id+'/read','POST'),'已标记为已读。');
@@ -429,7 +469,7 @@ function selectDemoMember(member){
     new QWebChannel(qt.webChannelTransport, channel=>channel.objects.memberMode?.changing_identity?.());
   }
   ui.member=member;localStorage.setItem('soulband-member',member);seenNotifications.clear();
-  Object.assign(ui,{demand:'',privateText:'',privateReply:'',privateRecipient:'',privateRequest:'',privateContext:'',
+  Object.assign(ui,{homeDraft:'',demand:'',privateText:'',privateReply:'',privateRecipient:'',privateRequest:'',privateContext:'',
     messageDraft:null,messageRecipients:null,messageAnonymous:false,messageSent:false,pendingMessage:null,messageKey:null,
     assistantReply:'',confirmTask:null,need:null,opinion:null,accessCode:null});
 }
@@ -468,10 +508,21 @@ document.addEventListener('keydown',event=>{
   }
 });
 document.addEventListener('pointerdown',event=>{if(!event.target.closest?.('.signal-picker'))closeSignalMenus();});
-document.addEventListener('input',event=>{if(event.target.id==='demand-text')ui.demand=event.target.value;if(event.target.id==='private-text')ui.privateText=event.target.value;for(const [id,key] of [['private-recipient','privateRecipient'],['private-request','privateRequest'],['private-context','privateContext']])if(event.target.id===id)ui[key]=event.target.value;});
+document.addEventListener('input',event=>{if(event.target.id==='home-draft')ui.homeDraft=event.target.value;if(event.target.id==='demand-text')ui.demand=event.target.value;if(event.target.id==='private-text')ui.privateText=event.target.value;for(const [id,key] of [['private-recipient','privateRecipient'],['private-request','privateRequest'],['private-context','privateContext']])if(event.target.id===id)ui[key]=event.target.value;});
 document.addEventListener('submit',async event=>{
   const form=event.target;event.preventDefault();if(ui.busy)return;
   const value=id=>document.getElementById(id).value;
+  if(form.id==='home-talk'){
+    ui.homeDraft=value('home-draft');
+    if(window.qt&&window.QWebChannel&&window.soulbandCompanion&&ui.state.identity?.local_demo){
+      document.querySelector('.nav [data-page="private"]').click();
+    }else{
+      if(ui.homeDraft)ui.privateText=ui.homeDraft;
+      ui.homeDraft='';
+      go('private');
+    }
+    return;
+  }
   if(form.id==='demand-form')return act(async()=>{const r=await api('/demands','POST',{text:value('demand-text')});ui.demand='';return r;},'公开诉求已提交，重新生成草案后可纳入审核。');
   if(form.id==='bill-form'){const payload={title:value('bill-title'),amount:value('bill-amount'),participants:[...form.querySelectorAll('[name="bill-member"]:checked')].map(v=>v.value)};return act(()=>api('/bills','POST',payload),'账单已记录，分摊合计与总额一致。');}
   if(form.id==='clock-form'){const payload={date:value('clock-date'),time:value('clock-time'),mode:value('clock-mode')};return act(()=>api('/clock','PUT',payload),'业务时钟已更新，不会修改操作系统时间。');}
@@ -516,8 +567,12 @@ async function bootstrapSeat(){
 document.addEventListener('DOMContentLoaded',async()=>{
   if(window.milkTheme){
     pages.settings[0]='设置';
+    pages.private[0]='奶蛙';
+    pages.agreement[0]='寝室公约';
+    pages.affairs[0]='共同生活';
+    pages.overview[0]='我们的寝室';
     pages.workflows[0]='寝室协商';
-    navGroups.splice(0,navGroups.length,['寝室',['overview','agreement','affairs','workflows','private','connection','settings']]);
+    navGroups.splice(0,navGroups.length,['寝室',['overview','private','agreement','affairs','settings']]);
   }
   try{
     await bootstrapSeat();
@@ -548,4 +603,4 @@ document.addEventListener('click',event=>{
 });
 
 function clockPanel(){return `<section class="card panel"><div class="panel-title">${icon('clock',17)}业务时钟</div><p class="panel-sub">实际模式按上海时区运行；模拟模式使用下方日期时间。均不修改电脑时间。</p><form id="clock-form"><div class="field"><label for="clock-mode">时钟来源</label><select id="clock-mode"><option value="simulation" ${ui.state.clock.mode!=='real'?'selected':''}>模拟时间 · 手动设置</option><option value="real" ${ui.state.clock.mode==='real'?'selected':''}>实际时间 · Asia/Shanghai</option></select></div><div class="inline-fields"><div class="field"><label for="clock-date">模拟日期</label><input id="clock-date" type="date" value="${esc(ui.state.clock.date)}" required></div><div class="field"><label for="clock-time">模拟时间</label><input id="clock-time" type="time" value="${esc(ui.state.clock.time)}" required></div></div><button class="btn small" type="submit">应用时钟设置</button></form></section>`;}
-function notificationPanel(){return `<section class="card panel"><div class="panel-title">${icon('bell',17)}${esc(me().name)}的通知偏好</div><div class="radio-group">${[['active','优先活动设备'],['all','两端均提示'],['pc','主要通知电脑'],['phone','主要通知手机']].map(([id,label])=>`<button data-action="notify-preference" data-value="${id}" class="${me().notify===id?'selected':''}">${label}</button>`).join('')}</div></section>`;}
+function notificationPanel(){return `<section class="card panel"><div class="panel-title">${icon('bell',17)}${window.milkTheme?'提醒接收方式':esc(me().name)+'的通知偏好'}</div><div class="radio-group">${[['active','优先活动设备'],['all','两端均提示'],['pc','主要通知电脑'],['phone','主要通知手机']].map(([id,label])=>`<button data-action="notify-preference" aria-pressed="${me().notify===id}" data-value="${id}" class="${me().notify===id?'selected':''}">${label}</button>`).join('')}</div></section>`;}

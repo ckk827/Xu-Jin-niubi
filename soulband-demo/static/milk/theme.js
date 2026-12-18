@@ -10,58 +10,58 @@ window.milkTheme = (() => {
     if (/垃圾|废品/.test(title)) return art('trash');
     return '';
   }
-  function shortcut(key,label,note,action) {
-    return `<button class="milk-short" data-action="${action}">${art(key)}<span><b>${label}</b><small>${esc(note)}</small></span>${icon('chevron',15)}</button>`;
-  }
   function overview() {
-    const {members,tasks}=ui.state;
-    const current=active(), draft=latest(), proposal=draft?.status==='draft'?draft:current;
-    const quiet=current?.clauses.find(c=>c.kind==='quiet'&&c.start&&c.end);
+    const {members,clock,bills}=ui.state;
+    const date=new Date(clock.date+'T12:00:00');
+    const hour=Number(clock.time.split(':')[0]);
+    const greeting=hour<6?'夜深了':hour<12?'早上好':hour<14?'中午好':hour<18?'下午好':'晚上好';
+    const tasks=ui.state.tasks.filter(t=>['今天',clock.date].includes(t.due));
+    const mine=tasks.find(t=>!t.done&&t.owner===ui.member);
     const done=tasks.filter(t=>t.done).length;
-    const approvalText=(p,people)=>`已有 ${p.approvals.length} / ${people.length} 人确认，全部确认后生效。`;
-    const pending=draft?.status==='draft' && draft.id!==current?.id;
-    const title=pending?'一起确认公约吧':quiet ? `${esc(quiet.start)} 起，轻声一点` :
-      current?'看看大家的约定':'一起定下寝室公约';
-    const note=pending?approvalText(draft,members):quiet ? `安静时段至${quiet.end<quiet.start?'次日':''} ${esc(quiet.end)} · 适用范围见公约` :
-      current?`已有 ${current.clauses.length} 条共同约定`:'从每个人的生活习惯说起。';
-    const approval=proposal ? `${proposal.approvals.length}/${members.length} 人已确认 · ${proposal.id===current?.id?'已生效':'待审核'}`:'待共建';
-    return heading('寝室概览')+`
-      <div class="milk-grid">
-        <section class="milk-hero">${art('quiet')}<b>${pending?'公约草案':quiet?'公约 · 安静时间':'我们的寝室'}</b>
-          <h2>${title}</h2><p>${note}</p>
-          <div class="hero-actions">${button(pending?'审核公约':current?'查看公约':'开始共建公约','to-agreement')}
-          ${ui.state.identity?.local_demo?button('邀请室友','to-connection','secondary'):''}</div>
-        </section>
-        <div class="milk-links">${shortcut('agreement','共同公约',approval,'to-agreement')}
-          ${shortcut('message','私密沟通','把想说的话先写下来','to-private')}</div>
-      </div>
-      <div class="milk-grid">
-        <div class="milk-stack"><section class="panel milk-tasks"><div class="panel-title">公共待办
-          ${tasks.length?`<button class="text-button" data-action="to-affairs">${done}/${tasks.length} 已完成 ${icon('chevron',13)}</button>`:''}</div>
-          ${tasks.length?`<progress value="${done}" max="${tasks.length}" aria-label="待办完成进度"></progress>${taskLines()}`:empty('还没有公共待办','tasks')}
-          ${button('管理公共事务','to-affairs','secondary small','arrow')}
-        </section>
-      <section class="panel"><div class="panel-title">寝室动态<button class="text-button" data-action="settings-section" data-section="activity">全部动态 ${icon('chevron',13)}</button></div>${events(3)}</section>
-        </div><section class="panel milk-people"><div class="panel-title">伙伴此刻${button('纠正我的状态','manual','small ghost','edit')}</div>
-          ${members.map(memberCard).join('')}
-          <div class="member-footer">${hostSensingButton()}</div>
-        </section>
-      </div>
-      <div class="milk-bottom">${shortcut('reminder','我的提醒','查看收件箱','inbox')}
-        ${shortcut('expenses','费用分摊','公共记账','to-affairs')}
-        ${shortcut('connect','设备联机','管理寝室设备','to-connection')}</div>
-
-      `;
+    const proposal=latest()?.status==='draft'?latest():active();
+    const pending=proposal?.status==='draft';
+    const review=pending&&!proposal.approvals.includes(ui.member);
+    const quiet=proposal?.clauses.find(c=>c.kind==='quiet'&&c.start&&c.end);
+    const bill=bills.at(-1),share=bill?.shares.find(s=>s.member_id===ui.member);
+    const hint=mine?'今天别忘了'+esc(mine.title)+'。':'今天没有需要你完成的任务。';
+    const native=window.qt&&window.QWebChannel&&window.soulbandCompanion&&ui.state.identity?.local_demo;
+    const card=(title,body,link='')=>`<section class="panel"><div class="home-title"><h2>${title}</h2>${link}</div>${body}</section>`;
+    const link=(title,action)=>button(title,action,'small ghost');
+    const people=members.map(m=>{
+      const state=ui.state.analysis?.states.find(s=>s.member_id===m.id);
+      const manual=m.manual?.expires>Date.now()/1000?m.manual:null;
+      const labels={active:'有活动',resting:'可能休息',unknown:'状态未知'};
+      return `<div class="home-person">${avatar(m)}<div><b>${esc(m.name)}</b><small>${esc(manual?.activity||labels[manual?.status||state?.status]||'等待判断')}</small></div></div>`;
+    }).join('');
+    const agreement=`<div class="home-line">${art(quiet?'quiet':'agreement')}<div><b>${quiet?'安静时间 · '+esc(quiet.start)+' — '+esc(quiet.end):esc(proposal?.title||'一起定下寝室公约')}</b><small>${proposal?proposal.approvals.length+' / '+members.length+' 已确认':'从大家的诉求开始'}</small></div>${button(review?'去确认':proposal?'查看':'去共建','to-agreement','small')}</div>`;
+    const ledger=bill?`<div class="home-line">${art('expenses')}<div><b>${esc(bill.title)}　¥${(bill.total_cents/100).toFixed(2)}</b><small>${bill.shares.length} 人分摊${share?' · 我的份额 ¥'+(share.cents/100).toFixed(2):''}</small></div>${link('明细','home-bill')}</div>`:'<p class="fineprint">暂无公共账单</p>';
+    return `<div class="home-head"><h1>我们的寝室</h1><small>周${'日一二三四五六'[date.getDay()]}　·　${date.getMonth()+1} 月 ${date.getDate()} 日</small></div>
+      <section class="room-banner"><svg viewBox="0 0 620 220" aria-hidden="true"><circle cx="408" cy="134" r="108" fill="#427b60"/><circle cx="408" cy="134" r="91" fill="#649875"/><path fill="#37745d" d="M0 220Q120 112 278 161T620 91V220"/><path fill="#609175" d="M141 220Q234 151 364 188T620 145V220"/><path fill="#83aa77" d="M213 220Q362 174 620 212V220"/><g fill="#ffe590"><path id="star" d="M0 -10Q1 0 9 0Q1 1 0 10Q-1 1 -9 0Q-1 -1 0 -10" transform="translate(277 65)"/><use href="#star" x="261" y="18"/><use href="#star" x="-45" y="56"/><circle cx="566" cy="36" r="3"/><circle cx="309" cy="107" r="3"/></g><g fill="#bdd3ab"><path d="M557 220q-44-45-22-45t22 45q3-69 28-62t-28 62"/><path d="M244 220q-49-31-31-36t31 36q3-54 18-43t-18 43"/></g></svg><img class="frog" alt="奶蛙" src="/static/milk/frog.png">
+        <h2>${greeting}，${esc(me().name)}。</h2>
+        <p>${hint}${review?'有一份草案等你看。':''}</p>
+        <form id="home-talk"><input id="home-draft" autocomplete="off" aria-label="和奶蛙聊聊" maxlength="1000" placeholder="问问奶蛙，或者说说今天的事…" value="${esc(ui.homeDraft||'')}"><button>${native?'和奶蛙聊聊':'整理表达'} ↗</button></form>
+      </section>
+      <div class="milk-grid home-grid">
+        <div class="milk-stack">
+          ${card('今日待办 <small>'+done+' / '+tasks.length+' 完成</small>',tasks.length?taskLines(false,tasks):'<p class="fineprint">今天没有待办</p>',link('共同生活 →','to-affairs'))}
+          ${card('寝室动态',events(2),'<button class="text-button" data-action="settings-section" data-section="activity">全部动态</button>')}
+        </div>
+        <div class="milk-stack">
+          ${card(review?'等你确认':pending?'等待室友确认':proposal?'已生效的公约':'寝室公约',agreement)}
+          ${card('室友此刻','<div class="home-people">'+people+'</div>',link('我的状态','manual'))}
+          ${card('公共账本',ledger,link('全部账单','home-ledger'))}
+        </div>
+      </div>`;
   }
-  return {overview,task,account,settings,welcome,reviewPanel,clauseSource};
+  return {overview,agreementBody,task,account,settings,welcome,reviewPanel,clauseSource};
 })();
 
 function account(current,unread){
   const state=ui.state;
   const simulated=state.clock.mode!=='real';
   return `<div class="top-actions">
-    ${state.mode==='demo'?modeTag():''}
-    ${simulated?`<button class="clock-alert" data-action="settings-section" data-section="advanced">模拟时间 · ${esc(state.clock.date)} ${esc(state.clock.time)}</button>`:''}
+    ${state.mode==='demo'?modeTag():!simulated?'<small>我们的寝室</small>':''}
+    ${simulated?`<button class="clock-alert" data-action="settings-section" data-section="advanced">模拟时间<span> · ${esc(state.clock.date)}</span> ${esc(state.clock.time)}</button>`:''}
     <button class="inbox-button" data-action="inbox" aria-label="我的提醒" title="我的提醒">${icon('bell',20)}${unread?`<span class="count">${unread}</span>`:''}</button>
     <button class="identity" data-action="settings-section" data-section="personal" title="个人设置">${avatar(current)}<b>${esc(current.name)}</b>${state.identity?.seat?' · 演示座位':''}</button>
   </div>`;
@@ -78,6 +78,25 @@ function welcome(){
       ${window.qt?button('粘贴邀请并加入','connection-join','secondary'):button('设备联机','to-connection','secondary')}</section>
     </div>${ui.error?`<p role="alert">${esc(ui.error)}</p>`:''}
   </main>`;
+}
+
+function agreementBody(p){
+  const versions=ui.state.proposals;
+  const tabs=versions.length>1?`<details class="more-info" id="agreement-history"><summary>切换版本（共 ${versions.length} 版）</summary>
+    <div class="version-tabs">${versions.slice().reverse().map(v=>`<button type="button" data-action="select-proposal" data-id="${esc(v.id)}" class="${p.id===v.id?'selected':''}">v${v.version}${v.id===ui.state.active_id?' · 生效':v.status==='draft'?' · 草案':''}</button>`).join('')}</div></details>`:'';
+  const issues=p.conflicts.length?`<div class="conflict">请先协商以下分歧，再确认公约<br>${p.conflicts.map(esc).join('<br>')}</div>`:'';
+  const clauses=p.clauses.map((c,i)=>{
+    const titled=c.title&&c.title!==c.text&&!['成员诉求','成员诉求 · 待审核','共同约定','文字约定'].includes(c.title);
+    const quiet=c.kind==='quiet';
+    const reminder=quiet&&!c.execution_scope?.issue&&c.automation!=='manual';
+    const body=ui.state.mode==='demo'&&quiet?c.text.replace('以下原始时间诉求及范围需一并审核：','原始诉求：'):c.text;
+    return `<li><div>${titled?`<strong>${esc(c.title)}</strong>`:''}<p>${esc(body)}</p>
+      ${quiet?`<small>${reminder?'提醒时段':'约定时段'} ${esc(c.start)} — ${esc(c.end)} · ${esc(scopeLabel(c))}</small>`:''}</div></li>`;
+  }).join('');
+  const title=p.title&&!['我们的宿舍共同公约','我们的寝室共同公约','共同公约','寝室公约'].includes(p.title)?`<h3>${esc(p.title)}</h3>`:'';
+  return `${tabs}${issues}${title}<ol class="compact-clauses">${clauses}</ol>
+    <details class="more-info" id="sources-${esc(p.id)}"><summary>条款来源与提醒方式</summary>
+    ${p.clauses.map((c,i)=>`<p>${i+1}. ${clauseSource(c)} · ${c.kind==='quiet'&&!c.execution_scope?.issue&&c.automation!=='manual'?'公约生效后按条件提醒':'文字约定，不自动提醒'}</p>`).join('')}</details>`;
 }
 
 function reviewPanel(p, canSwitch){
@@ -101,19 +120,38 @@ function clauseSource(clause){
   return names.length?'来自 '+[...new Set(names)].map(esc).join('、')+' 的诉求':sources.length?'来自历史诉求':'人工补充';
 }
 
+function memberSettings(s){
+  if(!s.identity?.local_demo)return '';
+  const limit=s.room_limits.max;
+  const reason=s.members.length>=limit?'寝室人数已达上限。':s.active_id?'添加成员前，请先在「寝室公约 → 调整与协商」中由全员同意撤销公约。':'';
+  return `<section class="panel"><div class="panel-title">寝室成员<span class="tag">${s.members.length} / ${limit} 人</span></div>
+    <div class="resident-list">${s.members.map(m=>`<span>${avatar(m)}${esc(m.name)}</span>`).join('')}</div>
+    ${reason?`<p class="fineprint">${reason}</p>`:`${s.proposals.some(p=>p.status==='draft')?'<p class="fineprint">添加成员会归档当前草案，之后需重新生成。</p>':''}${memberForm()}`}</section>`;
+}
+
 function settings(){
   const s=ui.state,host=s.identity?.local_demo;
-  const sections={personal:'个人与通知',sensors:'设备采集',models:'模型与存储',activity:'寝室动态',advanced:'高级设置'};
-  const id=ui.settingsSection||'personal';
-  const tabs=Object.entries(sections).map(([key,name])=>key==='models'?
-    button(name,'to-models','secondary small'):
-    `<button data-action="settings-section" data-section="${key}" aria-pressed="${id===key}">${name}</button>`).join('');
+  const id=ui.page==='settings'?ui.settingsSection||'personal':ui.page;
+  if(id==='activity')return heading('寝室动态','',button('返回寝室','to-overview','secondary small'))+
+    `<section class="panel">${events(30)}</section>`;
+  const groups=[
+    ['我的设置',[['personal','个人与通知','bell'],['sensors','设备采集','pc']]],
+    ['寝室管理',[['connection','成员与联机','users'],['models','模型与存储','spark'],['advanced','高级设置','settings']]]
+  ];
+  const tabs=groups.map(([group,items])=>`<div><span>${group}</span>${items.map(([key,label,glyph])=>{
+    const target=['connection','models'].includes(key)?`data-action="to-${key}"`:`data-action="settings-section" data-section="${key}"`;
+    return `<button type="button" ${target} ${key===id?'aria-current="page"':''}>${icon(glyph,18)}${label}</button>`;
+  }).join('')}</div>`).join('');
   const views={
-    personal:()=>`<div class="settings-grid">${profilePanel()}<div class="stack">${notificationPanel()}
-      <section class="panel"><div class="panel-title">${icon('users',17)}我的状态</div>
-      <p class="panel-sub">手动设置保留 30 分钟，随时可以清除。</p>${button('更新我的状态','manual','secondary','edit')}</section></div></div>`,
-    sensors:()=>sensingPanel(),
-    activity:()=>`<section class="panel"><div class="panel-title">最近动态</div>${events(30)}</section>`,
+    personal:()=>`<section class="panel personal-card">
+      <div class="profile-heading">${avatar(me())}<h2>个人资料</h2></div>
+      ${nicknameForm()}
+      ${host?'':button('退出当前设备登录','logout','secondary small')}</section>${notificationPanel()}`,
+    sensors:()=>`<section class="panel"><div class="panel-title">参与状态判断的设备</div>
+      <p class="panel-sub">只使用勾选设备的状态。没有数据时显示未知。</p>${participationForm()}</section>`+
+      sensingPanel()+`<section class="panel milk-people"><div class="panel-title">成员设备 ${hostSensingButton()}</div>${s.members.map(memberCard).join('')}</section>`,
+    connection:()=>connectionPage(true,memberSettings(s)),
+    models:()=>'<div class="settings-caption">模型与存储</div>'+modelPanel(),
     advanced:()=>`<div class="settings-grid">
       <section class="panel"><div class="panel-title">寝室时间</div>
         ${s.clock.mode==='real'?'<p>使用北京时间，值日和提醒会按实际时间运行。</p>':
@@ -132,5 +170,7 @@ function settings(){
         ${s.analysis?`<p>${esc(s.analysis.source)} · ${esc(s.analysis.elapsed)} 秒</p><p>${esc(s.analysis.summary)}</p><p>${esc(s.analysis.blocked.join('；'))}</p>`:''}
       </section></div>`
   };
-  return heading('设置')+`<nav class="preferences" aria-label="设置分类">${tabs}</nav>`+(views[id]||views.personal)();
+  return heading('设置')+`<div class="settings-layout">
+    <nav class="settings-menu" aria-label="设置分类">${tabs}</nav>
+    <div class="settings-body">${(views[id]||views.personal)()}</div></div>`;
 }

@@ -16,6 +16,16 @@ class MemberMode(QObject):
         if self.companion and not self.member:
             self.companion.sync(None, None)
 
+    @Slot(str, result=bool)
+    def visit_frog(self, draft=""):
+        if not self.companion or self.member or self.host_view.url().toString().rstrip('/') != self.base.rstrip('/'):
+            return False
+        self.companion.open_chat(in_room=True)
+        chat = self.companion.chat
+        if draft and not chat.entry.isReadOnly():
+            chat.entry.setText(draft[:1000])
+        return True
+
     @Slot(result=str)
     def open(self):
         if self.member:

@@ -54,8 +54,16 @@ assert pet.x()<x and pet.seat==0
 def choose(label):
     menu=app.activePopupWidget()
     if menu:
-        action=next(a for a in menu.actions() if a.text()==label)
-        QTest.mouseClick(menu,Qt.LeftButton,pos=menu.actionGeometry(action).center())
+        def press(title):
+            item = next(i for i in menu.items if i.accessibleName() == title)
+            QTest.mouseClick(item, Qt.LeftButton, pos=item.rect().center())
+        if label.startswith("退出"):
+            assert menu.page == 'play'
+            press("返回")
+            press("奶蛙偏好")
+        if label == "坐下":
+            press("陪我玩")
+        press(label)
 
 QTimer.singleShot(120,lambda:choose('坐下'))
 QTest.mouseClick(pet,Qt.RightButton,pos=pet.rect().center())

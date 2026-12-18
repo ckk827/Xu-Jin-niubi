@@ -4,8 +4,8 @@ function canManageSetting(s){return ui.state.identity?.local_demo||s.created_by=
 function tasksDeleteModal(){
   taskDialog('删除任务',`<form id="batch-delete-form"><label class="check-inline"><input id="task-delete-all" type="checkbox">全选可删除任务</label><div class="batch-task-list">${ui.state.tasks.map(t=>`<label class="batch-task-choice"><input name="delete-task" type="checkbox" value="${esc(t.id)}" ${canManageTask(t)?'':'disabled'}><span><strong>${esc(t.title)}</strong><small>${esc(t.due)} · ${esc(person(t.owner).name)}</small></span></label>`).join('')}</div><div class="modal-footer"><button class="btn secondary" type="button" data-action="close-modal">取消</button><button class="btn task-delete" type="submit">删除所选任务</button></div></form>`);
 }
-function taskLines(editable=false){
-  return ui.state.tasks.map(t=>{
+function taskLines(editable=false,tasks=ui.state.tasks){
+  return tasks.map(t=>{
     const m=person(t.owner),manage=editable&&canManageTask(t);
     return `<div class="task-line" data-task-id="${esc(t.id)}"><button class="check ${t.done?'done':''}" data-action="toggle-task" data-id="${esc(t.id)}" aria-label="${t.done?'取消完成':'完成'}${esc(t.title)}" ${!ui.state.identity?.local_demo&&t.owner!==ui.member?'disabled data-fixed-disabled="true"':''}>${t.done?icon('check',12):''}</button>${window.milkTheme?.task(t.title) || ''}<div class="task-info ${t.done?'completed':''}"><strong>${esc(t.title)}</strong><small>${esc(t.due)} · ${esc(m.name)}负责</small>${editable&&t.standard?`<small>${esc(t.standard)}</small>`:''}</div>${avatar(m,'task-avatar')}${manage?`<div class="task-controls"><button class="text-button" data-action="task-edit" data-id="${esc(t.id)}" aria-label="编辑任务：${esc(t.title)}">编辑</button></div>`:''}</div>`;
   }).join('');
@@ -13,7 +13,8 @@ function taskLines(editable=false){
 function taskSettingsSummary(){
   const settings=ui.state.task_settings||[];
   if(!settings.length)return '';
-  return `<div class="task-schedule-list">${settings.map(s=>`<div class="task-schedule-row"><div><strong>${esc(s.title)}</strong><small>${s.mode==='daily'?(s.enabled?'每日 08:00 自动添加当天任务':'每日循环已暂停'):`按天数排班 · ${s.days} 天`} · ${s.members.map(id=>esc(person(id).name)).join(' → ')}</small></div>${canManageSetting(s)?button('设置','task-settings','small secondary','',`data-id="${esc(s.id)}" aria-label="设置任务：${esc(s.title)}"`):''}</div>`).join('')}</div>`;
+  const rows=`<div class="task-schedule-list">${settings.map(s=>`<div class="task-schedule-row"><div><strong>${esc(s.title)}</strong><small>${s.mode==='daily'?(s.enabled?'每日 08:00 自动添加当天任务':'每日循环已暂停'):`按天数排班 · ${s.days} 天`} · ${s.members.map(id=>esc(person(id).name)).join(' → ')}</small></div>${canManageSetting(s)?button('设置','task-settings','small secondary','',`data-id="${esc(s.id)}" aria-label="设置任务：${esc(s.title)}"`):''}</div>`).join('')}</div>`;
+  return window.milkTheme?`<details id="task-rules" class="more-info"><summary>轮值安排（${settings.length}）</summary>${rows}</details>`:rows;
 }
 function taskDialog(title,html){openModal(`<div class="modal-header"><h2>${title}</h2><button class="close" data-action="close-modal" aria-label="关闭">×</button></div>${html}`);}
 function openTaskSettings(id=''){

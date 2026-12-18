@@ -19,18 +19,17 @@ function modelPanel(firstRun=false){
       <div class="field"><label for="model-api-key">API Key</label><input id="model-api-key" type="password" autocomplete="new-password" ${ui.state.api_key_saved?'':'required'} placeholder="${ui.state.api_key_saved?'已保存；留空保留该地址的密钥':'填写服务商提供的 API Key'}"></div>
       <div class="notice amber">模型任务所需的诉求、设备摘要和私密表达会发送到你选择的服务商，可能产生 API 费用。密钥仅保存在宿主本机，不回显给成员端。</div>
       <p class="fineprint">支持 OpenAI Chat Completions 兼容接口和 JSON 输出。Base URL 应包含服务商要求的路径（如 /v1）；也可填写完整 /chat/completions 地址。</p>`:''}
-    ${local?'<div class="notice">保存后检查并准备 Ollama 和所选模型，缺少时才下载。默认 Qwen3 8B 需要数 GB 空间，首次准备可能较久。</div>':''}
+    ${local?'<div class="notice">保存后自动补齐缺少的组件。首次下载 Qwen3 8B 需数 GB 空间。</div>':''}
     <div class="model-actions"><button class="btn small" type="submit" ${!mode?'disabled':''}>${local?'保存并准备本地模型':'保存模型连接'}</button>
       ${local||external?'<button class="btn small secondary" type="button" data-model-test>测试连接</button>':''}
       ${local&&ui.state.mode==='ollama'?'<button class="btn small secondary" type="button" data-model-prepare>准备 / 重试本地模型</button>':''}</div></form>
-    ${cachePanel()}<div id="model-setup-progress" aria-live="polite">${modelSetupProgress()}</div></section>`;
+    ${window.milkTheme&&ui.state.cache_settings?`<details id="cache-options" class="more-info"><summary>更改模型与缓存位置</summary>${cachePanel()}</details>`:cachePanel()}<div id="model-setup-progress" aria-live="polite">${modelSetupProgress()}</div></section>`;
 }
 
 function modelLabel(){return ({demo:'演示模式 · 模拟推断',ollama:'本地模型 · Ollama',external:'外部模型 · API',unconfigured:'尚未选择模型'})[ui.state.mode]||'尚未选择模型';}
 
 function modelsPage(){
-  if(window.milkTheme)return heading('模型与存储','',button('返回设置','to-settings','secondary small'))+
-    (ui.state.room_setup_pending?'':button('回到寝室','to-overview','small'))+modelPanel();
+  if(window.milkTheme)return milkTheme.settings();
   return heading('模型连接')+modelPanel();
 }
 

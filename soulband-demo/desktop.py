@@ -227,7 +227,7 @@ def main():
                     import json
                     details = json.loads(payload or "{}")
                     text = details.get("text", "")
-                    if not any(marker in (text or "") for marker in ("寝室概览", "选择你的大模型", "欢迎来到宿伴", "为寝室选择 AI")):
+                    if not any(marker in (text or "") for marker in ("寝室概览", "我们的寝室", "选择你的大模型", "欢迎来到宿伴", "为寝室选择 AI")):
                         print("Desktop UI did not finish rendering", flush=True)
                         app.exit(1)
                         return

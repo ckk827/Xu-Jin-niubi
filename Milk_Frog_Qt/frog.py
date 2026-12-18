@@ -5,11 +5,13 @@ from time import monotonic
 from math import hypot, exp, radians, sin, cos
 from PySide6.QtCore import Qt, QPoint, QPointF, QTimer, QSettings, QUrl
 from PySide6.QtGui import QPainter, QCursor
-from PySide6.QtWidgets import QApplication, QWidget, QMenu
+from PySide6.QtWidgets import QApplication, QWidget
 from PySide6.QtMultimedia import QSoundEffect
 if __package__:
+    from .bubble_menu import BubbleMenu
     from .art import Artwork, ASSETS, HERE, curve
 else:
+    from bubble_menu import BubbleMenu
     from art import Artwork, ASSETS, HERE, curve
 
 DURATION = dict(nod=1320,pat=1050,nuzzle=1650,tickle=1300,protest=1650,nap=5600,
@@ -41,6 +43,7 @@ class Frog(QWidget):
         self.follow=self.play=True
         self.quiet=False
         self.stroll=self.menu_open=self.sitting=False
+        self.resume_play_menu=False
         self.seat=self.seat_progress=0.
         self.pose=self.previous=None
         self.look=(0.,0.)
@@ -69,10 +72,13 @@ class Frog(QWidget):
                       max(a.top(),min(pos.y(),a.bottom()+1-self.height())))
 
     def zoom(self,size):
+        old_pos=self.pos()
         feet=self.pos()+QPoint(self.width()//2,round(self.height()*715/760))
         self.percent=size
         self.resize(round(2.32*size),round(3.04*size))
         self.move(self.bounded(feet-QPoint(self.width()//2,round(self.height()*715/760))))
+        if self.action=='walk':
+            self.walk_start+=self.pos()-old_pos
         if self.settings:
             self.settings.setValue('size',size)
 
@@ -98,8 +104,6 @@ class Frog(QWidget):
         now=clock()
         dt=min(80,now-self.last)
         self.last=now
-        if self.menu_open:
-            return
         # Unfold a seated frog in the air, then return to the user's chosen posture.
         airborne=self.action=='carry' or (self.action=='land' and self.restore_seat and now-self.start<125)
         sit=(self.sitting or (self.quiet and self.action in ('idle','nap'))) and not airborne
@@ -243,45 +247,24 @@ class Frog(QWidget):
             self.taps=0
         self.act(kind,1 if point.x()>379 else -1)
 
-    def popup(self,pos):
-        self.down=self.glide=None
-        self.setCursor(Qt.OpenHandCursor)
+    def toggle_sitting(self):
         self.act('idle')
+        self.sitting=not self.sitting
+
+    def popup(self,pos):
+        self.down=None
+        self.setCursor(Qt.OpenHandCursor)
+        if self.action=='carry' and not self.glide:
+            self.act('land')
         self.menu_open=True
-        menu=QMenu(self)
-        if self.companion:
-            menu.addAction('打开宿伴主窗口',self.companion.open_window)
-            menu.addAction('和奶蛙聊聊',self.companion.open_chat)
-            for label,page in [('我的提醒','inbox'),('公共待办','affairs'),('诉求与公约','agreement'),('私密沟通','private')]:
-                menu.addAction(label,lambda checked=False,key=page:self.companion.navigate(key))
-            menu.addSeparator()
-        menu.addAction('起身' if self.sitting else '坐下',lambda: setattr(self,'sitting',not self.sitting))
-        for label,name,d in [('打个盹','nap',1),('歪头','tilt',-1),('左右张望','glance',1),
-                             ('伸懒腰','stretch',1),('往左走','walk',-1),('往右走','walk',1)]:
-            menu.addAction(label,lambda checked=False,n=name,s=d:self.act(n,s))
-        menu.addSeparator()
-        for title,field in [('自主散步','stroll'),('视线跟随','follow'),('自主互动','play'),('互动音效','sound')]:
-            item=menu.addAction(title)
-            item.setCheckable(True)
-            item.setChecked(getattr(self,field))
-            item.triggered.connect(lambda value,key=field:setattr(self,key,value))
-        sizes=menu.addMenu('奶蛙大小')
-        for size in (50,75,100,125,150):
-            item=sizes.addAction(f'{size}%')
-            item.setCheckable(True)
-            item.setChecked(size==self.percent)
-            item.triggered.connect(lambda checked=False,n=size:self.zoom(n))
-        menu.addSeparator()
-        if self.companion:
-            menu.addAction('隐藏奶蛙',self.companion.hide_pet)
-            menu.addAction('退出宿伴和奶蛙',self.companion.quit)
-        else:
-            menu.addAction('退出奶蛙',self.close)
-        menu.exec(pos)
-        self.menu_open=False
-        menu.deleteLater()
-        if self.settings:
-            self.settings.setValue('audio',self.sound)
+        menu=BubbleMenu(self,pos)
+        try:
+            menu.exec()
+        finally:
+            self.menu_open=False
+            menu.deleteLater()
+            if self.settings:
+                self.settings.setValue('audio',self.sound)
 
     def closeEvent(self,e):
         if self.companion and not self.companion.stopping:

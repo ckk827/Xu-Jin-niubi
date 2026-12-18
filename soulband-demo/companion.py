@@ -22,6 +22,11 @@ class Companion(QObject):
         self.menu = QMenu(window)
         self.menu.addAction("打开宿伴主窗口", self.open_window)
         self.chat = None
+        self.restore_pet = False
+        self.room_timer = QTimer(self)
+        self.room_timer.setInterval(100)
+        self.room_timer.timeout.connect(self.align_room)
+        self.measuring = False
         self.menu.addAction("和奶蛙聊聊", self.open_chat)
         self.toggle = self.menu.addAction("隐藏奶蛙", self.toggle_pet)
         self.menu.addSeparator()
@@ -53,8 +58,68 @@ class Companion(QObject):
 
     def bind(self, mode):
         self.mode = mode
-        mode.stack.currentChanged.connect(lambda _: self.sync(None,None))
+        mode.stack.currentChanged.connect(self.page_changed)
         self.prepare(mode.host_view)
+        mode.host_view.loadStarted.connect(self.detach_room)
+
+    def page_changed(self, index):
+        self.detach_room()
+        self.sync(None, None)
+
+    def room_visibility(self, visible):
+        if visible:
+            self.restore_pet = self.restore_pet or self.pet.isVisible()
+            self.bubble.hide()
+            self.pet.timer.stop()
+            self.pet.hide()
+            self.toggle.setEnabled(False)
+        else:
+            self.toggle.setEnabled(True)
+            if self.restore_pet and not self.stopping:
+                self.pet.act("idle")
+                self.pet.timer.start()
+                self.pet.show()
+            self.restore_pet = False
+
+    def detach_room(self):
+        self.room_timer.stop()
+        if not self.chat or self.chat.isWindow():
+            return
+        if self.chat.editor:
+            self.chat.editor.reject()
+        self.chat.hide()
+        self.chat.reset()
+        self.chat.setParent(self.window, Qt.Window | Qt.WindowCloseButtonHint | Qt.WindowStaysOnTopHint)
+        self.chat.resize(990,608)
+
+    def leave_room(self, page="overview"):
+        if self.chat and not self.chat.isWindow():
+            self.detach_room()
+            self.mode.host_view.page().runJavaScript("go(" + json.dumps(page) + ")")
+
+    def align_room(self):
+        # The web layout owns the geometry, including scroll position and zoom.
+        if self.measuring or not self.room_timer.isActive():
+            return
+        self.measuring = True
+        view = self.mode.host_view
+        def place(bounds):
+            self.measuring = False
+            if self.stopping or not self.room_timer.isActive():
+                return
+            if not bounds:
+                self.detach_room()
+                return
+            chat = self.chat
+            chat.setGeometry(*(round(v * view.zoomFactor()) for v in json.loads(bounds)))
+            if not chat.isVisible() and view.isVisible():
+                chat.show()
+                chat.raise_()
+                chat.entry.setFocus()
+        view.page().runJavaScript("""
+          (()=>{const r=document.getElementById('frog-room-slot')?.getBoundingClientRect();
+                return r ? JSON.stringify([r.left,r.top,r.width,r.height]) : "";})()
+        """, place)
 
     def prepare(self, view):
         from PySide6.QtWebEngineCore import QWebEngineScript
@@ -65,12 +130,23 @@ class Companion(QObject):
         script.setSourceCode("window.soulbandCompanion = true")
         view.page().scripts().insert(script)
 
-    def open_chat(self):
+    def open_chat(self, in_room=False):
         if self.chat is None:
             from frog_chat import Chat
             self.chat = Chat(self.window, self.pet)
             self.chat.replied.connect(self.chat_reaction)
         chat = self.chat
+        if in_room:
+            if chat.isWindow():
+                chat.setParent(self.mode.host_view, Qt.Widget)
+                chat.refresh()
+            self.room_timer.start()
+            self.align_room()
+            return
+        if not chat.isWindow():
+            self.open_window()
+            chat.entry.setFocus()
+            return
         if not chat.isVisible():
             chat.refresh()
             area = self.pet.screen().availableGeometry()
@@ -99,6 +175,7 @@ class Companion(QObject):
 
     def navigate(self, page):
         self.open_window()
+        self.leave_room()
         self.bubble.hide()
         if not self.mode or page not in {"inbox","affairs","agreement","private"}:
             return
@@ -132,8 +209,11 @@ class Companion(QObject):
         room = state.get("room", "initial") if state else "initial"
         if self.context != context or self.memory_room != room:
             self.memory_room = room
-            if self.chat and self.chat.isVisible():
-                self.chat.close()
+            if self.chat and (self.chat.isVisible() or self.room_timer.isActive()) and (self.context or not context):
+                if self.chat.isWindow():
+                    self.chat.close()
+                else:
+                    self.leave_room()
             self.bubble.hide()
             self.context = context
             self.previous_tasks = {}
@@ -231,6 +311,7 @@ class Companion(QObject):
         if obj is self.pet and event.type() in (QEvent.Move, QEvent.Resize) and self.bubble.isVisible():
             self.position_bubble()
         if obj is self.window and event.type() == QEvent.Close and not self.stopping:
+            self.leave_room()
             if self.pet.isVisible() or self.tray.isSystemTrayAvailable():
                 event.ignore()
                 self.window.hide()
@@ -243,6 +324,7 @@ class Companion(QObject):
 
     def shutdown(self):
         self.stopping = True
+        self.detach_room()
         if self.chat:
             self.chat.close()
         self.bubble.hide()

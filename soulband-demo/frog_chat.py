@@ -370,10 +370,10 @@ class Chat(QDialog):
     def __init__(self, parent, pet):
         super().__init__(parent, Qt.Window | Qt.WindowCloseButtonHint | Qt.WindowStaysOnTopHint)
         self.setWindowTitle("和奶蛙聊聊 · 宿伴")
-        self.resize(392, 550)
-        self.setMinimumSize(330, 330)
+        self.resize(990, 608)
+        self.setMinimumSize(355, 430)
         self.setStyleSheet("""
-            QDialog, QScrollArea, QWidget#feed {background:#fffaf0; border:none}
+            QDialog {background:#f8f7ef} QScrollArea, QWidget#feed {background:white;border:none}
             QLabel,QPushButton,QLineEdit {font: 14px "Microsoft YaHei UI";color:#244b42}
             QPushButton {background:#f9ebbd;border:0;border-radius:12px;padding:8px 13px}
             QPushButton:hover {background:#f8dc83}
@@ -383,7 +383,19 @@ class Chat(QDialog):
             QLineEdit {background:white;border:1px solid #e4dcc6;border-radius:12px;padding:10px}
             QLineEdit:focus {border-color:#528970}
         """)
-        layout = QVBoxLayout(self)
+        from frog_room import FrogRoom
+        self.room = FrogRoom(pet)
+        self.replied.connect(self.room.react)
+        outer = QHBoxLayout(self)
+        outer.setSpacing(20)
+        outer.setContentsMargins(0,0,0,0)
+        outer.addWidget(self.room, 6)
+        layout = QVBoxLayout()
+        panel = QWidget()
+        panel.setObjectName("conversation")
+        panel.setStyleSheet("QWidget#conversation{background:white;border-radius:22px}")
+        panel.setLayout(layout)
+        outer.addWidget(panel, 4)
         layout.setContentsMargins(16, 16, 16, 16)
         header = QHBoxLayout()
         self.pet = pet
@@ -394,7 +406,7 @@ class Chat(QDialog):
         self.portrait_timer.setInterval(100)
         self.portrait_timer.timeout.connect(self.update_portrait)
         header.addWidget(self.avatar)
-        title = QLabel("奶蛙")
+        title = QLabel("奶蛙的小屋")
         title.setStyleSheet("font-size:20px;font-weight:600")
         header.addWidget(title, 1)
         self.editor = None
@@ -411,7 +423,14 @@ class Chat(QDialog):
         self.source.setTextFormat(Qt.PlainText)
         self.source.setWordWrap(True)
         self.source.setStyleSheet("font-size:12px;color:#586f62")
-        layout.addWidget(self.source)
+        source_row = QHBoxLayout()
+        source_row.addWidget(self.source, 1)
+        self.model_toggle = QPushButton("模型")
+        self.model_toggle.setAccessibleName("切换聊天模型")
+        self.model_toggle.setAutoDefault(False)
+        self.model_toggle.setCheckable(True)
+        source_row.addWidget(self.model_toggle)
+        layout.addLayout(source_row)
         self.chat_model = QComboBox()
         self.chat_model.setStyleSheet("background:white;color:#244b42;padding:5px")
         self.chat_model.setAccessibleName("奶蛙本地聊天模型")
@@ -420,6 +439,8 @@ class Chat(QDialog):
         self.chat_model.activated.connect(self.switch_model)
         self.preference = storage.DB_PATH.with_suffix(".frog-model.local")
         self.choice = self.preference.read_text(encoding="utf8").strip() if self.preference.exists() else ""
+        self.chat_model.hide()
+        self.model_toggle.toggled.connect(self.chat_model.setVisible)
         layout.addWidget(self.chat_model)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -458,6 +479,12 @@ class Chat(QDialog):
         self.poll.timeout.connect(self.receive)
         self.reset()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "room"):
+            self.room.setVisible(self.width() >= 680)
+            self.avatar.setVisible(self.width() < 680)
+
     def manage_memory(self):
         fetch = memory_ui.connection(self.pet.companion)
         if not fetch:
@@ -476,11 +503,13 @@ class Chat(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self.pet.companion.room_visibility(True)
         self.update_portrait()
         self.portrait_timer.start()
 
     def hideEvent(self, event):
         self.portrait_timer.stop()
+        self.pet.companion.room_visibility(False)
         super().hideEvent(event)
 
     def reset(self):
@@ -528,7 +557,8 @@ class Chat(QDialog):
             self.source.setText("暂时读不到模型配置，请稍后重试。")
             return False
         local = config["mode"] == "ollama"
-        self.chat_model.setVisible(local)
+        self.model_toggle.setVisible(local)
+        self.chat_model.setVisible(local and self.model_toggle.isChecked())
         self.chat_model.setCurrentIndex(1 if self.choice == "qwen3:8b" else 0)
         if local and self.choice == "qwen3:8b":
             config["model"] = self.choice
@@ -542,7 +572,8 @@ class Chat(QDialog):
             self.source.setText("请在宿伴「模型连接」中选择真实模型后再发送。")
             return False
         label = "本机 Ollama" if mode == "ollama" else "外部 API"
-        self.source.setText(f"{label} · {config['model']}  /  关闭窗口清空对话")
+        policy = "关闭窗口清空对话" if self.isWindow() else "离开小屋清空对话"
+        self.source.setText(f"{label} · {config['model']}  /  {policy}")
         return True
 
     def scroll_reply(self, minimum, maximum):
@@ -698,6 +729,9 @@ class Chat(QDialog):
         self.entry.setFocus()
 
     def done(self, result):
+        if not self.isWindow():
+            self.pet.companion.leave_room()
+            return
         if self.editor:
             self.editor.reject()
         self.reset()

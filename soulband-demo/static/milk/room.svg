@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600">
+<defs>
+<linearGradient id="wall" x2="0" y2="1"><stop stop-color="#fff4d9"/><stop offset="1" stop-color="#f4dcaf"/></linearGradient>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#90cfda"/><stop offset="1" stop-color="#ffefb6"/></linearGradient>
+<pattern id="wood" width="180" height="62" patternUnits="userSpaceOnUse"><path d="M0 1H180M0 32H180M52 1V32M144 32V62" stroke="#d99b69" stroke-width="2"/></pattern>
+<g id="leaf"><path d="M0 0Q-40-30-31-72Q9-61 0 0" fill="#519473"/><path d="M0 0Q-9-34-24-55" fill="none" stroke="#327560" stroke-width="2"/></g>
+<g id="plant"><use href="#leaf" transform="rotate(-35)"/><use href="#leaf" transform="rotate(56)"/><use href="#leaf" transform="rotate(10)"/><use href="#leaf" transform="rotate(96) scale(.72)"/><path d="M-32-5H32L24 43Q0 48-24 43" fill="#cd7153"/><rect x="-36" y="-9" width="72" height="15" rx="5" fill="#f39f6f"/></g>
+<g id="book"><rect width="18" height="59" rx="3"/><path d="M3 9H15M3 48H15" stroke="#ffeab8" stroke-width="3"/></g>
+</defs>
+<rect width="600" height="600" fill="url(#wall)"/>
+<path fill="#eeb984" d="M0 377H600V600H0z"/><path fill="url(#wood)" d="M0 377H600V600H0z"/>
+<path stroke="#b87950" stroke-width="18" d="M0 375H600"/>
+<path fill="#fff9c6" opacity=".42" d="M54 248H269L589 534H292Z"/>
+<rect x="42" y="51" width="245" height="217" rx="18" fill="#d39666"/>
+<rect x="50" y="58" width="229" height="201" rx="12" fill="url(#sky)"/>
+<circle cx="223" cy="107" r="28" fill="#fff6bb"/>
+<path fill="#fffbe8" d="M63 134Q63 122 79 121Q93 89 117 117Q137 115 142 134Z M184 161Q192 146 207 151Q219 128 236 151Q253 148 256 161Z"/>
+<path d="M50 205Q110 145 165 193T279 173V253H50Z" fill="#91bb84"/>
+<path d="M50 231Q137 175 188 218T279 209V253H50Z" fill="#568d70"/>
+<path stroke="#fffbdd" stroke-width="9" d="M164 57V251M50 174H279"/>
+<rect x="25" y="249" width="277" height="16" rx="6" fill="#ad6a43"/>
+<path d="M22 44H302" stroke="#936244" stroke-width="8" stroke-linecap="round"/>
+<path fill="#77ad94" d="M25 44H99Q94 119 54 177L83 271Q52 283 16 271Z M301 44H242Q238 128 280 177L254 271Q286 283 311 271Z"/>
+<path stroke="#f3c66a" stroke-width="9" d="M20 179H58M276 179H306"/>
+<use href="#plant" transform="translate(109 229) scale(.44)"/>
+<path d="M314 0V72" stroke="#735344" stroke-width="3"/><circle cx="314" cy="90" r="16" fill="#fff8ce"/><path d="M268 87Q282 45 314 50Q345 45 360 87Z" fill="#e6a445"/>
+<rect x="410" y="62" width="107" height="102" rx="6" fill="#b57449"/><rect x="417" y="69" width="93" height="88" fill="#fffbe9"/><circle cx="470" cy="100" r="17" fill="#ffcc61"/><path d="M425 139L447 108L469 127L481 115L502 139Z" fill="#729f7f"/>
+<ellipse cx="493" cy="402" rx="97" ry="13" fill="#cb8c5a"/>
+<path stroke="#975f43" stroke-width="14" d="M425 351V400M557 351V400"/>
+<rect x="399" y="220" width="185" height="170" rx="8" fill="#bd7952"/>
+<rect x="410" y="235" width="163" height="67" fill="#89533c"/>
+<use href="#book" x="416" y="243" fill="#faac64"/><use href="#book" x="436" y="243" fill="#6aa59e"/><use href="#book" x="456" y="243" fill="#f7cf76"/><use href="#book" transform="translate(473 249) rotate(-19)" fill="#ce7257"/>
+<rect x="521" y="264" width="44" height="38" rx="7" fill="#e6bb82"/><path stroke="#9d6648" stroke-width="5" d="M535 275H551"/>
+<rect x="409" y="312" width="164" height="67" rx="6" fill="#e5a774"/><circle cx="491" cy="340" r="7" fill="#93583c"/>
+<rect x="390" y="214" width="202" height="16" rx="6" fill="#eaa775"/>
+<use href="#plant" transform="translate(547 183) scale(.69)"/>
+<circle cx="446" cy="189" r="27" fill="#548a78"/><circle cx="446" cy="189" r="21" fill="#fff6db"/><path stroke="#594432" stroke-width="4" stroke-linecap="round" d="M446 175V189L457 195"/>
+<ellipse cx="298" cy="493" rx="247" ry="76" fill="#bd774e"/>
+<ellipse cx="298" cy="487" rx="247" ry="76" fill="#609786"/>
+<ellipse cx="298" cy="487" rx="230" ry="66" fill="none" stroke="#ffe8ab" stroke-width="3" stroke-dasharray="9 6"/>
+<ellipse cx="298" cy="487" rx="211" ry="55" fill="#83b19b"/>
+<use href="#plant" transform="translate(54 368) scale(1.1)"/>
+</svg>
