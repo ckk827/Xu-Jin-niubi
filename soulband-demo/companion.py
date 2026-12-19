@@ -1,4 +1,6 @@
 """Qt-only bridge. The standalone frog never imports the host."""
+import hashlib
+import time
 import os
 import sys
 import json
@@ -38,7 +40,10 @@ class Companion(QObject):
         self.mode = None
         self.context = None
         self.memory_room = "initial"
-        self.announced = set()
+        self.care_enabled = self.pet.settings.value("care", True, type=bool) if self.pet.settings else True
+        self.care_cache = {}
+        self.care_kind = None
+        self.care_since = time.monotonic()
         self.destination = "inbox"
         self.bubble = QPushButton(None, window)
         self.bubble.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus)
@@ -48,7 +53,7 @@ class Companion(QObject):
         self.bubble.setCursor(Qt.PointingHandCursor)
         self.bubble.setStyleSheet("QPushButton{background:#fff6cf;color:#21594c;border:1px solid #edcf71;"
                                   "border-radius:20px;padding:7px 15px;font-size:15px;font-weight:600} QPushButton:hover{background:#ffe993}")
-        self.bubble.clicked.connect(lambda: self.navigate(self.destination))
+        self.bubble.clicked.connect(self.open_hint)
         self.timeout = QTimer(self)
         self.timeout.setSingleShot(True)
         self.timeout.timeout.connect(self.bubble.hide)
@@ -188,7 +193,7 @@ class Companion(QObject):
         self.open_window()
         self.leave_room()
         self.bubble.hide()
-        if not self.mode or page not in {"inbox","affairs","agreement","private"}:
+        if not self.mode or page not in {"inbox","affairs","agreement","private","bills"}:
             return
         member = self.mode.member
         view = member.member_controls["web"] if member else self.mode.host_view
@@ -199,7 +204,10 @@ class Companion(QObject):
             if (ui.state.identity?.member_id!==ui.member) return;
             const page=%s;
             if (page==='inbox') {ui.inbox=true;render();window.scrollTo(0,0);}
-            else go(page);
+            else if(page==='bills'){
+              go('affairs');
+              requestAnimationFrame(()=>document.querySelector('#bill-form')?.scrollIntoView({block:'start'}));
+            } else go(page);
           })()
         """ % json.dumps(page))
 
@@ -212,6 +220,39 @@ class Companion(QObject):
             y = rect.bottom()
         self.bubble.move(max(area.left(),min(x,area.right()-self.bubble.width())),
                          max(area.top(),min(y,area.bottom()-self.bubble.height())))
+
+    def open_hint(self):
+        self.bubble.hide()
+        if self.destination == "chat":
+            self.open_chat()
+        else:
+            self.navigate(self.destination)
+
+    def set_care(self, enabled):
+        self.care_enabled = enabled
+        if self.pet.settings:
+            self.pet.settings.setValue("care", enabled)
+        if not enabled and self.destination != "inbox":
+            self.bubble.hide()
+
+    def care_history(self, day):
+        # Separate local profiles and paired identities. Persist only opaque keys and timestamps.
+        key = "careHistory/" + hashlib.sha256(json.dumps([self.memory_room, self.context]).encode()).hexdigest()
+        if key not in self.care_cache:
+            raw = self.pet.settings.value(key, "{}") if self.pet.settings else "{}"
+            try:
+                value = json.loads(raw)
+            except (TypeError, ValueError):
+                value = {}
+            if not isinstance(value, dict) or any(
+                    not isinstance(value.get(k, 0), (int, float)) for k in ("count", "last", "praise")):
+                value = {}
+            self.care_cache[key] = value
+        history = self.care_cache[key]
+        if history.get("day") != day:
+            history.clear()
+            history["day"] = day
+        return key, history
 
     def sync(self, owner, state):
         if self.stopping:
@@ -228,6 +269,8 @@ class Companion(QObject):
             self.bubble.hide()
             self.context = context
             self.previous_tasks = {}
+            self.previous_bills = {}
+            self.care_since = time.monotonic()
             self.pet.quiet = False
         if not context:
             return
@@ -248,9 +291,20 @@ class Companion(QObject):
                     self.toggle.setText("隐藏奶蛙")
             if pending:
                 return
+        if state.get("offline"):
+            if self.destination != "inbox":
+                self.bubble.hide()
+            self.previous_tasks = {}
+            self.previous_bills = {}
+            return
+        if self.chat and self.chat.isVisible():
+            self.care_since = time.monotonic()
         tasks = state["tasks"]
         completed = next((key for key,done in tasks.items() if done and self.previous_tasks.get(key) is False),None)
         self.previous_tasks = tasks
+        bills = state.get("bills", {})
+        settled = any(done and self.previous_bills.get(k) is False for k, done in bills.items())
+        self.previous_bills = bills
         quiet = state["quiet"]
         if quiet and not self.pet.quiet:
             self.pet.quiet = True
@@ -259,31 +313,62 @@ class Companion(QObject):
             if self.pet.isVisible() and not self.pet.down and self.pet.action=="idle" and not self.pet.menu_open:
                 self.pet.act("nap")
         self.pet.quiet = quiet
-        if quiet or not self.pet.isVisible():
+        if self.bubble.isVisible() and self.destination == "inbox":
             return
-        review = state["review"]
-        due = state["due"]
+        hour = state.get("hour", 12)
+        if (not self.care_enabled or quiet or not 8 <= hour < 22 or not self.pet.isVisible()
+                or self.pet.menu_open or self.pet.down or self.pet.glide or self.pet.action == "dance"
+                or (self.chat and self.chat.isVisible()) or state.get("setup_pending")):
+            self.bubble.hide()
+            return
+
+        due, review = state["due"], state["review"]
+        unpaid = sum(not paid for paid in bills.values())
         if self.bubble.isVisible():
-            if self.destination=="inbox":
-                return
-            if (self.destination=="agreement" and not review) or (self.destination=="affairs" and self.due_hint and not due):
+            current = {"due": tuple(due), "review": review, "bill": unpaid}
+            if self.care_kind in current and self.care_value != current[self.care_kind]:
                 self.bubble.hide()
-        if completed:
-            self.show_hint("任务完成，辛苦啦！","affairs",state["badges"][completed],"tickle")
-        elif not self.bubble.isVisible():
-            key = (context,"review",review)
-            duty = (context,"due",state["day"])
-            if review and key not in self.announced:
-                self.announced.add(key)
-                self.show_hint("公约草案等你确认","agreement","agreement","glance")
-            elif due and duty not in self.announced:
-                self.announced.add(duty)
-                badge = state["badges"][due[0]] if len(due)==1 else "agreement"
-                self.show_hint(f"今天有 {len(due)} 项待办","affairs",badge,"tilt")
+
+        key, history = self.care_history(state["day"])
+        now = time.time()
+        # Acknowledgements respond to a fresh transition. Never replay them on login.
+        if (completed or settled) and now - history.get("praise", 0) >= 60:
+            self.care_kind = "praise"
+            if completed:
+                self.show_hint("又做好一件事，辛苦啦！", "affairs", state["badges"][completed], "tickle")
+            else:
+                self.show_hint("你的这份结清啦，击个掌！", "bills", "expenses", "wave")
+            history["praise"] = now
+        elif (self.bubble.isVisible() or self.pet.action != "idle"
+              or now - history.get("last", 0) < 90 * 60
+              or history.get("count", 0) >= 3):
+            return
+        elif due and not history.get("due"):
+            self.care_kind, self.care_value = "due", tuple(due)
+            badge = state["badges"][due[0]] if len(due) == 1 else "agreement"
+            self.show_hint(f"今天有 {len(due)} 项待办，陪你看看？", "affairs", badge, "tilt")
+        elif review and not history.get("review"):
+            self.care_kind, self.care_value = "review", review
+            self.show_hint("有份公约草案，想听听你的意见", "agreement", "agreement", "glance")
+        elif unpaid and not history.get("bill"):
+            self.care_kind, self.care_value = "bill", unpaid
+            self.show_hint("有分摊还没结清，空了看看呀", "bills", "expenses", "tilt")
+        elif not history.get("chat") and time.monotonic() - self.care_since >= 600:
+            self.care_kind = "chat"
+            greeting = ("早呀，今天想做点什么？" if hour < 12 else
+                        "伸个懒腰，陪我聊两句？" if hour < 18 else "今天过得怎么样？我在听呀")
+            self.show_hint(greeting, "chat", "message", "wave")
+        else:
+            return
+        if self.care_kind != "praise":
+            history[self.care_kind] = True
+            history["count"] = history.get("count", 0) + 1
+        history["last"] = now
+        if self.pet.settings:
+            self.pet.settings.setValue(key, json.dumps(history))
 
     def show_hint(self,hint,page,badge,action):
         self.destination = page
-        self.due_hint = action=="tilt" and page=="affairs"
         asset = Path(__file__).parent/"static"/"milk"/"icons"/(badge+".png")
         self.bubble.setIcon(QIcon(str(asset)))
         self.bubble.setText("  "+hint+"   ›")

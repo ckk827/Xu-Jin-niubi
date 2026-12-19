@@ -91,3 +91,78 @@ class FrogBusiness(unittest.TestCase):
         db.mutate(lambda s:s["tasks"].append(dict(s["tasks"][0],id="another")))
         self.assertIsNone(self.query("complete","扫地完成")[1])
         self.assertIsNone(self.query("swap","帮我和一诺换班")[1])
+
+
+    def amend(self, form, text):
+        def fetch(method, path):
+            return self.host.get("/api/frog-memory"+path).json()
+        return ft.amend(form, text, fetch)
+
+    def test_split_amend_settle(self):
+        _, form = self.query("bill", "记垃圾袋20元，我和阿泽平摊", subject="垃圾袋")
+        self.assertEqual(form["participants"], ["m1", "m2"])
+        reply, form = self.amend(form, "改成 21.01 元")
+        self.assertIn("小林  ¥10.51", reply)
+        self.assertFalse(db.read()["bills"])
+        self.confirm(form)
+        self.assertEqual([s["cents"] for s in db.read()["bills"][0]["shares"]], [1051,1050])
+        self.assertIsNone(self.amend(form, "改成全员平摊")[1])
+        _, settle = self.query("settle", "垃圾袋这笔账帮我标记已结清")
+        self.confirm(settle)
+        self.confirm(settle, 409)
+        self.assertEqual(db.read()["bills"][0]["settled"], ["m1"])
+        self.assertIn("已结清", self.query("bills","查账")[0])
+        self.assertIsNone(self.query("settle","结清垃圾袋")[1])
+        self.host.post("/api/bills/"+settle["bill_id"]+"/settle",headers={"X-Member-Id":"m2"}).raise_for_status()
+        self.assertIn("settled_at", db.read()["bills"][0])
+
+    def test_split_ambiguous(self):
+        for suffix in ("我和陌生人平摊","我和我平摊","不算阿泽","一诺除外","每人20元","两人平摊"):
+            self.assertIsNone(self.query("bill","垃圾袋20元，"+suffix,subject="垃圾袋")[1], suffix)
+
+    def test_assignment(self):
+        self.assertEqual(ft.task_date("下周三","2026-12-31","不限"), "2027-01-06")
+        self.assertIsNone(ft.task_date("2026-02-30","2026-12-31","不限"))
+        _, form = self.query("assign","安排阿泽明天拖地",subject="拖地")
+        self.assertEqual(form["owner"], "m2")
+        _, form = self.amend(form, "改到下周三")
+        _, form = self.amend(form, "负责人改成我")
+        self.confirm(form)
+        self.confirm(form,409)
+        self.assertIn("小林", self.query("tasks", "下周三谁拖地")[0])
+        self.assertIsNone(self.query("assign","安排我下周三拖地",subject="拖地")[1])
+        for text in ("安排阿泽每周三拖地","安排阿泽明天和后天拖地","安排我明天晚上8点拖地","安排小明明天拖地"):
+            self.assertIsNone(self.query("assign",text,subject="拖地")[1],text)
+
+    def test_review_and_public_revision(self):
+        _, form = self.query("demand","提交诉求：请戴耳机")
+        _, form = self.amend(form,"改成晚上请戴耳机")
+        self.confirm(form)
+        self.assertEqual(db.read()["demands"][-1]["text"],"晚上请戴耳机")
+        proposal = self.host.post("/api/proposals/generate").json()
+        self.host.post("/api/proposals/"+proposal["id"]+"/approve").raise_for_status()
+        reply, form = self.query("covenant","公约还有谁没确认？")
+        self.assertIn("1/4",reply)
+        self.assertIn("阿泽",reply)
+        self.assertNotIn("小林",reply)
+        self.assertIsNone(form)
+
+    def test_duplicate_bills_and_negation(self):
+        for _ in range(2):
+            _, form = self.query("bill", "记垃圾袋 20 元", subject="垃圾袋")
+            self.confirm(form)
+        self.assertIsNone(self.query("settle", "垃圾袋这笔我已结清")[1])
+        self.assertIn("阿泽  ¥5.00", self.query("bills","垃圾袋账单明细")[0])
+        for tool, text in [("assign","不要安排我明天拖地"),("settle","我还没结清垃圾袋"),
+                           ("bill","我不想记账，垃圾袋20元"),("complete","任务没有完成")]:
+            fake = ft.Plan(tool=tool, day="不限", mine=True, pending=False, person="", subject="")
+            with patch("engine.ollama", return_value=fake):
+                self.assertIsNone(asyncio.run(ft.plan({}, [], text)))
+
+    def test_weekday_follow_up(self):
+        history = [dict(user="下周三谁值日", tool="tasks", subject="")]
+        fake = ft.Plan(tool="chat", day="今天", mine=False, pending=False, person="", subject="")
+        with patch("engine.ollama", return_value=fake):
+            result = asyncio.run(ft.plan({},history,"那我呢？"))
+        room = self.host.get(self.path+"tasks").json()
+        self.assertNotIn("小林", ft.resolve(result, "那我呢？", room)[0])

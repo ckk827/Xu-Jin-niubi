@@ -126,6 +126,8 @@ class BubbleMenu(QDialog):
                 if key=='sound' and pet.quiet:
                     label='音效·公约静音'
                 self.add(label,symbol,lambda value,k=key:setattr(pet,k,value),state=getattr(pet,key))
+            if host:
+                self.add('主动陪伴','bell',host.set_care,state=host.care_enabled)
             self.add('奶蛙大小','size','size')
             self.add('退出宿伴和奶蛙' if host else '退出奶蛙','exit',host.quit if host else pet.close)
         elif page=='size':

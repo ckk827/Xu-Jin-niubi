@@ -308,6 +308,12 @@ def swap_vote(identity: str, body: Vote, x_member_id: str = Header(default="m1")
     return db.mutate(save)
 
 
+def split_shares(total, participants):
+    base, extra = divmod(total, len(participants))
+    return [{"member_id": identity, "cents": base + int(i < extra)}
+            for i, identity in enumerate(participants)]
+
+
 def bill_closed(bill):
     return bool(bill.get("cancelled_at")) or all(
         part["member_id"] in bill.get("settled", []) for part in bill["shares"])

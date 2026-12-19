@@ -419,7 +419,11 @@ def companion_status(state, owner):
         if re.search("扫|拖地|地面|保洁|清洁", title):
             return "sweep"
         return "trash" if re.search("垃圾|废品", title) else "agreement"
+    # Only supply the current member's settlement flags, never amounts or titles.
+    bills = {b["id"]: owner in b.get("settled", []) for b in state.get("bills", [])
+             if not b.get("cancelled_at") and any(s["member_id"] == owner for s in b["shares"])}
     return {"room": state.get("room_id") or "initial", "day": day, "quiet": quiet, "review": draft["id"] if review else None,
+            "hour": now.hour, "bills": bills,
             "badges": {t["id"]: badge(t) for t in mine},
             "tasks": {t["id"]: t["done"] for t in mine},
             "due": [t["id"] for t in mine if not t["done"] and t["due"] in ("今天", day)]}
@@ -962,11 +966,10 @@ def create_bill(body: BillInput, x_member_id: str = Header(default="m1")):
             raise HTTPException(400, "账单名称不能为空")
         if len(set(chosen)) != len(chosen):
             raise HTTPException(400, "参与成员不能重复")
-        people = [member(state, identity) for identity in chosen]
-        count = len(people)
-        base, extra = divmod(total, count)
+        for identity in chosen:
+            member(state, identity)
         item = {"id": uid("b"), "created_by": x_member_id, "title": body.title.strip(), "total_cents": total,
-                "shares": [{"member_id": m["id"], "cents": base + (1 if i < extra else 0)} for i, m in enumerate(people)], "settled": []}
+                "shares": business.split_shares(total, chosen), "settled": []}
         state["bills"].append(item)
         return item
     return db.mutate(change)
@@ -978,12 +981,16 @@ def frog_records(state, owner, tool):
         raise HTTPException(409, "请先创建寝室")
     result = dict(owner=owner, members={m["id"]: m["name"] for m in state["members"]},
                   today=db.business_now(state).date().isoformat())
-    if tool in ("tasks", "swap", "complete"):
+    if tool in ("tasks", "swap", "complete", "assign"):
         result["tasks"] = [{k: t[k] for k in ("id", "owner", "due", "title", "done")}
                            for t in state["tasks"]]
     elif tool == "covenant":
         result["clauses"] = (engine.active_proposal(state) or {}).get("clauses", [])
-    elif tool == "bills":
+        latest = state["proposals"][-1] if state["proposals"] else {}
+        if latest:
+            result["review"] = dict(status=latest["status"], approvals=latest.get("approvals", []),
+                                    conflicts=bool(latest.get("conflicts")), version=latest.get("version"))
+    elif tool in ("bills", "settle"):
         result["bills"] = [b for b in state["bills"] if not b.get("cancelled_at")]
     elif tool not in ("bill", "demand"):
         raise HTTPException(400, "不支持的操作")
@@ -1011,10 +1018,14 @@ class FrogComplete(BaseModel):
     task_id: str
 
 
+class FrogSettlement(BaseModel):
+    bill_id: str
+
+
 class FrogCommit(BaseModel):
-    tool: Literal["bill", "demand", "complete", "swap"]
+    tool: Literal["bill", "demand", "complete", "swap", "assign", "settle"]
     stamp: str
-    fields: BillInput | DemandInput | business.SwapInput | FrogComplete
+    fields: BillInput | DemandInput | business.SwapInput | FrogComplete | FrogSettlement | business.TaskInput
 
 
 @app.post("/api/frog-memory/business/confirm")
@@ -1036,6 +1047,10 @@ def frog_confirm(body: FrogCommit, request: Request):
                 if swap["status"] == "pending" and {swap["task_id"], swap["other_task_id"]} & {fields.task_id, fields.other_task_id}:
                     raise HTTPException(409, "已有待处理的互换申请")
             business.swap(fields, owner)
+        elif body.tool == "settle" and isinstance(fields, FrogSettlement):
+            business.settle(fields.bill_id, owner)
+        elif body.tool == "assign" and isinstance(fields, business.TaskInput):
+            business.task_create(fields, owner)
         elif body.tool == "complete" and isinstance(fields, FrogComplete):
             business.complete(fields.task_id, owner)
         else:

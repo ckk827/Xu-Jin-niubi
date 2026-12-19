@@ -159,6 +159,46 @@ def context(history, message):
     return recent
 
 
+# A bare time/name question may refer to a recent user topic, never a model guess.
+ELLIPSIS = re.compile(
+    r"(?:那|那么|所以)?(?:它|这件事|这个|这事)?(?:现在|到底|具体|又)?(?:是|在)?"
+    r"(?P<detail>周几|星期几|哪天|哪一天|几点|什么时候|叫什么(?:名字)?|叫啥|谁负责|轮到谁)"
+    r"(?:来着|负责|开始)?[呢呀啊吗吧]*"
+)
+
+
+def bare_question(message):
+    return ELLIPSIS.fullmatch(re.sub(r"[\s，,？?。！!]", "", message))
+
+
+def followup_topic(history, message):
+    detail = bare_question(message)
+    if not detail:
+        return ""
+    recent = context(history, message)
+    if not recent:
+        return ""
+    for turn in reversed(history[-len(recent):]):
+        user = search_text(turn["user"])
+        if (turn.get("tool") or turn.get("relation") in ("否定", "纠正")
+                or CORRECTION.search(user) or boundary(user)):
+            return ""
+        if re.fullmatch(r"(?:嗯+|哦+|好的?|对哦?|是的)[呀啊啦。！!]*", user.strip()):
+            if turn.get("relation") == "换题" or "？" in turn["assistant"] or "?" in turn["assistant"]:
+                return ""
+            continue
+        topics = {k for k in terms(user) if k.startswith("#")}
+        if len(topics) != 1:
+            return ""
+        topic = topics.pop()
+        if detail["detail"].startswith("叫"):
+            return user if topic in {"#盆栽", "#猫", "#狗", "#游戏", "#音乐"} else ""
+        if "谁" in detail["detail"] and topic != "#值日":
+            return ""
+        return user
+    return ""
+
+
 def confirmation_target(reply):
     """Only the single closed question can be affirmed, never a preceding claim."""
     if reply.count("？") + reply.count("?") != 1:

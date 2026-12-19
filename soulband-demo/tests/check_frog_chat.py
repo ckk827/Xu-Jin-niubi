@@ -36,6 +36,14 @@ with patch.object(bridge, "guided", True), patch.object(bridge, "context", (True
     chat.reset()
     assert chat.config["mode"]=="ollama" and chat.config["model"]=="qwen3:8b"
 chat.reset()
+from PySide6.QtWidgets import QPushButton
+chip = next(b for b in chat.starters.findChildren(QPushButton) if b.text()=="记一笔")
+QTest.mouseClick(chip, Qt.LeftButton)
+assert chat.entry.text()=="帮我记垃圾袋 20 元" and not chat.history and chat.queue is None
+chat.entry.setText("我还没写完")
+QTest.mouseClick(chip, Qt.LeftButton)
+assert chat.entry.text()=="我还没写完"
+chat.entry.clear()
 original = chat.config["model"]
 chat.switch_model(1)
 assert chat.config["model"] == "qwen3:8b"
@@ -77,7 +85,7 @@ with patch("frog_chat.settings", return_value=dict(mode="external",model="test",
     send("取消")
     worker.assert_not_called()
 chat.reset()
-from frog_chat import ChatReply, choose_action
+from frog_chat import ChatReply, choose_action, PERCEPTION
 assert ChatReply(relation="其他",reply="ok", reaction="carry").reaction=="nod"
 assert choose_action("奶蛙，我要睡了，晚安", "nod")=="nap"
 assert choose_action("你好呀奶蛙！", "nod")=="wave"
@@ -85,6 +93,11 @@ assert choose_action("我不是要说晚安", "tilt")=="tilt"
 assert choose_action("我不开心，别笑我", "tickle")=="nuzzle"
 assert choose_action("我今天累死了！", "tickle") == "nap"
 assert choose_action("我不累", "nod") == "nod"
+assert choose_action("快夸夸我", "nap") == "tickle"
+assert choose_action("你就陪我坐一会儿吧", "stretch") == "nuzzle"
+assert choose_action("不用夸夸我", "nod") == "nod"
+assert not PERCEPTION.fullmatch("你听到我说不想听建议了吗")
+assert choose_action("你能陪我打游戏吗", "nod") == "nod"
 pet = bridge.pet
 assert not pet.isVisible() and chat.room.isVisible()
 chat.room.react("idle")
@@ -127,6 +140,30 @@ for message in ("对哦","不是","换了一个","你知道我玩的什么吗","
         assert queue.get()[0] == "模型生成的回应"
         if message in ("对哦","不是","换了一个"):
             assert model.call_args.kwargs["dialogue"][-1]["assistant"] == history[-1]["assistant"]
+# A topic can survive a short question without promoting the frog's guess to evidence.
+history = [dict(user="说说我的值日", assistant="周五吗？", grounded=False)]
+def saved_duty():
+    return dict(owner="m1",items=[dict(text="我周三扫地",kind="personal",owner="m1",expires=None)])
+with patch("frog_tools.plan",return_value=None), patch("engine.ollama",return_value=
+        frog_chat.RecallReply(evidence="周三",reaction="nod",reply="你周三扫地。")) as model:
+    queue=SimpleQueue()
+    frog_chat.request(queue,dict(mode="ollama",model="qwen3:8b"),history,"那是周几？",saved_duty)
+    assert queue.get()[0]=="你周三扫地。"
+    prompt=model.call_args.args[2]["message"]
+    assert "周三" in prompt and "周五" not in prompt
+# Keep comforting replies and personal data out of subsequent requests for quiet company.
+with patch("engine.ollama",return_value=ChatReply(relation="延续",reaction="nap",reply="听着呢。")) as model:
+    history = [dict(user="我只想说说", assistant="先休息吧。")]
+    frog_chat.request(queue,chat.config,history,"海报没写我的名字。")
+    assert queue.get()[1]=="nod"
+    assert "先休息吧" not in str(model.call_args)
+    for text in ("晚安奶蛙","陪我坐一会儿","你能看见我在玩什么吗？"):
+        with patch("memory_ui.connection") as fetch:
+            frog_chat.request(queue,chat.config,history,text,fetch)
+            assert queue.get()
+            fetch.assert_not_called()
+            assert "我只想说说" not in str(model.call_args)
+
 # A denied guess is not an answer. A request for wording supersedes listening.
 history = [dict(user="我去看展了", assistant="是摄影展吗？"),
            dict(user="不是", assistant="什么展呀？", relation="否定"),
@@ -201,6 +238,9 @@ with patch("memory_ui.connection", return_value=fetch_room):
     with patch("frog_tools.plan", return_value=bill):
         send("记一笔垃圾袋20元")
         assert chat.confirm.isVisible() and not storage.read()["bills"]
+        send("改成我和阿泽平摊")
+        send("改成 21.01 元")
+        assert "¥10.51" in chat.history[-1]["assistant"] and not storage.read()["bills"]
         QTest.mouseClick(chat.cancel, Qt.LeftButton)
         assert not chat.confirm.isVisible() and not storage.read()["bills"]
         send("记一笔垃圾袋20元")
@@ -217,6 +257,14 @@ with patch("memory_ui.connection", return_value=fetch_room):
             print(msg, chat.history[-1], flush=True)
             assert chat.history[-1]["user"] == msg
             assert expected in chat.history[-1]["assistant"] or chat.confirm.isVisible() and expected == chat.confirm.text()
+        for msg, expected in [("安排阿泽明天拖地", "确认新增待办"), ("改到下周三", "确认新增待办"),
+                              ("帮我记垃圾袋20元，我和阿泽平摊", "确认记账"),
+                              ("垃圾袋这笔账帮我标记已结清", "确认本人已结清"),
+                              ("帮我提交诉求：晚上十一点后戴耳机", "确认公开诉求")]:
+            send(msg)
+            assert chat.confirm.isVisible() and chat.confirm.text() == expected, chat.history[-1]
+        send("取消")
+        assert not chat.confirm.isVisible()
         assert len(storage.read()["bills"]) == 1
         chat.grab().save(str(data / "frog-business.png"))
 chat.reset()

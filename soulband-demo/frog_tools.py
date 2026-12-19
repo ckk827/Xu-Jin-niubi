@@ -3,28 +3,32 @@ from datetime import date, timedelta
 from decimal import Decimal
 import re
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 import engine
+from business import split_shares
 from memory_recall import LISTEN
 
 
 class Plan(BaseModel):
-    tool: Literal["chat", "tasks", "covenant", "bills", "bill", "complete", "swap", "demand"]
+    tool: Literal["chat", "tasks", "covenant", "bills", "bill", "complete", "swap", "demand", "assign", "settle"]
     day: Literal["今天", "明天", "昨天", "后天", "不限"]
     mine: bool
     pending: bool
     person: str = Field(max_length=40)
     subject: str = Field(max_length=120)
+    _reference_day: str = PrivateAttr(default="")
 
 
 GUIDE = """只识别当前消息的意图，不能执行操作。chat=闲聊、抱怨、个人回忆、求建议、否定操作或假设。
 tasks=查实际任务/谁值日/还有什么没做，covenant=查公约或安静时段、几点不能外放，bills=查账。
 bill=提出记账或陈述刚买了东西及金额，complete=明确要求勾选本人任务或报告已做完，
+assign=明确新增一次公共任务或安排某人做事，如“安排阿泽明天拖地”，subject只填动作如拖地，person填阿泽。
+settle=本人明确要求标记某笔账已结清，查询是否结清选bills。查询草案确认进度选covenant。
 swap=申请和某人换班，demand=明确要求提交公开诉求或提出修订。仅抱怨吵、询问如何沟通一定选chat。
 day按当前原话，没指定选不限。mine只问我自己的任务或分摊时为true，pending只查未完成或未结清时为true。
 person是原文提及的室友昵称，subject是原文中的物品名或任务名（值日泛称留空），无则空字符串。
 上轮问题只用于理解省略的查询，不继承写入请求。只返回JSON。"""
-CUES = re.compile(r'值日|值班|换班|互换|调班|轮到|轮值|排班|任务|待办|打扫|拖地|扫地|扫完地|倒垃圾|搞卫生|谁负责|还有什么|还有啥|没做|公约|约定|规定|安静|静音|外放|几点.*(?:吵|唱歌|休息)|诉求|账|分摊|平摊|AA|欠|花了|元|块钱|买.*块|报销|标记完成', re.I)
+CUES = re.compile(r'值日|值班|换班|互换|调班|轮到|轮值|排班|任务|待办|打扫|拖地|扫地|扫完地|倒垃圾|搞卫生|谁负责|还有什么|还有啥|没做|公约|约定|规定|安静|静音|外放|几点.*(?:吵|唱歌|休息)|诉求|账|分摊|平摊|AA|欠|花了|元|块钱|买.*块|报销|归档|标记完成|结清|还清|安排|草案|谁还没确认|谁没确认', re.I)
 FOLLOWUP = re.compile(r'^(?:那|那么)?(?:明天|后天|昨天|今天|我|我的|他|她|谁|.{1,5}呢)[呢吗呀啊？?。]*$')
 
 
@@ -42,11 +46,22 @@ async def plan(config, history, message):
             result.subject = previous.get("subject", "")
         if re.search("我(的)?呢", message):
             result.mine = True
+    if follow and previous["tool"] == "tasks" and result.tool == "tasks" and not DATE.search(message):
+        match = DATE.search(previous["user"])
+        if match:
+            result._reference_day = match[0]
     if result.tool == "tasks" and re.search("我(?!们).{0,9}(还有|要做|负责|轮到|未完成|没做|待办|的任务)|轮到我", message) and "谁" not in message:
         result.mine = True
     if result.tool == "chat" or follow and result.tool not in ("tasks", "covenant", "bills"):
         return None
+    if result.tool in ("bill", "assign", "settle", "complete", "swap", "demand") and re.search(
+            r"(?:不要|不想|别|不用|先不|暂不|取消|没有|还没).{0,5}(?:记账|记一|安排|结清|还清|提交|发布|完成|换班|添加|标记)", message):
+        return None
     if result.tool == "demand" and not re.search("提交|公开|发布|提.*诉求|申请修订",message):
+        return None
+    if result.tool == "assign" and not re.search("安排|新增|添加|创建|加个|加一|派给|布置", message):
+        return None
+    if result.tool == "settle" and not re.search("结清|还清", message):
         return None
     return result
 
@@ -60,7 +75,121 @@ def money(cents):
     return f"¥{cents//100}.{cents%100:02d}"
 
 
+REVIEW = re.compile("确认|审核|进度|通过了吗|生效了吗|草案状态")
+AMOUNT = re.compile(r"(?<![\d.\-负])([0-9]{1,6}(?:\.[0-9]{1,2})?)\s*(?:元|块|人民币)")
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}|今天|明天|后天|昨天|(?:上|下|这|本)?(?:周|星期)[一二三四五六日天]")
+
+
+def task_date(message, today, default):
+    matches = DATE.findall(message)
+    if not matches:
+        if re.search(r"周末|[下上这本每]周|星期|月.{1,2}[号日]|大后天|前天", message):
+            return None
+        return due(default, today)
+    if len(matches) != 1 or re.search("每|大后天|下下周|上上周", message):
+        return None
+    value = matches[0]
+    if value[0].isdigit():
+        try:
+            return date.fromisoformat(value).isoformat()
+        except ValueError:
+            return None
+    if "周" not in value and "星期" not in value:
+        return due(value, today)
+    now = date.fromisoformat(today)
+    delta = "一二三四五六日".index(value[-1].replace("天", "日")) - now.weekday()
+    if value[0] in "上下这本":
+        delta += {"下": 7, "上": -7}.get(value[0], 0)
+    else:
+        delta %= 7
+    return (now + timedelta(days=delta)).isoformat()
+
+
+def participant_ids(message, names, me):
+    # Only accept a complete list. An unmatched nickname must never become an all-room bill.
+    if re.search("不算|不含|除外|不参与|不分摊|单独|各付|每人|按比例|不包括|除了", message):
+        return []
+    split = re.search(r"([^，,。；：:\s]+?)(?:均摊|平摊|分摊|AA)[。！! ]*$", message, re.I)
+    if split:
+        group = re.split(r"(?:元|块钱?)", split[1])[-1]
+        group = re.sub(r"^(?:只|由|让|改成|改为)+", "", group)
+        if group.startswith(("和", "跟")):
+            group = "我" + group
+        if group in ("", "大家", "全寝室", "全员", "所有人", "我们"):
+            if any(n in message for n in names.values()) or re.search("只和|跟|和|两人|[二三四五六2-6]个?人", message):
+                return []
+            return list(names)
+        people = []
+        for name in re.split("[和跟、与]", group):
+            ids = [me] if name == "我" else [k for k,v in names.items() if v == name]
+            if len(ids) != 1 or ids[0] in people:
+                return []
+            people.append(ids[0])
+        if any(n in message and k not in people for k,n in names.items()):
+            return []
+        return people
+    if any(n in message for n in names.values()) or re.search("只和|两人|[二三四五六2-6]个?人|跟|和|分摊|平摊|均摊|AA", message, re.I):
+        return []
+    return list(names)
+
+
+def bill_preview(room, title, amount, participants):
+    if not participants:
+        return "请列清参与人，比如“垃圾袋 20 元，我和阿泽平摊”。这笔还没记。", None
+    cents = int(Decimal(amount)*100)
+    shares = split_shares(cents, participants)
+    lines = [f"{room['members'][s['member_id']]}  {money(s['cents'])}" for s in shares]
+    return (f"公共记账 · {title}  {money(cents)}\n" + "\n".join(lines),
+            dict(tool="bill", stamp=room["stamp"], title=title, amount=amount, participants=participants))
+
+
+def amend(form, message, fetch):
+    """Only the current, unsubmitted preview can be amended."""
+    tool = form["tool"]
+    edit = re.fullmatch(r"(?:不对[，, ]*)?(?:金额|日期|负责人|内容)?(?:改成|改为|换成|改到|换到)[：: ]*(.+)", message)
+    if not edit or tool not in ("bill", "assign", "demand"):
+        return None
+    room = fetch("GET", "/business/" + tool)
+    if room["stamp"] != form["stamp"]:
+        return "寝室记录有变化，请重新说一遍，我再帮你核对。", None
+    value = edit[1].strip()
+    if tool == "bill":
+        match = AMOUNT.fullmatch(value)
+        if match and Decimal(match[1]) > 0:
+            return bill_preview(room, form["title"], match[1], form["participants"])
+        if re.search("均摊|平摊|分摊|AA", value, re.I):
+            return bill_preview(room, form["title"], form["amount"],
+                                participant_ids(value, room["members"], room["owner"]))
+        return "请一次改一项，比如“改成 25 元”或“改成我和阿泽平摊”。请重新提供完整账单。", None
+    if tool == "demand":
+        return public_preview(room, value)
+    if DATE.fullmatch(value):
+        return task_preview(room, form["title"], form["owner"], task_date(value, room["today"], "不限"))
+    people = [k for k,n in room["members"].items() if n == value]
+    owner = room["owner"] if value == "我" else people[0] if len(people) == 1 else None
+    return task_preview(room, form["title"], owner, form["due"])
+
+
+def public_preview(room, text):
+    if len(text) < 2:
+        return "想让大家看到什么内容呀？", None
+    return ("以你的名字向全寝室公开诉求\n"+text+"\n公约仍需另行审核。",
+            dict(tool="demand", stamp=room["stamp"], text=text))
+
+
+def task_preview(room, title, owner, target):
+    if not owner or not title or target in (None, "不限"):
+        return "请说清一位负责人、日期和任务，比如“安排阿泽明天拖地”。", None
+    if any(t["owner"] == owner and due(t["due"], room["today"]) == target and
+           t["title"] == title for t in room["tasks"]):
+        return "当天已经有这项安排啦，没有重复添加。", None
+    return (f"新增公共待办 · {title}\n{target} · {room['members'][owner]}负责",
+            dict(tool="assign", stamp=room["stamp"], title=title, owner=owner, due=target))
+
+
 def covenant_rows(message, room):
+    if REVIEW.search(message):
+        return []
     clauses, names = room["clauses"], room["members"]
     quiet = [c for c in clauses if c["kind"] == "quiet"]
     if quiet and re.search("安静|外放|静音|几点", message):
@@ -98,6 +227,18 @@ def resolve(plan, message, room):
         return label, dict(tool=tool, stamp=room["stamp"], **fields)
 
     if tool == "covenant":
+        if REVIEW.search(message):
+            review = room.get("review")
+            if not review:
+                return "还没有公约草案。", None
+            if review["status"] != "draft":
+                return "当前公约已生效。" if room["clauses"] else "暂无待审核草案。", None
+            if review["conflicts"]:
+                return "最新草案还有分歧，请先到寝室公约里协商。", None
+            waiting = [name for k,name in names.items() if k not in review["approvals"]]
+            return (f"草案 v{review['version']} · 已确认 {len(names)-len(waiting)}/{len(names)}"
+                    + "\n待确认：" + "、".join(waiting)
+                    + ("\n原公约仍在生效。" if room["clauses"] else "\n尚未生效。")), None
         rows = covenant_rows(message, room)
         if not rows:
             return "我翻过啦，寝室还没有生效的公约。", None
@@ -105,42 +246,67 @@ def resolve(plan, message, room):
 
     if tool == "demand":
         text = re.sub(r"^(?:请|帮我|请帮我)?(?:提交|发布|公开|增加|新增|提一条)(?:一条|一个)?(?:公开)?(?:诉求|需求|建议)?[，：: ]*", "", message)
-        if len(text) < 2:
-            return "想让大家看到什么内容呀？", None
-        return draft("以你的名字向全寝室公开诉求\n"+text+"\n公约仍需另行审核。", text=text)
+        return public_preview(room, text)
 
     if tool == "bill":
-        amounts = re.findall(r"(?<![\d.\-负])([0-9]{1,6}(?:\.[0-9]{1,2})?)\s*(?:元|块|人民币)", message)
+        amounts = AMOUNT.findall(message)
         if len(amounts) != 1 or Decimal(amounts[0]) <= 0 or not plan.subject or plan.subject not in message:
-            return "再告诉我一次物品和一笔明确的金额吧，比如“帮我记垃圾袋 20 元”。", None
-        if re.search("单独|不算|除外|不参与|只和|两人|[二三四五六2-6]个人|不分摊", message) or any(n in message for n in names.values()):
-            return "这笔涉及指定分摊人，请在公共事务里选择参与成员。我还没记账。", None
-        return draft(f"公共记账 · {plan.subject} {money(int(Decimal(amounts[0])*100))}\n全员均摊（{'、'.join(names.values())}）",
-                     title=plan.subject, amount=amounts[0], participants=list(names))
+            return "请告诉我物品和一笔明确的金额，比如“帮我记垃圾袋 20 元”。", None
+        return bill_preview(room, plan.subject, amounts[0], participant_ids(message, names, me))
+
+    if tool == "settle":
+        matches = [(b, s) for b in room["bills"] if b["title"] in message and me not in b["settled"]
+                   for s in b["shares"] if s["member_id"] == me]
+        if (len(matches) != 1 or re.search("没|不|吗|？|[?]|帮他|帮她|替|未结清", message)
+                or any(n in message for k,n in names.items() if k != me)):
+            return "请核对账单名称，只能标记自己的一笔未结清分摊。同名账单请到公共记账里选。", None
+        bill, share = matches[0]
+        return draft(f"标记本人已结清 · {bill['title']}\n你的份额 {money(share['cents'])} · 不会发起转账",
+                     bill_id=bill["id"])
 
     if tool == "bills":
         if re.search("今天|昨天|本月|这月|上月|这周|本周|上周", message):
             return "账单还没有记录日期，暂时查不了指定时段。可以问我全部未结清的分摊。", None
         rows, total = [], 0
-        for b in room["bills"]:
+        selected = [b for b in room["bills"] if b["title"] in message]
+        for b in selected or room["bills"]:
+            archived = all(s["member_id"] in b["settled"] for s in b["shares"])
+            if "归档" in message and not archived:
+                continue
             share = next((s for s in b["shares"] if s["member_id"] == me), None)
             if (plan.mine or plan.pending) and (not share or plan.pending and me in b["settled"]):
                 continue
             info = "未参与" if not share else "你分摊 "+money(share["cents"])+(" · 已结清" if me in b["settled"] else " · 未结清")
             if share and me not in b["settled"]:
                 total += share["cents"]
+            if archived:
+                info += " · 已归档"
+            if selected and re.search("谁|明细|各自|每人", message):
+                info += "\n" + "\n".join(
+                    f"{names.get(s['member_id'], '原成员')}  {money(s['cents'])}  "
+                    + ("已结清" if s["member_id"] in b["settled"] else "未结清")
+                    for s in b["shares"])
             rows.append(f"{b['title']} 共{money(b['total_cents'])}，{info}")
-        return ("你还未结清 "+money(total)+("，只列最后 8 笔" if len(rows)>8 else "")+"\n"+"\n".join(rows[-8:]) if rows else "没查到符合条件的公共账单。"), None
+        return (("所列账单中你未结清 " if selected else "你还未结清 ")+money(total)+("，只列最后 8 笔" if len(rows)>8 else "")+"\n"+"\n".join(rows[-8:]) if rows else "没查到符合条件的公共账单。"), None
 
     today = room["today"]
     day = next((d for d in ("今天","明天","后天","昨天") if d in message), plan.day)
-    iso = re.search(r"\d{4}-\d{2}-\d{2}", message)
-    target = iso[0] if iso else due(day, today)
+    target = task_date(plan._reference_day or message, today, day)
     tasks = room["tasks"]
     def line(t):
         return f"{t['due']} · {names[t['owner']]} · {t['title']}"
-    if re.search("下周|上周|这周|本周|星期|周[一二三四五六日天]|月.{1,2}[号日]", message) and not iso:
-        return "请带上具体日期再问一次，比如 2026-12-25，或者说今天、明天。", None
+    if target is None:
+        return "请指定单独一天，比如明天、下周三或完整日期。", None
+    if tool == "assign":
+        people = [k for k,n in names.items() if n in message]
+        owner = people[0] if len(people) == 1 else None
+        if plan.person and plan.person not in ("我","自己","本人") and plan.person not in names.values():
+            return task_preview(room, plan.subject, None, target)
+        if not people and re.search("安排我|我负责|给我|我来|由我", message):
+            owner = me
+        if not DATE.search(message) or plan.subject not in message or re.search("每天|每周|轮流|轮值|[点时]|[:：]\\d", message):
+            return "目前可以安排单日待办，请写明日期、负责人和任务。周期轮值请用任务设置。", None
+        return task_preview(room, plan.subject, owner, target)
     if tool == "swap":
         people = [i for i,n in names.items() if i != me and n in message]
         if len(people) != 1:

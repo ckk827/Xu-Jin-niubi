@@ -6,12 +6,23 @@ import httpx
 from pathlib import Path
 from queue import SimpleQueue
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from memory_recall import recall, context, dialogue_state, confirmation_target
+from memory_recall import followup_topic, recall, context, dialogue_state, confirmation_target
 
 def data(*texts):
     return dict(owner="m1",items=[dict(text=t,kind="personal",owner="m1",expires=None) for t in texts])
 
 class RecallTests(unittest.TestCase):
+    def test_followup_topic(self):
+        h = [dict(user="聊聊我的值日", assistant="你想知道什么？", grounded=False)]
+        query = followup_topic(h, "那是周几来着？")
+        self.assertEqual([r["内容"] for r in recall(data("周三扫地", "周四考试"),query)], ["周三扫地"])
+        self.assertFalse(followup_topic(h, "那我的考试是周几？"))
+        self.assertFalse(followup_topic(h, "它叫什么？"))
+        for extra in [dict(user="不是",relation="否定"),dict(user="换个话题"),dict(user="值日和考试"),
+                      dict(user="查值日",tool="tasks"),dict(user="好累"),dict(user="值日改到周六")]:
+            self.assertFalse(followup_topic(h+[dict(assistant="好",**extra)], "那是周几？"))
+        self.assertEqual(followup_topic([dict(user="我养的猫",assistant="叫小白吗？")],"它叫啥？"),"我养的猫")
+
     def test_duty_topics(self):
         d = data("我每周三负责扫地", "我周六去游泳")
         for message in ("值日", "谁负责打扫寝室", "地板全是灰", "卫生任务是什么", "今天轮到谁值日"):

@@ -171,7 +171,7 @@ def main():
                 path = "/reminders/" + reminder["id"] + "/delivered"
                 view.page().runJavaScript("if(ui.member===" + json.dumps(reminder["target"]) + ") api(" + json.dumps(path) + ",'POST',{device:'pc'}).catch(()=>{});")
         view.page().runJavaScript("""JSON.stringify(typeof ui !== 'undefined' && ui.state && ui.state.identity?.member_id===ui.member
-            ? {owner:ui.member, pet:ui.state.identity.companion, items:ui.state.reminders.filter(r=>r.target===ui.member && !r.read && r.devices.includes('pc'))
+            ? {owner:ui.member, pet:ui.error ? {...ui.state.identity.companion, offline:true} : ui.state.identity.companion, items:ui.state.reminders.filter(r=>r.target===ui.member && !r.read && r.devices.includes('pc'))
               .map(({id,kind,target,devices,message})=>({id,kind,target,devices,message:window.soulbandCompanion?'':message}))}
             : {})""", received)
     notifier = QTimer(window)
