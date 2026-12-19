@@ -3,6 +3,7 @@ import hashlib
 import ipaddress
 import secrets
 import time
+from access import cancel_codes
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -164,6 +165,7 @@ def revoke(request: Request,x_member_id: str = Header(default="m1")):
         p=person(state,x_member_id)
         state["mobile_sessions"]={k:v for k,v in state.get("mobile_sessions",{}).items() if v["member_id"]!=x_member_id}
         phone=next(d for d in p["devices"] if d["id"]=="phone")
+        cancel_codes(state, x_member_id, "phone")
         phone.update(signal="unknown",expires_at=0,error="手机配对已解除")
         state["analysis"]=None
         return {"ok":True}

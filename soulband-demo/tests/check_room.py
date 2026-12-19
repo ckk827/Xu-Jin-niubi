@@ -35,7 +35,17 @@ try:
     stack.resize(1360,1040)
     web=QWebEngineView()
     stack.addWidget(web)
+    os.environ['SOULBAND_FIRST_RUN']='1'
     bridge=Companion(stack,QSystemTrayIcon(stack),trial=True)
+    assert not bridge.pet.isVisible() and not bridge.pet.timer.isActive()
+    bridge.toggle_pet()
+    assert not bridge.pet.isVisible()
+    first=storage.read()
+    import app as host_app
+    status=host_app.companion_status(first,'m1')
+    bridge.sync('m1',dict(status,setup_pending=True))
+    assert not bridge.pet.isVisible()
+    bridge.sync('m1',dict(status,setup_pending=False))
     assert bridge.pet.isVisible()
     mode=MemberMode(stack,stack,web,desktop.URL,QTimer())
     mode.companion=bridge
@@ -75,6 +85,30 @@ try:
     assert bridge.chat.chat_model.isVisible()
     bridge.chat.model_toggle.click()
     room=bridge.chat.room
+    from unittest.mock import Mock
+    music=Mock()
+    music.isPlaying.return_value=False
+    bridge.pet.clips["dance"]=music
+    bridge.pet.sound=True
+    QTest.mouseClick(room.dance_button,Qt.LeftButton)
+    music.play.assert_called_once()
+    assert room.timer.interval()==16
+    room.grab()
+    room.react("idle")
+    music.stop.assert_called_once()
+    QTest.mouseClick(room.dance_button,Qt.LeftButton)
+    assert room.action=="dance"
+    assert not bridge.chat.windowIcon().pixmap(32,32).isNull()
+    clip=Mock()
+    bridge.pet.clips={'pat':clip,'tickle':clip,'nuzzle':clip}
+    bridge.pet.sound=True
+    touch=QPoint(round(room.x*room.width()/600),round(room.height()*.81-min(room.width(),room.height())*.23))
+    QTest.mouseClick(room,Qt.LeftButton,pos=touch)
+    clip.play.assert_called_once()
+    bridge.pet.quiet=True
+    QTest.mouseClick(room,Qt.LeftButton,pos=touch)
+    clip.play.assert_called_once()
+    bridge.pet.quiet=False
     QTest.mouseClick(room,Qt.LeftButton,pos=QPoint(30,room.height()-40))
     QTest.qWait(2300)
     assert room.x<200
@@ -91,6 +125,8 @@ try:
     QTest.qWait(300)
     assert stack.currentWidget() is web and not room.timer.isActive() and not bridge.chat.entry.text()
     assert bridge.pet.isVisible() and bridge.pet.timer.isActive()
+    bridge.pet.act('pat')
+    assert clip.play.call_count>=2
     bridge.hide_pet()
     web.page().runJavaScript("document.querySelector('.nav [data-page=private]').click()")
     QTest.qWait(350)

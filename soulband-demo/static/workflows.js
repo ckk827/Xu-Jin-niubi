@@ -24,7 +24,8 @@ document.addEventListener('submit',async event=>{
     try{const r=await api('/access/redeem','POST',{code:val('login-code').trim(),platform:'web'});sessionStorage.setItem('soulband-token',r.token);ui.member=r.member_id;await refresh();}catch(e){const error=document.getElementById('login-error');if(error)error.textContent=e.message;}return;
   }
   const operations={
-    'profile-form':()=>api('/profile','PUT',{name:val('profile-name')}),
+    'register-form':()=>api('/local-account','PUT',{name:val('profile-name'),avatar:f.elements.namedItem('avatar').value}),
+    'profile-form':()=>api('/profile','PUT',{name:val('profile-name'),avatar:f.elements.namedItem('avatar')?.value}),
     'member-add-form':()=>api('/members','POST',{name:val('new-member-name')}),
     'assistant-form':async()=>{const r=await api('/assistant','POST',{text:val('question')});ui.assistantReply=r.reply;ui.confirmTask=r.confirm_task_id;},
     'need-prepare-form':async()=>{ui.need=await api('/needs/prepare','POST',{text:val('need-raw')});},
@@ -36,7 +37,7 @@ document.addEventListener('submit',async event=>{
     'swap-form':async()=>{await api('/swaps','POST',{task_id:val('swap-own'),other_task_id:val('swap-other')});closeModal();},
     'participation-form':()=>api('/participation','PUT',{devices:[...document.querySelectorAll('[name="participant-device"]:checked')].map(v=>v.value)})
   };
-  if(operations[f.id]){event.preventDefault();return act(operations[f.id],({'profile-form':'昵称已保存','participation-form':'参与设备已更新','member-add-form':'已添加室友'})[f.id]||'已完成');}
+  if(operations[f.id]){event.preventDefault();return act(operations[f.id],({'profile-form':'个人资料已保存','participation-form':'参与设备已更新','member-add-form':'已添加室友'})[f.id]||'已完成');}
 });
 document.addEventListener('click',event=>{
   const b=event.target.closest('[data-action]');if(!b||b.disabled)return;
@@ -54,7 +55,8 @@ document.addEventListener('click',event=>{
     'settle':()=>api('/bills/'+id+'/settle','POST')
   };
   if(action==='logout'){api('/access/logout','POST').finally(()=>{sessionStorage.removeItem('soulband-token');loginView();});return;}
-  if(operations[action])return act(operations[action],({'profile-form':'昵称已保存','participation-form':'参与设备已更新','member-add-form':'已添加室友'})[f.id]||'已完成');
+  if(operations[action])return act(operations[action],action==='settle'?
+    bill=>bill.settled_at?'全员已结清，账单已归档。':'已确认本人结清。':'已完成');
 });
 
 // Task operations live on Public Affairs; reuse the existing server permissions.
@@ -83,8 +85,13 @@ function profilePanel(){
   return `  <section class="card panel"><div class="panel-title"><span class="panel-head">${icon('pc',17)}个人资料与设备</span></div><p class="panel-sub">只使用勾选设备的状态。没有数据时显示未知。</p>${nicknameForm()}${participationForm()}<hr>${s.identity?.local_demo?`${memberForm()}${button('打开设备联机','to-connection','secondary')}`:button('退出当前设备登录','logout','secondary')}${window.milkTheme?'':`<hr>${button('检查真实模型连接','check-model','secondary')}${ui.modelStatus?`<p class="panel-sub mt-3">${esc(ui.modelStatus)}</p>`:''}${p?`<hr><p class="panel-sub">撤销当前公约需全员分别确认。</p>${button('同意撤销当前公约','revoke-covenant','ghost small')}`:''}`}</section>`;
 }
 
-function nicknameForm(){
-  return `<form id="profile-form"><div class="field"><label for="profile-name">我的昵称</label><input id="profile-name" value="${esc(me().name)}" maxlength="20" required></div><button class="btn secondary">保存我的昵称</button></form>`;
+function nicknameForm(first=false){
+  const current=first?{...me(),avatar:'little'}:me();
+  return `<form id="${first?'register-form':'profile-form'}">
+    <fieldset class="frog-avatars"><legend>我的头像</legend>
+    ${[['initial','昵称缩写'],['big','大奶蛙'],['little','小奶蛙']].map(([key,name])=>
+      `<label><input type="radio" name="avatar" value="${key}" ${key===(current.avatar||'initial')?'checked':''}>${avatar({...me(),avatar:key})}${name}</label>`).join('')}
+    </fieldset><div class="field"><label for="profile-name">我的昵称</label><input id="profile-name" value="${first?'':esc(me().name)}" placeholder="室友怎么称呼你？" maxlength="20" required></div><button class="btn ${first?'':'secondary'}">${first?'创建本机账户':'保存个人资料'}</button></form>`;
 }
 
 function participationForm(){

@@ -290,9 +290,32 @@ class BusinessActivity : Activity() {
                 form("记账", listOf("名称" to "", "金额（元）" to "")) { mutate("/bills", json("title" to it[0], "amount" to it[1], "participants" to JSONArray(people.filterIndexed { i, _ -> checked[i] }.map { it.getString("id") }))) }
             }.setNegativeButton("取消", null).show()
         }
-        objects(array("bills")).reversed().forEach { b ->
-            note("${b.getString("title")} · ${b.getInt("total_cents")} 分\n" + objects(b.getJSONArray("shares")).joinToString("\n") { "${name(it.getString("member_id"))}：${it.getInt("cents")} 分" })
-            if (objects(b.getJSONArray("shares")).any { it.getString("member_id") == owner }) button("确认本人已结清 ${b.getString("id")}") { mutate("/bills/${b.getString("id")}/settle") }
+        val bills = objects(array("bills")).reversed()
+        fun showBill(b: JSONObject) {
+            val id = b.getString("id")
+            val shares = objects(b.getJSONArray("shares"))
+            val settled = b.optJSONArray("settled") ?: JSONArray()
+            val paid = (0 until settled.length()).map { settled.getString(it) }
+            note("${b.getString("title")} · ${b.getInt("total_cents")} 分\n" + shares.joinToString("\n") {
+                val member = it.getString("member_id")
+                "${name(member)}：${it.getInt("cents")} 分" + if (member in paid) " ✓" else ""
+            })
+            if (b.optBoolean("archived")) {
+                note(if (b.has("cancelled_at")) "已撤销" else "已结清")
+                return
+            }
+            if (owner !in paid && shares.any { it.getString("member_id") == owner })
+                button("确认本人已结清 $id") { mutate("/bills/$id/settle") }
+            if (b.optString("created_by") == owner) button("撤销账单") {
+                AlertDialog.Builder(this).setMessage("撤销这笔账单并归档？已付款项需自行协商退还。")
+                    .setNegativeButton("取消", null).setPositiveButton("撤销") { _, _ -> mutate("/bills/$id/cancel") }.show()
+            }
+        }
+        bills.filterNot { it.optBoolean("archived") }.forEach { showBill(it) }
+        val history = bills.filter { it.optBoolean("archived") }
+        if (history.isNotEmpty()) {
+            note("已归档账单（${history.size}）")
+            history.forEach { showBill(it) }
         }
     }
     private fun assistant() {

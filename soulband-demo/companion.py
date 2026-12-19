@@ -1,4 +1,5 @@
 """Qt-only bridge. The standalone frog never imports the host."""
+import os
 import sys
 import json
 from pathlib import Path
@@ -27,7 +28,7 @@ class Companion(QObject):
         self.room_timer.setInterval(100)
         self.room_timer.timeout.connect(self.align_room)
         self.measuring = False
-        self.menu.addAction("和奶蛙聊聊", self.open_chat)
+        self.chat_action = self.menu.addAction("和奶蛙聊聊", self.open_chat)
         self.toggle = self.menu.addAction("隐藏奶蛙", self.toggle_pet)
         self.menu.addSeparator()
         self.menu.addAction("退出宿伴和奶蛙", self.quit)
@@ -54,7 +55,14 @@ class Companion(QObject):
         self.pet.installEventFilter(self)
         window.installEventFilter(self)
         QApplication.instance().aboutToQuit.connect(self.shutdown)
-        self.pet.show()
+        self.guided = os.getenv("SOULBAND_EDITION")=="user" or os.getenv("SOULBAND_FIRST_RUN")=="1"
+        self.waiting = self.guided
+        if self.waiting:
+            self.pet.timer.stop()
+            self.toggle.setEnabled(False)
+            self.chat_action.setEnabled(False)
+        else:
+            self.pet.show()
 
     def bind(self, mode):
         self.mode = mode
@@ -74,7 +82,7 @@ class Companion(QObject):
             self.pet.hide()
             self.toggle.setEnabled(False)
         else:
-            self.toggle.setEnabled(True)
+            self.toggle.setEnabled(not self.waiting)
             if self.restore_pet and not self.stopping:
                 self.pet.act("idle")
                 self.pet.timer.start()
@@ -131,6 +139,9 @@ class Companion(QObject):
         view.page().scripts().insert(script)
 
     def open_chat(self, in_room=False):
+        if self.waiting:
+            self.open_window()
+            return
         if self.chat is None:
             from frog_chat import Chat
             self.chat = Chat(self.window, self.pet)
@@ -220,6 +231,23 @@ class Companion(QObject):
             self.pet.quiet = False
         if not context:
             return
+        if self.guided:
+            pending = bool(state.get("setup_pending"))
+            if pending != self.waiting:
+                self.waiting = pending
+                self.chat_action.setEnabled(not pending)
+                self.toggle.setEnabled(not pending)
+                if pending:
+                    self.pet.timer.stop()
+                    self.pet.hide()
+                    self.bubble.hide()
+                elif not self.chat or not self.chat.isVisible():
+                    self.pet.act("wave")
+                    self.pet.timer.start()
+                    self.pet.show()
+                    self.toggle.setText("隐藏奶蛙")
+            if pending:
+                return
         tasks = state["tasks"]
         completed = next((key for key,done in tasks.items() if done and self.previous_tasks.get(key) is False),None)
         self.previous_tasks = tasks
@@ -299,6 +327,8 @@ class Companion(QObject):
             self.open_window()
 
     def toggle_pet(self):
+        if self.waiting:
+            return
         if self.pet.isVisible():
             self.hide_pet()
         else:

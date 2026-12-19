@@ -31,6 +31,11 @@ storage.mutate(lambda s: s.update(mode="ollama", model=os.getenv("SOULBAND_TEST_
 next(a for a in bridge.menu.actions() if a.text()=="和奶蛙聊聊").trigger()
 chat = bridge.chat
 assert chat.isVisible()
+with patch.object(bridge, "guided", True), patch.object(bridge, "context", (True, "m2")), patch(
+        "frog_chat.settings", return_value={"mode":"unconfigured","model":"","api_base_url":""}):
+    chat.reset()
+    assert chat.config["mode"]=="ollama" and chat.config["model"]=="qwen3:8b"
+chat.reset()
 original = chat.config["model"]
 chat.switch_model(1)
 assert chat.config["model"] == "qwen3:8b"

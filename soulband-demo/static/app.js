@@ -115,12 +115,16 @@ function person(id){return ui.state.members.find(m=>m.id===id);}
 function me(){return person(ui.member);}
 function active(){return ui.state.proposals.find(p=>p.id===ui.state.active_id);}
 function latest(){return ui.state.proposals.at(-1);}
-function avatar(m,cls=''){return `<div class="avatar ${esc(m.color)} ${cls}">${esc(m.name.slice(-1))}</div>`;}
+function avatar(m,cls=''){
+  const src=m.avatar==='big'?'frog.png':m.avatar==='little'?'brand.svg':null;
+  const face=src?`<img alt="" src="/static/milk/${src}" style="width:90%;height:90%;object-fit:contain">`:esc(m.name.slice(-1));
+  return `<div class="avatar ${esc(m.color)} ${cls}">${face}</div>`;
+}
 function modeTag(){return `<span class="mode-tag ${['ollama','external'].includes(ui.state.mode)?'real':''}">${icon(ui.state.mode==='demo'?'spark':'shield',12)}${modelLabel()}</span>`;}
 function empty(text,name='leaf'){return `<div class="empty">${icon(name,27)}${text}</div>`;}
 function button(text,action,kind='',name='',attrs=''){return `<button type="button" class="btn ${kind}" data-action="${action}" ${attrs} ${ui.busy?'disabled':''}>${name?icon(name,15):''}${text}</button>`;}
 function guide(title,steps,hint){return `<section class="guide" aria-label="${esc(title)}"><div class="guide-title">${icon('spark',15)}${esc(title)}</div><div class="guide-steps">${steps.map(([text,state],i)=>`${i?'<span class="guide-arrow">›</span>':''}<span class="guide-step ${state||''}">${state==='done'?icon('check',12):''}${esc(text)}</span>`).join('')}</div><p class="guide-hint">${hint}</p></section>`;}
-function go(page){ui.page=page;ui.inbox=false;render();if(page==='connection')loadConnection();window.scrollTo({top:0,behavior:'smooth'});}
+function go(page){ui.tour=null;ui.bookOpen=false;ui.page=page;ui.inbox=false;render();if(page==='connection')loadConnection();window.scrollTo({top:0,behavior:'smooth'});}
 
 const busyLabels={analysis:'判断寝室状态并安排提醒',proposal:'综合需求生成公约草案'};
 function busyBarText(runtime){
@@ -180,7 +184,7 @@ function applyLive(live){
 
 async function refresh(force=true){
   const previous=ui.state?.revision;
-  const affairsKey=s=>s?JSON.stringify([s.tasks,s.task_settings,s.bills,s.swaps,s.members.map(m=>[m.id,m.name,m.color]),s.identity,s.mode,s.runtime?.error,s.reminders.filter(n=>!n.read).map(n=>n.id)]):null;
+  const affairsKey=s=>s?JSON.stringify([s.tasks,s.task_settings,s.bills,s.swaps,s.members.map(m=>[m.id,m.name,m.color,m.avatar]),s.identity,s.mode,s.runtime?.error,s.reminders.filter(n=>!n.read).map(n=>n.id)]):null;
   const previousAffairs=ui.page==='affairs'?affairsKey(ui.state):null;
   const previousConnection=JSON.stringify([ui.state?.mode,ui.state?.model,ui.state?.api_base_url,ui.state?.api_key_saved,ui.state?.identity?.local_demo,ui.state?.room_setup_pending]);
   const previousView=JSON.stringify([ui.state?.clock,ui.state?.members,ui.state?.analysis?.context_key,ui.state?.local_sensor]);
@@ -295,7 +299,15 @@ function paint(){
 
   </header><div class="content ${!ui.inbox&&['agreement','affairs'].includes(ui.page)?'reading-page':''}">${ui.error?`<div class="error-bar">${esc(ui.error)}</div>`:''}${ui.state.runtime.error?`<div class="error-bar">${esc(ui.state.runtime.error)} ${button('重新判断','analyze','small secondary')}</div>`:''}
   ${ui.inbox?inboxPage():({room:()=>heading('奶蛙','',button('室友留言','to-private','secondary small','chat'))+'<div id="frog-room-slot"></div>',overview:overviewPage,models:modelsPage,agreement:agreementPage,affairs:affairsPage,workflows:workflowPage,private:privatePage,settings:settingsPage,connection:connectionPage}[ui.page])()}
-  </div></main></div>`);
+  </div></main></div>${window.milkTheme?.starter()||''}`);
+  if(ui.tour&&ui.tour===ui.page&&!ui.inbox){
+    const target=document.querySelector(({agreement:'#demand-form',affairs:'#bill-form',settings:'.profile-heading'})[ui.tour]);
+    if(target){
+      target.classList.add('guide-focus');
+      if(ui.justVisited)target.scrollIntoView({block:'center'});
+      ui.justVisited=false;
+    }
+  }
   if(!window.milkTheme&&!ui.state.identity?.local_demo){const picker=document.getElementById('identity-select');picker.disabled=true;picker.options.length=0;picker.add(new Option(current.name+(ui.state.identity?.seat?' · 同机座位':' · 已配对'),current.id));}
   updateRuntimeBar();
 }
@@ -362,7 +374,25 @@ ${milk?`<div class="draft-action">${button(p||questions.length?'重新生成草�
 </div></div>`;
 }
 
-function affairsPage(){return heading('公共事务','公共事务清楚记录，计算交给程序。')+`<div class="two-col"><div class="stack"><section class="card panel"><div class="panel-title">${icon('tasks',17)}公共待办<span class="tag">${ui.state.tasks.filter(t=>!t.done).length} 项未完成</span></div><div class="affairs-actions">${button('新增任务','affairs-task-modal','small','plus','data-form="task-create-form"')}${ui.state.tasks.length?button('删除任务','tasks-delete','small secondary task-delete'):''}${button('任务设置','task-settings','small secondary','settings')}${button('任务互换','affairs-task-modal','small secondary','users','data-form="swap-form"')}</div>${taskSettingsSummary()}${ui.state.tasks.length?taskLines(true):empty('还没有待办，点击「新增任务」开始。','tasks')}</section>${affairsSwapRequests()}</div><section class="card panel"><div class="panel-title">${icon('wallet',17)}公共记账</div><form id="bill-form"><div class="field"><label for="bill-title">账单名称</label><input id="bill-title" maxlength="80" placeholder="例如：洗衣液与垃圾袋" required></div><div class="field"><label for="bill-amount">总金额（元）</label><input id="bill-amount" inputmode="decimal" pattern="[0-9]{1,6}([.][0-9]{1,2})?" placeholder="例如：39.90" required></div><div class="field"><label>参与分账成员</label><div class="check-row">${ui.state.members.map(m=>`<label><input name="bill-member" type="checkbox" value="${m.id}" checked> ${esc(m.name)}</label>`).join('')}</div></div><button class="btn small" type="submit">${icon('plus',13)}记一笔公共账单</button></form>${ui.state.bills.length?ui.state.bills.slice().reverse().map(b=>`<article class="bill"><div class="bill-head"><strong>${esc(b.title)}</strong><b>¥ ${(b.total_cents/100).toFixed(2)}</b></div><div class="bill-shares">${b.shares.map(s=>`<span>${esc(person(s.member_id).name)} · ¥ ${(s.cents/100).toFixed(2)}</span>`).join('')}</div>${b.shares.some(v=>v.member_id===ui.member)?button((b.settled||[]).includes(ui.member)?'本人已确认结清':'确认本人已结清','settle','small secondary','',`data-id="${b.id}"`):''}</article>`).join(''):empty('暂无账单','wallet')}</section></div>`;}
+function billList(){
+  const bills=ui.state.bills.slice().reverse();
+  const history=bills.filter(b=>b.archived);
+  const row=b=>{
+    const id=esc(b.id), paid=b.settled||[];
+    const mine=b.shares.some(v=>v.member_id===ui.member);
+    const removable=b.created_by?b.created_by===ui.member:ui.state.identity?.local_demo;
+    const status=b.cancelled_at?'已撤销':b.archived?'已结清':paid.length+' / '+b.shares.length+' 已结清';
+    return `<article class="bill"><div class="bill-head"><strong>${esc(b.title)}</strong><b>¥ ${(b.total_cents/100).toFixed(2)}</b></div>
+      <small>${status}</small>
+      <div class="bill-shares">${b.shares.map(s=>`<span>${esc(person(s.member_id).name)} · ¥ ${(s.cents/100).toFixed(2)}${paid.includes(s.member_id)?' ✓':''}</span>`).join('')}</div>
+      ${!b.archived&&mine&&!paid.includes(ui.member)?button('确认本人已结清','settle','small secondary','',`data-id="${id}"`):''}
+      ${!b.archived&&removable?button('撤销账单','cancel-bill','small ghost','',`data-id="${id}"`):''}</article>`;
+  };
+  return (bills.filter(b=>!b.archived).map(row).join('')||empty('暂无待结清账单','wallet'))+
+    (history.length?`<details id="bill-history" class="more-info"><summary>已归档账单（${history.length}）</summary>${history.map(row).join('')}</details>`:'');
+}
+
+function affairsPage(){return heading('公共事务','公共事务清楚记录，计算交给程序。')+`<div class="two-col"><div class="stack"><section class="card panel"><div class="panel-title">${icon('tasks',17)}公共待办<span class="tag">${ui.state.tasks.filter(t=>!t.done).length} 项未完成</span></div><div class="affairs-actions">${button('新增任务','affairs-task-modal','small','plus','data-form="task-create-form"')}${ui.state.tasks.length?button('删除任务','tasks-delete','small secondary task-delete'):''}${button('任务设置','task-settings','small secondary','settings')}${button('任务互换','affairs-task-modal','small secondary','users','data-form="swap-form"')}</div>${taskSettingsSummary()}${ui.state.tasks.length?taskLines(true):empty('还没有待办，点击「新增任务」开始。','tasks')}</section>${affairsSwapRequests()}</div><section class="card panel"><div class="panel-title">${icon('wallet',17)}公共记账</div><form id="bill-form"><div class="field"><label for="bill-title">账单名称</label><input id="bill-title" maxlength="80" placeholder="例如：洗衣液与垃圾袋" required></div><div class="field"><label for="bill-amount">总金额（元）</label><input id="bill-amount" inputmode="decimal" pattern="[0-9]{1,6}([.][0-9]{1,2})?" placeholder="例如：39.90" required></div><div class="field"><label>参与分账成员</label><div class="check-row">${ui.state.members.map(m=>`<label><input name="bill-member" type="checkbox" value="${m.id}" checked> ${esc(m.name)}</label>`).join('')}</div></div><button class="btn small" type="submit">${icon('plus',13)}记一笔公共账单</button></form>${billList()}</section></div>`;}
 
 function privatePage(){return heading('私密沟通','先说说我的处境和需要，再整理成我可以对舍友说的话。')+`<div class="private-layout"><section class="card panel"><div class="panel-title">${icon('lock',17)}表达内容</div><p class="panel-sub">原文不保存。整理后可编辑，确认后才发送。</p><form id="private-form"><div class="field"><label for="private-text">发生了什么，对我有什么影响？</label><textarea id="private-text" maxlength="1500" required class="tall" placeholder="比如：晚上能听见唱歌，有点影响休息，但我怕直接说会尴尬…">${esc(ui.privateText)}</textarea></div>${window.milkTheme?'<details class="more-info" id="expression-extra"><summary>补充对象、期望与顾虑（可选）</summary>':''}<div class="field"><label for="private-recipient">想和谁说？（可选）</label><input id="private-recipient" maxlength="100" value="${esc(ui.privateRecipient)}" placeholder="比如：晚上会唱歌的舍友"></div><div class="field"><label for="private-request">希望对方怎样配合？（可选）</label><textarea id="private-request" maxlength="500" placeholder="比如：我准备睡觉时先不唱，其他时间可以一起商量">${esc(ui.privateRequest)}</textarea></div><div class="field"><label for="private-context">有什么顾虑？（可选）</label><input id="private-context" maxlength="500" value="${esc(ui.privateContext)}" placeholder="比如：关系不错，不想让对方觉得我在指责"></div>${window.milkTheme?'</details>':''}<div class="field"><label for="private-style">希望怎样表达？</label><select id="private-style">${[['gentle','温和商量'],['friendly','轻松友好'],['direct','清晰直接']].map(([v,l])=>`<option value="${v}" ${ui.privateStyle===v?'selected':''}>${l}</option>`).join('')}</select></div><div class="form-footer"><small class="fineprint">${ui.state.mode==='demo'?'当前使用固定话术模板，非模型生成。':ui.state.mode==='external'?'内容会发送给所选外部服务商，本软件不存数据库。':'仅发送给宿主机本地 Ollama，不存数据库。'}</small><button type="submit" class="btn" ${ui.busy?'disabled':''}>${icon('spark',15)}帮我整理表达</button></div></form>${ui.privateReply?`<p class="fineprint">我可以这样对舍友说：</p><div class="reply">${esc(ui.privateReply)}</div><p class="fineprint mt-3">未发送内容刷新后清除。</p>${peerMessageForm()}`:''}</section></div>`;}
 
@@ -396,6 +426,30 @@ function reviseModal(id){
 document.addEventListener('click',async event=>{
   const b=event.target.closest('[data-action]');if(!b||b.disabled)return;
   const action=b.dataset.action;
+  if(action==='starter-open'){ui.bookOpen=true;render();return;}
+  if(action==='starter-close'){ui.bookOpen=false;ui.tour=null;render();return;}
+  if(action==='starter-visit'){
+    ui.bookOpen=false;
+    ui.settingsSection='personal';
+    ui.page=ui.tour=b.dataset.step;
+    ui.justVisited=true;
+    ui.inbox=false;
+    render();
+    return;
+  }
+  if(action==='starter-read'){
+    const step=ui.tour;
+    return act(async()=>{
+      await api('/starter/'+step,'PUT',{});
+      ui.tour=null;ui.bookOpen=true;
+    });
+  }
+  if(action==='meet-frog'){
+    ui.firstMeet=true;
+    render();
+    document.getElementById('profile-name')?.focus();
+    return;
+  }
   if(action==='signal-toggle'){
     const menu=b.parentElement.querySelector('.signal-menu'),open=menu.hidden;
     closeSignalMenus();menu.hidden=!open;b.setAttribute('aria-expanded',String(open));return;
@@ -419,8 +473,13 @@ document.addEventListener('click',async event=>{
     document.querySelector('#bill-form')?.closest('.panel')?.scrollIntoView();
     return;
   }
+  if(action==='cancel-bill'){
+    const bill=ui.state.bills.find(v=>v.id===b.dataset.id);
+    if(!bill||!confirm('撤销「'+bill.title+'」？账单将移入归档，已付款项需自行协商退还。'))return;
+    return act(()=>api('/bills/'+bill.id+'/cancel','POST'),'账单已撤销并归档。');
+  }
   if(action==='home-bill'){
-    const bill=ui.state.bills.at(-1);
+    const bill=ui.state.bills.filter(b=>!b.archived).at(-1);
     if(bill)openModal(`<div class="modal-header"><h2>${esc(bill.title)} · ¥${(bill.total_cents/100).toFixed(2)}</h2><button class="close" data-action="close-modal">×</button></div>${bill.shares.map(s=>`<p>${esc(person(s.member_id).name)} · ¥${(s.cents/100).toFixed(2)} ${bill.settled?.includes(s.member_id)?'已结清':'待结清'}</p>`).join('')}`);
     return;
   }

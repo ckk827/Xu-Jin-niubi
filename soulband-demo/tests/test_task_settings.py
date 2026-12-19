@@ -73,7 +73,8 @@ class TaskSettingsTests(unittest.TestCase):
         result = self.plan()
         setting = result['setting']
         first = result['items'][0]
-        self.request('/tasks/'+first['id']+'/toggle')
+        self.request('/tasks/'+first['id']+'/toggle', status=403)
+        self.request('/tasks/'+first['id']+'/toggle', headers={'X-Member-Id':first['owner']})
         changed = {k: setting[k] for k in ('title','standard','members','start','mode','days','enabled','revision')}
         changed.update(days=7, title='晚间检查门窗', members=['m2','m4'])
         revised = self.request('/task-settings/'+setting['id'], method='PUT', body=changed)

@@ -20,7 +20,7 @@ def tls_context():
     return context
 
 
-def create_member_widget(host_address="https://", pair_code="", *, smoke_test=False, embedded=False, on_return=None):
+def create_member_widget(host_address="https://", pair_code="", *, smoke_test=False, embedded=False, on_return=None, local_profile=None):
     from types import SimpleNamespace
     args = SimpleNamespace(host=host_address, code=pair_code, smoke_test=smoke_test)
     prepare_qt_runtime()
@@ -69,6 +69,9 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     if embedded:
         back = QPushButton("返回本机寝室"); toolbar.addWidget(back)
         back.clicked.connect(on_return)
+    apply_profile = QPushButton("使用本机资料")
+    toolbar.addWidget(apply_profile)
+    apply_profile.hide()
     banner = QWidget()
     banner.setStyleSheet("background:#ffedac;border-radius:16px")
     title_row = QHBoxLayout(banner)
@@ -99,7 +102,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     if embedded:collect.hide()
     connect = QPushButton("加入寝室" if embedded else "配对并打开我的寝室"); form_layout.addWidget(connect)
     connect.setObjectName("joinPrimary")
-    status = QLabel("未连接");status.setObjectName("joinStatus");status.setWordWrap(True);status.setMaximumWidth(700); toolbar.addStretch(); toolbar.addWidget(status)
+    status = QLabel("未连接");status.setTextFormat(Qt.PlainText);status.setObjectName("joinStatus");status.setWordWrap(True);status.setMaximumWidth(700); toolbar.addStretch(); toolbar.addWidget(status)
     copy_error=QPushButton('复制错误详情');toolbar.addWidget(copy_error);copy_error.hide()
     layout.addLayout(toolbar)
     form.setMinimumWidth(480)
@@ -195,6 +198,8 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         copy_error.hide()
         account.update(value, sequence=0); code.clear(); connect.setEnabled(False); host.setEnabled(False)
         collect.setEnabled(True)
+        if local_profile:
+            apply_profile.show()
         if collect_on_join:
             collect.setChecked(True)
         script = QWebEngineScript(); script.setName("Soulband paired identity"); script.setInjectionPoint(QWebEngineScript.DocumentCreation); script.setWorldId(QWebEngineScript.MainWorld)
@@ -208,6 +213,31 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         web.show()
         if embedded:
             window.window().setWindowTitle("宿伴 Soulband · " + account["member_name"] + "的寝室")
+
+    def use_profile():
+        if not local_profile or not account or closing["value"]:
+            return
+        dialog = QMessageBox(window)
+        dialog.setWindowTitle("使用本机资料")
+        dialog.setTextFormat(Qt.PlainText)
+        dialog.setText(f"将寝室里的「{account['member_name']}」改为「{local_profile['name']}」，并使用本机头像？"
+                       "\n所有室友都能看到新昵称和头像。个人记忆和任务进度不会同步。")
+        dialog.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
+        dialog.setDefaultButton(QMessageBox.Cancel)
+        dialog.button(QMessageBox.Yes).setText("同步昵称和头像")
+        dialog.button(QMessageBox.Cancel).setText("取消")
+        if dialog.exec() != QMessageBox.Yes or closing["value"]:
+            return
+        if active["job"]:
+            status.setText("正在同步设备状态，请稍后重试。")
+            return
+        def saved(_):
+            account["member_name"] = local_profile["name"]
+            apply_profile.hide()
+            window.window().setWindowTitle("宿伴 Soulband · " + account["member_name"] + "的寝室")
+            status.setText("已同步昵称和头像")
+        run(lambda: request("/profile", local_profile, "PUT"), saved)
+    apply_profile.clicked.connect(use_profile)
 
     def pair():
         if active['job'] or account:return
@@ -374,7 +404,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         tray.hide()
     window.shutdown_member = shutdown
     window.member_controls = {"host": host, "code": code, "connect": connect, "collect": collect,
-                              "paste":paste,"copy_error":copy_error,"diagnostics":diagnostics,
+                              "apply_profile":apply_profile,"paste":paste,"copy_error":copy_error,"diagnostics":diagnostics,
                               "status": status, "web": web, "account": account, "timer": timer, "connection_context": connection_context}
     return window
 

@@ -30,6 +30,13 @@ def access_rows(request, response, key=None, body=None):
         room = state.get("room_id") or "initial"
         if request.headers.get("x-frog-room", room) != room:
             raise HTTPException(409, "寝室已变更，请重新打开聊天")
+        personal_only = request.headers.get("x-local-personal") == "1"
+        protected = owner == "m1" and state.get("profile_ready")
+        if personal_only and not (protected and request.state.local_demo):
+            raise HTTPException(403, "请使用本机账户")
+        if body and ((personal_only and body.kind != "personal") or
+                     (protected and not request.state.local_demo and body.kind == "personal")):
+            raise HTTPException(403, "个人记忆仅在本机管理")
         members = {m["id"]: m["name"] for m in state["members"]}
         now = time.time()
         conn.execute("""CREATE TABLE IF NOT EXISTS frog_memories (
@@ -38,7 +45,8 @@ def access_rows(request, response, key=None, body=None):
         conn.execute("DELETE FROM frog_memories WHERE expires <= ?", (now,))
         if key:
             row = conn.execute("SELECT owner,kind FROM frog_memories WHERE id=?", (key,)).fetchone()
-            if not row or row[0] != owner:
+            if (not row or row[0] != owner or (personal_only and row[1] != "personal")
+                    or (protected and not request.state.local_demo and row[1] == "personal")):
                 raise HTTPException(404, "记忆不存在或无权修改")
             if body and row[1] != body.kind:
                 raise HTTPException(400, "修改时不能改变记忆类型")
@@ -57,6 +65,10 @@ def access_rows(request, response, key=None, body=None):
         items = []
         for ident, author, kind, text, recipients, expires in conn.execute(
                 "SELECT id,owner,kind,text,recipients,expires FROM frog_memories ORDER BY updated DESC"):
+            if personal_only and kind != "personal":
+                continue
+            if protected and not request.state.local_demo and kind == "personal":
+                continue
             audience = json.loads(recipients)
             if author == owner or kind == "room" or owner in audience:
                 items.append(dict(id=ident, owner=author, kind=kind, text=text, expires=expires,

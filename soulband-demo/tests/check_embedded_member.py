@@ -25,6 +25,11 @@ def main():
         req=urllib.request.Request(base+'/api'+path,data=None if data is None else json.dumps(data).encode(),method=method,headers={'Content-Type':'application/json',**({'Authorization':'Bearer '+token} if token else {})})
         with urllib.request.urlopen(req,context=context if base==remote else None,timeout=15 if path=='/connection/start' else 5) as response:return json.load(response)
     processes=[]
+    if quick:
+        import storage as db
+        db.DB_PATH=folder/"local.sqlite3"
+        db.mutate(lambda s:s.update(guided_start=True,profile_ready=True,starter_steps=["settings"]))
+
     for port,name,secure in [(local_port,'local',False),(remote_port,'remote',True)]:
         env={**os.environ,'SOULBAND_INITIAL_MODE':'demo','SOULBAND_DB':str(folder/(name+'.sqlite3'))}
         command=[sys.executable,'-m','uvicorn','app:app','--host','127.0.0.1','--port',str(port)]
@@ -38,6 +43,9 @@ def main():
                 try:request(base,'/health');break
                 except OSError:time.sleep(.1)
         if quick:
+            request(local,'/profile',{'name':'本机昵称','avatar':'little'},method='PUT')
+            request(local,'/frog-memory',{'kind':'personal','text':'个人盆栽'})
+            request(local,'/frog-memory',{'kind':'room','text':'本机旧约定'})
             request(admin,'/connection/start',{})
             issued=request(admin,'/connection/join-invitation',{'member_id':'m2'})
             original=lan_trust.parse(issued['invitation'])
@@ -186,6 +194,21 @@ def main():
                         assert controls['account']['base'] in original['addresses']
                         assert not controls['account']['base'].startswith('https://127.0.0.1:')
                         checks.append('unreachable-first-address-skipped-and-lan-identity-bound')
+                        from types import SimpleNamespace
+                        import memory_ui
+                        bridge=SimpleNamespace(mode=mode,context=(True,'m2'),memory_room='initial')
+                        fetch=memory_ui.connection(bridge)
+                        assert request(admin,'/state')['members'][1]['name']!='本机昵称'
+                        request(remote,'/frog-memory',{'kind':'personal','text':'旧成员私人记录'},token['value'])
+                        view_data=fetch('POST',body={'kind':'room','text':'新寝室约定'})
+                        assert {r['text'] for r in view_data['items']}=={'个人盆栽','新寝室约定'}
+                        assert view_data['items'][0]['owner']=='m2'
+                        fetch('PUT','/'+view_data['items'][0]['id'],{'kind':'personal','text':'新盆栽'})
+                        added=fetch('POST',body={'kind':'personal','text':'临时测试'})
+                        fetch('DELETE','/'+next(r['id'] for r in added['items'] if r['text']=='临时测试'))
+                        assert {r['text'] for r in request(local,'/frog-memory')['items']}=={'新盆栽','本机旧约定'}
+                        assert {r['text'] for r in request(remote,'/frog-memory',token=token['value'])['items']}=={'旧成员私人记录','新寝室约定'}
+                        checks.append('local-private-memory-remote-shared-memory-isolated')
                     assert controls['collect'].isChecked()==sample_on_join
                     if sample_on_join:
                         checks.append('sampling-opted-in-on-invitation-confirmation')
@@ -234,6 +257,23 @@ def main():
                     if pc.get('signal')!='unknown':return
                     assert pc.get('error')=='成员电脑主动暂停采集'
                     assert not state['members'][0]['devices'][0].get('stale')
+                    if quick and not phase.get("confirmed"):
+                        phase['pending']=True
+                        button=mode.member.member_controls["apply_profile"]
+                        assert button.isVisible()
+                        QTimer.singleShot(100,lambda:app.activeModalWidget().button(QMessageBox.Cancel).click())
+                        button.click()
+                        assert request(admin,'/state')['members'][1]['name']!='本机昵称'
+                        QTimer.singleShot(100,lambda:app.activeModalWidget().button(QMessageBox.Yes).click())
+                        button.click()
+                        phase.update(confirmed=True,pending=False)
+                        return
+                    if quick:
+                        profile=state['members'][1]
+                        if profile['name']!='本机昵称':return
+                        assert profile['avatar']=='little'
+                        assert request(local,'/state')['identity']['starter']==['settings']
+                        checks.append('opt-in-profile-and-local-progress')
                     shot('03-sampling-paused-in-app')
                     back=next(b for b in mode.member.findChildren(QPushButton) if b.text()=='返回本机寝室');back.click();phase['value']=6
                 elif phase['value']==6:

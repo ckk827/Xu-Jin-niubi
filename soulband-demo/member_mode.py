@@ -20,6 +20,8 @@ class MemberMode(QObject):
     def visit_frog(self, draft=""):
         if not self.companion or self.member or self.host_view.url().toString().rstrip('/') != self.base.rstrip('/'):
             return False
+        if self.companion.waiting:
+            return False
         self.companion.open_chat(in_room=True)
         chat = self.companion.chat
         if draft and not chat.entry.isReadOnly():
@@ -41,8 +43,16 @@ class MemberMode(QObject):
                 state=client.get(self.base+'/api/state');state.raise_for_status()
                 if state.json().get('local_sensor',{}).get('enabled'):
                     raise RuntimeError('请先在软件内暂停本机宿主采集，再进入成员模式')
+            snapshot = state.json()
+            identity = snapshot["identity"]
+            profile = None
+            if identity.get("profile_ready") and identity["member_id"] == "m1":
+                me = next(m for m in snapshot["members"] if m["id"] == "m1")
+                profile = {"name": me["name"], "avatar": me.get("avatar", "initial")}
             from peer_desktop import create_member_widget
-            self.member=create_member_widget(embedded=True,on_return=self.leave)
+            self.member=create_member_widget(embedded=True,on_return=self.leave,local_profile=profile)
+            if profile:
+                self.member.member_controls["local_room"] = snapshot.get("room_id") or "initial"
             if self.companion:
                 self.companion.prepare(self.member.member_controls["web"])
                 self.member.companion_notify=self.companion.notify

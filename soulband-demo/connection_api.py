@@ -25,8 +25,9 @@ from policy import MAX_ROOM_MEMBERS, MIN_ROOM_MEMBERS
 
 router=APIRouter(prefix='/api/connection',tags=['设备联机'])
 FIRST_RUN = os.getenv("SOULBAND_FIRST_RUN") == "1"
-PORT = 18766 if FIRST_RUN else 8766
-TLS_DIR = db.DB_PATH.parent / "tls" if FIRST_RUN else prepare_tls.TLS
+EDITION = os.getenv("SOULBAND_EDITION")
+PORT = {"user":28766,"developer":38766}.get(EDITION,18766 if FIRST_RUN else 8766)
+TLS_DIR = db.DB_PATH.parent / "tls" if FIRST_RUN or EDITION else prepare_tls.TLS
 server=None
 task=None
 listener=None
@@ -81,6 +82,25 @@ async def stop():
     if listener:listener.close()
     server=task=listener=None
 
+def device_members():
+    state=db.read()
+    sessions=[v for v in state.get('client_sessions',{}).values() if v.get('expires',float('inf'))>time.time() and not v.get('demo_seat')]
+    mobile=state.get('mobile_sessions',{}).values()
+    members=[]
+    now = time.time()
+    for m in state['members']:
+        invites = [v.get('platform') or 'legacy' for v in state.get('access_codes', {}).values()
+                   if v['member_id']==m['id'] and v['expires']>now]
+        if any(v['member_id']==m['id'] and v['expires']>now for v in state.get('mobile_pair_codes', {}).values()):
+            invites.append('phone')
+        members.append({'id':m['id'],'name':m['name'],
+            'pending_invites':sorted(set(invites)),
+            'computer_paired':any(v['member_id']==m['id'] and v.get('platform')=='pc' for v in sessions),
+            'web_paired':any(v['member_id']==m['id'] and v.get('platform')=='web' for v in sessions),
+            'phone_paired':any(v['member_id']==m['id'] for v in mobile)})
+    return members
+
+
 def describe(request,ips):
     managed=bool(server and server.started and task and not task.done())
     external=request.url.scheme=='https' and not managed
@@ -90,18 +110,9 @@ def describe(request,ips):
     if external and not fingerprint:
         try:fingerprint=lan_trust.certificate((TLS_DIR/'soulband-ca.crt').read_text(encoding='ascii'))['ca_sha256']
         except (OSError,ValueError):pass
-    state=db.read()
-    sessions=[v for v in state.get('client_sessions',{}).values() if v.get('expires',float('inf'))>time.time() and not v.get('demo_seat')]
-    mobile=state.get('mobile_sessions',{}).values()
-    members=[]
-    for m in state['members']:
-        members.append({'id':m['id'],'name':m['name'],
-            'computer_paired':any(v['member_id']==m['id'] and v.get('platform')=='pc' for v in sessions),
-            'web_paired':any(v['member_id']==m['id'] and v.get('platform')=='web' for v in sessions),
-            'phone_paired':any(v['member_id']==m['id'] for v in mobile)})
     return {'enabled':managed or external,'managed':managed,'port':PORT,'network_changed':network_changed,
             'addresses':[f'https://{ip}:{PORT}' for ip in ips],
-            'certificate_fingerprint':fingerprint, 'members':members,
+            'certificate_fingerprint':fingerprint, 'members':device_members(),
             'restart_resets':True}
 
 @router.get('/status')
@@ -170,8 +181,10 @@ def replace_room(body):
             room = db.seed(sample_room=False)
             room.update(room_setup_pending=False, room_id=uuid.uuid4().hex, revision=state["revision"])
             room["members"][0]["name"] = state["members"][0]["name"]
+            if "avatar" in state["members"][0]:
+                room["members"][0]["avatar"]=state["members"][0]["avatar"]
             room["members"].extend(new_member(i, f"成员 {i}") for i in range(2, body.member_count + 1))
-            for key in ("mode", "model", "model_configured", "model_connection_revision", "api_base_url",
+            for key in ("guided_start", "profile_ready", "starter_steps", "mode", "model", "model_configured", "model_connection_revision", "api_base_url",
                         "clock", "simulate_devices", "environment"):
                 if key in state:
                     room[key] = state[key]
@@ -179,7 +192,10 @@ def replace_room(body):
             conn.execute("DELETE FROM private_needs")
             conn.execute("DELETE FROM message_senders")
             if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='frog_memories'").fetchone():
-                conn.execute("DELETE FROM frog_memories")
+                if state.get("profile_ready"):
+                    conn.execute("DELETE FROM frog_memories WHERE owner != 'm1' OR kind != 'personal'")
+                else:
+                    conn.execute("DELETE FROM frog_memories")
             state.clear()
             state.update(room)
             db.trace(state, "寝室已创建", f"{body.member_count} 人寝室")
@@ -215,17 +231,31 @@ def pair_code(body:PairInput,request:Request):
     host_only(request)
     require_member(db.read(),body.member_id)
     if body.device=='phone':result=mobile_api.pair_code(request,body.member_id)
-    elif body.device in ('pc','web'):result=access.code(access.CodeInput(member_id=body.member_id),request)
+    elif body.device in ('pc','web'):result=access.issue_code(body.member_id,body.device)
     else:raise HTTPException(400,'请选择电脑、Android 手机或浏览器')
-    return {**result,'member_id':body.member_id,'device':body.device,'expires_seconds':300}
+    return {**result,'member_id':body.member_id,'device':body.device,'expires_seconds':300,'members':device_members()}
+
+@router.post('/cancel-invite')
+def cancel_invite(body: PairInput, request: Request):
+    host_only(request)
+    if body.device not in ('pc','phone','web','legacy'):
+        raise HTTPException(400, '请选择设备类型')
+    def change(state):
+        require_member(state, body.member_id)
+        access.cancel_codes(state, body.member_id, body.device)
+        return {'ok': True}
+    db.mutate(change)
+    return {'ok':True,'members':device_members()}
+
 
 @router.post('/revoke')
 def revoke(body:PairInput,request:Request):
     host_only(request)
     require_member(db.read(),body.member_id)
-    if body.device=='phone':return mobile_api.revoke(request,body.member_id)
-    if body.device in ('pc','web'):return access.revoke(access.CodeInput(member_id=body.member_id))
-    raise HTTPException(400,'请选择设备类型')
+    if body.device=='phone':mobile_api.revoke(request,body.member_id)
+    elif body.device in ('pc','web'):access.revoke_sessions(body.member_id,body.device)
+    else:raise HTTPException(400,'请选择设备类型')
+    return {'ok':True,'members':device_members()}
 
 class JoinInput(BaseModel):
     member_id:str
@@ -238,10 +268,10 @@ def join_invitation(body:JoinInput,request:Request):
     try:pem=(TLS_DIR/'soulband-ca.crt').read_text(encoding='ascii');lan_trust.certificate(pem)
     except (OSError,ValueError) as exc:raise HTTPException(409,str(exc)) from exc
     person=require_member(db.read(),body.member_id)
-    login=access.code(access.CodeInput(member_id=body.member_id),request)
+    login=access.issue_code(body.member_id,'pc')
     expiry=time.time()+login['expires_seconds']
     value=lan_trust.join_invitation(info['addresses'],pem,login['code'],expiry)
-    return JSONResponse({'invitation':value,'member_id':person['id'],'member_name':person['name'],
+    return JSONResponse({'invitation':value,'members':device_members(),'member_id':person['id'],'member_name':person['name'],
                          'expires_at':expiry,'expires_seconds':login['expires_seconds']},
                         headers={'Cache-Control':'no-store'})
 

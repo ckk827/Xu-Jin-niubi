@@ -1,4 +1,4 @@
-param([switch]$Lan, [switch]$SmokeTest, [switch]$Browser, [switch]$Main, [switch]$FirstRun)
+param([switch]$Lan, [switch]$SmokeTest, [switch]$Browser, [switch]$Main, [switch]$FirstRun, [ValidateSet("user","developer")][string]$Edition)
 if ($Main) {
     $env:SOULBAND_MILK_UI = '1'
     $env:SOULBAND_FROG = '1'
@@ -13,7 +13,18 @@ if (-not (Test-Path -LiteralPath $readyPython)) { throw 'Run the existing demo e
 Repair-SoulbandDesktopRuntime -Python $readyPython
 $env:SOULBAND_DB = Join-Path $PSScriptRoot 'data\acceptance-v0.4.sqlite3'
 $uiPort = 8765
-if ($FirstRun) {
+if ($Edition) {
+    if (-not $Main -or $FirstRun -or $Lan -or $Browser) { throw 'Select one desktop edition.' }
+    $env:SOULBAND_EDITION = $Edition
+    $uiPort = if ($Edition -eq 'user') { 28765 } else { 38765 }
+    $editionRoot = Join-Path $PSScriptRoot "data\editions\$Edition"
+    if ($SmokeTest) { $editionRoot = Join-Path $PSScriptRoot ("tests\.data\$Edition-" + [guid]::NewGuid().ToString("N")) }
+    New-Item -ItemType Directory -Path $editionRoot -Force | Out-Null
+    $env:SOULBAND_DB = Join-Path $editionRoot 'room.sqlite3'
+    $env:SOULBAND_CACHE_CONFIG = Join-Path $editionRoot 'cache-settings.json'
+    $env:SOULBAND_PET_CONFIG = Join-Path $editionRoot 'preferences.ini'
+    $env:SOULBAND_INITIAL_MODE = if ($Edition -eq 'user') { 'unconfigured' } else { 'demo' }
+} elseif ($FirstRun) {
     if (-not $Main -or $Lan -or $Browser) { throw 'First run requires the desktop main entry.' }
     $uiPort = 18765
     $env:SOULBAND_FIRST_RUN = '1'
@@ -29,14 +40,18 @@ if ($FirstRun) {
 . (Join-Path $PSScriptRoot 'host_process.ps1')
 if ($env:SOULBAND_FROG -eq '1') {
     $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
-    if ($FirstRun) {
+    if ($Edition) {
+        if ($listeners.Port -contains $uiPort -or $listeners.Port -contains ($uiPort + 1)) {
+            throw "Edition already running or port unavailable: $uiPort"
+        }
+    } elseif ($FirstRun) {
         if ($listeners.Port -contains $uiPort -or $listeners.Port -contains 18766) {
             throw 'First-run preview is already open or ports 18765/18766 are in use.'
         }
     } elseif ($listeners.Port -contains 8766) {
         throw 'Port 8766 is in use. Close the running LAN host before starting Soulband.'
     }
-    if (-not $FirstRun -and $listeners.Port -contains 8765) {
+    if (-not $Edition -and -not $FirstRun -and $listeners.Port -contains 8765) {
         if ($SmokeTest -or -not $Main) { throw 'Port 8765 is in use.' }
         Stop-SoulbandHost -Python $readyPython -Port 8765 -OrphanOnly
     }

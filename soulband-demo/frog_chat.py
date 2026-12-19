@@ -369,6 +369,9 @@ class Chat(QDialog):
 
     def __init__(self, parent, pet):
         super().__init__(parent, Qt.Window | Qt.WindowCloseButtonHint | Qt.WindowStaysOnTopHint)
+        from pathlib import Path
+        from PySide6.QtGui import QIcon
+        self.setWindowIcon(QIcon(str(Path(__file__).parent / "static/milk/brand.ico")))
         self.setWindowTitle("和奶蛙聊聊 · 宿伴")
         self.resize(990, 608)
         self.setMinimumSize(355, 430)
@@ -556,9 +559,15 @@ class Chat(QDialog):
         except (sqlite3.Error, ValueError):
             self.source.setText("暂时读不到模型配置，请稍后重试。")
             return False
+        # Joining first skips the local host setup. Never inherit a peer's model or API endpoint.
+        bridge = self.pet.companion
+        guest_default = (config["mode"] == "unconfigured" and bridge.guided
+                         and bridge.context and bridge.context[0])
+        if guest_default:
+            config.update(mode="ollama", model="qwen3:8b", api_base_url="")
         local = config["mode"] == "ollama"
-        self.model_toggle.setVisible(local)
-        self.chat_model.setVisible(local and self.model_toggle.isChecked())
+        self.model_toggle.setVisible(local and not guest_default)
+        self.chat_model.setVisible(local and not guest_default and self.model_toggle.isChecked())
         self.chat_model.setCurrentIndex(1 if self.choice == "qwen3:8b" else 0)
         if local and self.choice == "qwen3:8b":
             config["model"] = self.choice

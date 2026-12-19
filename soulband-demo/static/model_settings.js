@@ -12,7 +12,7 @@ function modelPanel(firstRun=false){
       <option value="" disabled ${!mode?'selected':''}>请选择模型来源</option>
       <option value="ollama" ${local?'selected':''}>本地大模型 · Ollama + Qwen</option>
       <option value="external" ${external?'selected':''}>外部大模型 · OpenAI 兼容 API</option>
-      ${firstRun?'':`<option value="demo" ${mode==='demo'?'selected':''}>演示模式 · 模拟结果</option>`}</select></div>
+       ${firstRun||ui.state.identity.edition==='user'?'':`<option value="demo" ${mode==='demo'?'selected':''}>演示模式 · 模拟结果</option>`}</select></div>
     ${external?`<div class="field"><label for="model-base-url">API 地址（Base URL）</label><input id="model-base-url" type="url" required value="${esc(ui.state.api_base_url||'')}" placeholder="例如：https://api.openai.com/v1"></div>`:''}
     ${mode?`<div class="field"><label for="model-name">${external?'模型名称（Model ID，不是网址）':'模型名称'}</label><input id="model-name" value="${esc(name)}" required maxlength="100" ${external?'pattern="(?![Hh][Tt][Tt][Pp][Ss]?://).*" title="这里填写服务商的模型 ID，例如 deepseek-chat，网址请填在 API 地址中。"':''} placeholder="${local?'qwen3:8b':external?'例如：deepseek-chat':'演示模型标记'}">${external?'<small class="model-field-help">请从服务商的模型列表复制模型 ID；https:// 开头的网址应填在上面的 API 地址中。</small>':''}</div>`:''}
     ${external?`${/^https?:\/\//i.test(name)?'<div class="notice amber">当前保存的模型名称是网址，请改成服务商提供的模型 ID 后再保存。</div>':''}
@@ -36,6 +36,7 @@ function modelsPage(){
 function modelSetupPage(){
   if(!ui.state.identity?.local_demo)return `<main class="model-onboarding"><h1>等待宿主配置模型</h1><p class="panel-sub">请在宿主电脑选择本地模型或外部 API。</p></main>`;
   if(window.milkTheme)return `<main class="model-onboarding"><h1>为寝室选择 AI</h1>
+    ${ui.state.identity.guided?`<div class="guide-tip"><img src="/static/milk/brand.svg" alt="奶蛙">寝室建好啦！选好模型，我就能到桌面陪你了。想在这台电脑上聊天，可以选本地 Ollama。</div>`:''}
     <p class="panel-sub">使用这台电脑运行模型，或连接已有的外部服务。之后可在设置中更改。</p>
     ${modelPanel(true)}${button('设备联机','to-connection','secondary')}</main>`;
   return `<main class="model-onboarding"><h1>选择你的大模型</h1>${modelPanel(true)}${button('设备联机','to-connection','secondary')}</main>`;
@@ -65,7 +66,9 @@ document.addEventListener('submit',event=>{
   ui.page='models';
   act(async()=>{
     if(payload.mode==='ollama'&&!ui.state.cache_settings?.managed){ui.state.cache_settings=await api('/cache/settings','PUT',{directory:ui.state.cache_settings.directory});}
+    const first=ui.state.identity.guided&&ui.state.mode==='unconfigured';
     await api('/settings','PUT',payload);
+    if(first)ui.bookOpen=true;
     const input=document.getElementById('model-api-key');if(input)input.value='';
     if(payload.mode==='ollama')ui.localSetup=await api('/settings/local-setup','POST');
   },payload.mode==='ollama'?'已选择本地模型，准备进度见下方。':'模型连接已保存。');

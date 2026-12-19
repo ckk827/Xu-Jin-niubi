@@ -20,12 +20,52 @@ class Profile(BaseModel):
     name: str = Field(min_length=1, max_length=20)
 
 
+class PersonalProfile(Profile):
+    avatar: Literal["initial", "big", "little"] | None = None
+
+
+@router.put("/local-account")
+def register_local(body: PersonalProfile, request: Request):
+    if not request.state.local_demo or request.state.member_id!="m1":
+        raise HTTPException(403, "请在本机创建个人资料")
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "请输入昵称")
+
+    def save(state, conn):
+        if not state.get("guided_start") or not state.get("room_setup_pending"):
+            raise HTTPException(409, "请在个人设置中修改资料")
+        db.ensure_local_account(state, conn)
+        require_member(state,"m1").update(name=name,avatar=body.avatar or "little")
+        return {"ok":True}
+
+    return db.transact(save)
+
+
+@router.put("/starter/{step}")
+def complete_starter(step: Literal["agreement","affairs","settings"], request: Request):
+    if not request.state.local_demo or request.state.member_id!="m1":
+        raise HTTPException(403, "仅限本机账户")
+    def save(state):
+        if "starter_steps" not in state or state.get("room_setup_pending") or state["mode"]=="unconfigured":
+            raise HTTPException(409, "请先完成寝室配置")
+        if step not in state["starter_steps"]:
+            state["starter_steps"].append(step)
+        return {"ok":True}
+    return db.mutate(save)
+
+
 @router.put("/profile")
-def profile(body: Profile, x_member_id: str = Header(default="m1")):
+def profile(body: PersonalProfile, request: Request, x_member_id: str = Header(default="m1")):
     if not body.name.strip():
         raise HTTPException(400, "昵称不能为空")
     def save(state):
-        require_member(state, x_member_id)["name"] = body.name.strip()
+        if state.get("profile_ready") and x_member_id == "m1" and not request.state.local_demo:
+            raise HTTPException(403, "房主的本机资料只能在本机修改")
+        person = require_member(state, x_member_id)
+        person["name"] = body.name.strip()
+        if body.avatar is not None:
+            person["avatar"] = body.avatar
     db.mutate(save)
     return {"ok": True}
 
@@ -268,15 +308,42 @@ def swap_vote(identity: str, body: Vote, x_member_id: str = Header(default="m1")
     return db.mutate(save)
 
 
+def bill_closed(bill):
+    return bool(bill.get("cancelled_at")) or all(
+        part["member_id"] in bill.get("settled", []) for part in bill["shares"])
+
+
+@router.post("/bills/{identity}/cancel")
+def cancel_bill(identity: str, request: Request, x_member_id: str = Header(default="m1")):
+    def save(state):
+        require_member(state, x_member_id)
+        bill = item(state, "bills", identity)
+        creator = bill.get("created_by")
+        if (creator and creator != x_member_id) or (not creator and not request.state.local_demo):
+            raise HTTPException(403, "仅记账人可撤销，旧账单需由宿主本机处理")
+        if bill_closed(bill):
+            raise HTTPException(409, "账单已归档")
+        bill["cancelled_at"] = time.time()
+        bill["cancelled_by"] = x_member_id
+        db.trace(state, "账单已撤销", bill["title"])
+        return bill
+    return db.mutate(save)
+
+
 @router.post("/bills/{identity}/settle")
 def settle(identity: str, x_member_id: str = Header(default="m1")):
     def save(state):
         value = item(state, "bills", identity)
         if x_member_id not in [s["member_id"] for s in value["shares"]]:
             raise HTTPException(403, "本人不是此账单参与者")
+        if value.get("cancelled_at"):
+            raise HTTPException(409, "账单已撤销")
         paid = value.setdefault("settled", [])
         if x_member_id not in paid:
             paid.append(x_member_id)
+            if bill_closed(value):
+                value["settled_at"] = time.time()
+                db.trace(state, "账单已结清", value["title"])
         return value
     return db.mutate(save)
 
@@ -294,7 +361,7 @@ async def assistant(body: Question, x_member_id: str = Header(default="m1")):
         tools = {
             "covenant": lambda: engine.active_proposal(snapshot),
             "tasks": lambda: snapshot["tasks"],
-            "bills": lambda: snapshot["bills"],
+            "bills": lambda: [b for b in snapshot["bills"] if not b.get("cancelled_at")],
         }
         if plan.tool == "complete_task":
             target = item(snapshot, "tasks", plan.record_id)

@@ -67,6 +67,8 @@ class StartupIntro(QWidget):
     def __init__(self):
         super().__init__()
         self.sound = None
+        self.skipped = False
+        self.ms = 0
         self.clock = QElapsedTimer()
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
@@ -88,17 +90,28 @@ class StartupIntro(QWidget):
         except (ImportError, RuntimeError, OSError):
             self.sound = None
 
-    def showEvent(self, event):
-        if not self.clock.isValid():
-            self.clock.start()
-            self.timer.start(16)
-            if self.sound:
-                self.sound.play()
-            self.setFocus()
+    def begin(self):
+        # Wait for the first exposed foreground frame, including hidden launches.
+        if self.clock.isValid() or self.skipped:
+            return
+        window = self.window()
+        if not (window.isActiveWindow() and window.windowHandle() and window.windowHandle().isExposed() and not window.isMinimized()):
+            QTimer.singleShot(80, self.begin)
+            return
+        self.clock.start()
+        self.last_tick = 0
+        self.timer.start(16)
+        if self.sound:
+            self.sound.play()
+        self.setFocus()
 
     def tick(self):
+        # Do not skip whole phases after a stalled compositor frame.
+        now = self.clock.elapsed()
+        self.ms += min(42, now - self.last_tick)
+        self.last_tick = now
         self.update()
-        if self.clock.elapsed() >= self.duration + self.hold_ms:
+        if self.ms >= self.duration + self.hold_ms:
             self.finish()
 
     def reveal_page(self, stack, page):
@@ -122,7 +135,8 @@ class StartupIntro(QWidget):
         self.fade.start()
 
     def finish(self):
-        if self.timer.isActive():
+        if not self.skipped:
+            self.skipped = True
             self.timer.stop()
             if self.sound:
                 self.sound.stop()
@@ -140,5 +154,10 @@ class StartupIntro(QWidget):
 
     def paintEvent(self, event):
         with QPainter(self) as painter:
+            if not self.clock.isValid() and not self.skipped:
+                painter.fillRect(self.rect(), QColor("#f8f7ef"))
+                painter.setPen(QColor("#21594c"))
+                painter.drawText(self.rect(), Qt.AlignCenter, "正在打开宿伴…")
+                return
             draw_intro(painter, self.width(), self.height(),
-                       self.clock.elapsed() if self.timer.isActive() else self.duration)
+                       self.duration if self.skipped else self.ms)

@@ -43,6 +43,9 @@ async def protect(request, call_next):
     path = request.url.path
     if not path.startswith("/api/") or path in ("/api/health", "/api/access/redeem", "/api/mobile/pair"):
         return await call_next(request)
+    user_edition = os.getenv("SOULBAND_EDITION")=="user"
+    if user_edition and (path.startswith(("/api/demo/", "/api/devices/")) or path.rstrip("/") == "/api/clock"):
+        return JSONResponse({"detail":"用户版不提供演示控制"},status_code=403)
     token = request.headers.get("authorization", "")
     is_local = local(request)
     origin = request.headers.get("origin")
@@ -53,12 +56,14 @@ async def protect(request, call_next):
             ipaddress.ip_address(request.url.hostname)
         except ValueError:
             return JSONResponse({"detail": "请通过本机或局域网 IP 访问宿伴"}, status_code=403)
-    if path in ("/api/sensing", "/api/mobile/pair-code", "/api/mobile/revoke") and not is_local:
-        return JSONResponse({"detail": "此操作仅允许在宿主本机进行"}, status_code=403)
     request.state.local_demo = is_local and not token and os.getenv("SOULBAND_STRICT_AUTH") != "1"
+    if path in ("/api/sensing", "/api/mobile/pair-code", "/api/mobile/revoke") and not request.state.local_demo:
+        return JSONResponse({"detail":"请使用宿主本机身份管理设备"},status_code=403)
     request.state.seat = False
     if request.state.local_demo:
-        request.state.member_id = request.headers.get("x-member-id", "m1")
+        if user_edition:
+            request.scope["headers"] = [(k,v) for k,v in request.scope["headers"] if k.lower()!=b"x-member-id"] + [(b"x-member-id",b"m1")]
+        request.state.member_id = "m1" if user_edition else request.headers.get("x-member-id","m1")
     else:
         try:
             if not token.startswith("Bearer "):
@@ -76,7 +81,7 @@ async def protect(request, call_next):
         except HTTPException as exc:
             return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
     controls = ("/api/settings", "/api/clock", "/api/devices/", "/api/members", "/api/access/code", "/api/access/revoke")
-    if request.method != "GET" and any(path.startswith(p) for p in controls) and (not is_local or request.state.seat):
+    if request.method != "GET" and any(path.startswith(p) for p in controls) and not request.state.local_demo:
         return JSONResponse({"detail": "演示控制及设备授权管理仅在宿主本机的管理页面操作"}, status_code=403)
     return await call_next(request)
 
@@ -89,10 +94,19 @@ class CodeInput(BaseModel):
 def code(body: CodeInput, request: Request):
     if not local(request):
         raise HTTPException(403, "请在宿主本机生成登录码")
+    return issue_code(body.member_id)
+
+
+def issue_code(member_id, platform=None):
+    # Older clients request a generic code. New invitations specify their target.
     value = secrets.token_hex(5).upper()
     def save(state):
-        require_member(state, body.member_id)
-        state.setdefault("access_codes", {})[digest(value)] = {"member_id": body.member_id, "expires": time.time() + 300}
+        require_member(state, member_id)
+        now = time.time()
+        codes = {k:v for k,v in state.get("access_codes", {}).items()
+                 if v["expires"] > now and not (platform and v["member_id"] == member_id and v.get("platform") == platform)}
+        codes[digest(value)] = {"member_id": member_id, "platform": platform, "expires": now + 300}
+        state["access_codes"] = codes
     db.mutate(save)
     return {"code": value, "expires_seconds": 300}
 
@@ -110,6 +124,8 @@ def redeem(body: RedeemInput):
         item = state.setdefault("access_codes", {}).get(key)
         if not item or item["expires"] <= time.time():
             raise HTTPException(401, "登录码错误、已使用或已过期")
+        if item.get("platform") and item["platform"] != body.platform:
+            raise HTTPException(409, "请在邀请指定的设备类型上使用登录码")
         del state["access_codes"][key]
         state.setdefault("client_sessions", {})[digest(token)] = {"member_id": item["member_id"], "platform": body.platform, "expires": time.time() + 30 * 86400, "last_sequence": 0}
         return {"token": token, "member_id": item["member_id"], "member_name": require_member(state, item["member_id"])["name"]}
@@ -177,7 +193,29 @@ def logout(authorization: str = Header(default="")):
 
 @router.post("/revoke")
 def revoke(body: CodeInput):
+    return revoke_sessions(body.member_id)
+
+
+def cancel_codes(state, member_id, platform):
+    # Untyped legacy codes allow either PC or web login.
+    table = "mobile_pair_codes" if platform == "phone" else "access_codes"
+    state[table] = {k:v for k,v in state.get(table, {}).items()
+                    if v["member_id"] != member_id or (platform and v.get("platform") not in (None, platform))}
+
+
+def revoke_sessions(member_id, platform=None):
     def save(state):
-        state["client_sessions"] = {k:v for k,v in state.get("client_sessions", {}).items() if v["member_id"] != body.member_id}
+        person = require_member(state, member_id)
+        cancel_codes(state, member_id, platform)
+        sessions = state.setdefault("client_sessions", {})
+        removed = [key for key, value in sessions.items() if value["member_id"] == member_id
+                   and (platform is None or value.get("platform") == platform)]
+        for key in removed:
+            del sessions[key]
+        pc = next(d for d in person["devices"] if d["id"] == "pc")
+        if pc.get("peer_key") in removed:
+            pc.pop("peer_key")
+            pc.update(signal="unknown", expires_at=0, idle_seconds=None, locked=None, error="电脑授权已解除")
+            state["analysis"] = None
     db.mutate(save)
     return {"ok": True}

@@ -22,7 +22,7 @@ window.milkTheme = (() => {
     const pending=proposal?.status==='draft';
     const review=pending&&!proposal.approvals.includes(ui.member);
     const quiet=proposal?.clauses.find(c=>c.kind==='quiet'&&c.start&&c.end);
-    const bill=bills.at(-1),share=bill?.shares.find(s=>s.member_id===ui.member);
+    const bill=bills.filter(b=>!b.archived).at(-1),share=bill?.shares.find(s=>s.member_id===ui.member);
     const hint=mine?'今天别忘了'+esc(mine.title)+'。':'今天没有需要你完成的任务。';
     const native=window.qt&&window.QWebChannel&&window.soulbandCompanion&&ui.state.identity?.local_demo;
     const card=(title,body,link='')=>`<section class="panel"><div class="home-title"><h2>${title}</h2>${link}</div>${body}</section>`;
@@ -34,13 +34,14 @@ window.milkTheme = (() => {
       return `<div class="home-person">${avatar(m)}<div><b>${esc(m.name)}</b><small>${esc(manual?.activity||labels[manual?.status||state?.status]||'等待判断')}</small></div></div>`;
     }).join('');
     const agreement=`<div class="home-line">${art(quiet?'quiet':'agreement')}<div><b>${quiet?'安静时间 · '+esc(quiet.start)+' — '+esc(quiet.end):esc(proposal?.title||'一起定下寝室公约')}</b><small>${proposal?proposal.approvals.length+' / '+members.length+' 已确认':'从大家的诉求开始'}</small></div>${button(review?'去确认':proposal?'查看':'去共建','to-agreement','small')}</div>`;
-    const ledger=bill?`<div class="home-line">${art('expenses')}<div><b>${esc(bill.title)}　¥${(bill.total_cents/100).toFixed(2)}</b><small>${bill.shares.length} 人分摊${share?' · 我的份额 ¥'+(share.cents/100).toFixed(2):''}</small></div>${link('明细','home-bill')}</div>`:'<p class="fineprint">暂无公共账单</p>';
+    const ledger=bill?`<div class="home-line">${art('expenses')}<div><b>${esc(bill.title)}　¥${(bill.total_cents/100).toFixed(2)}</b><small>${bill.shares.length} 人分摊${share?' · 我的份额 ¥'+(share.cents/100).toFixed(2):''}</small></div>${link('明细','home-bill')}</div>`:'<p class="fineprint">暂无待结清账单</p>';
     return `<div class="home-head"><h1>我们的寝室</h1><small>周${'日一二三四五六'[date.getDay()]}　·　${date.getMonth()+1} 月 ${date.getDate()} 日</small></div>
       <section class="room-banner"><svg viewBox="0 0 620 220" aria-hidden="true"><circle cx="408" cy="134" r="108" fill="#427b60"/><circle cx="408" cy="134" r="91" fill="#649875"/><path fill="#37745d" d="M0 220Q120 112 278 161T620 91V220"/><path fill="#609175" d="M141 220Q234 151 364 188T620 145V220"/><path fill="#83aa77" d="M213 220Q362 174 620 212V220"/><g fill="#ffe590"><path id="star" d="M0 -10Q1 0 9 0Q1 1 0 10Q-1 1 -9 0Q-1 -1 0 -10" transform="translate(277 65)"/><use href="#star" x="261" y="18"/><use href="#star" x="-45" y="56"/><circle cx="566" cy="36" r="3"/><circle cx="309" cy="107" r="3"/></g><g fill="#bdd3ab"><path d="M557 220q-44-45-22-45t22 45q3-69 28-62t-28 62"/><path d="M244 220q-49-31-31-36t31 36q3-54 18-43t-18 43"/></g></svg><img class="frog" alt="奶蛙" src="/static/milk/frog.png">
         <h2>${greeting}，${esc(me().name)}。</h2>
         <p>${hint}${review?'有一份草案等你看。':''}</p>
         <form id="home-talk"><input id="home-draft" autocomplete="off" aria-label="和奶蛙聊聊" maxlength="1000" placeholder="问问奶蛙，或者说说今天的事…" value="${esc(ui.homeDraft||'')}"><button>${native?'和奶蛙聊聊':'整理表达'} ↗</button></form>
       </section>
+      ${ui.state.identity.starter?.length===0&&!ui.bookOpen?button('翻开奶蛙送我的修炼手册','starter-open','secondary small'):''}
       <div class="milk-grid home-grid">
         <div class="milk-stack">
           ${card('今日待办 <small>'+done+' / '+tasks.length+' 完成</small>',tasks.length?taskLines(false,tasks):'<p class="fineprint">今天没有待办</p>',link('共同生活 →','to-affairs'))}
@@ -53,13 +54,14 @@ window.milkTheme = (() => {
         </div>
       </div>`;
   }
-  return {overview,agreementBody,task,account,settings,welcome,reviewPanel,clauseSource};
+  return {starter,overview,agreementBody,task,account,settings,welcome,reviewPanel,clauseSource};
 })();
 
 function account(current,unread){
   const state=ui.state;
   const simulated=state.clock.mode!=='real';
   return `<div class="top-actions">
+    ${state.identity?.edition==='developer'?'<small>开发者版</small>':''}
     ${state.mode==='demo'?modeTag():!simulated?'<small>我们的寝室</small>':''}
     ${simulated?`<button class="clock-alert" data-action="settings-section" data-section="advanced">模拟时间<span> · ${esc(state.clock.date)}</span> ${esc(state.clock.time)}</button>`:''}
     <button class="inbox-button" data-action="inbox" aria-label="我的提醒" title="我的提醒">${icon('bell',20)}${unread?`<span class="count">${unread}</span>`:''}</button>
@@ -68,9 +70,27 @@ function account(current,unread){
 }
 
 function welcome(){
+  const id=ui.state.identity;
+  if(id.guided&&!id.profile_ready){
+    const register=ui.firstMeet;
+    if(window.soulbandCompanion)document.documentElement.classList.add('desktop-greeting');
+    return `<main class="first-meet">
+      <section class="first-card">
+        <div class="frog-hello"><img src="/static/milk/frog.png" alt="奶蛙"></div>
+        <div class="hello-text">
+          <small>宿伴　/　Soulband</small>
+          <h1>${register?'我该怎么称呼你？':'你好呀，我是奶蛙！'}</h1>
+          ${register?`<p>选个头像，告诉我你的昵称。资料保存在这台电脑上，寝室里的伙伴能看到你的昵称和头像。</p>
+            ${nicknameForm(true)}`:`<p>很高兴成为你们寝室的第五人。以后谁值日、公共账怎么分，都可以来问我。</p>
+            ${button('认识一下吧','meet-frog')}`}
+          ${ui.error?`<p role="alert">${esc(ui.error)}</p>`:''}
+        </div>
+      </section>
+    </main>`;
+  }
   return `<main class="model-onboarding welcome">
     <section class="milk-hero"><img class="milk-art" src="/static/milk/icons/connect.png" alt="">
-    <h1>欢迎来到宿伴</h1><p>和室友一起定公约、排值日、记账，桌面上还有奶蛙陪你。</p></section>
+    <h1>欢迎来到宿伴</h1><p>${id.guided?esc(me().name)+'，我们来安个家吧！有室友发来的邀请，就直接加入。':'和室友一起定公约、排值日、记账，桌面上还有奶蛙陪你。'}</p></section>
     <div class="welcome-options">
     <section class="panel"><h2>创建寝室</h2><p>用这台电脑管理寝室，选择人数后开启局域网联机。</p>
       ${button('创建寝室','connection-create')}</section>
@@ -107,7 +127,7 @@ function reviewPanel(p, canSwitch){
   }).join('');
   return `<section class="milk-review"><div class="review-heading"><b>成员确认</b><strong>${p.approvals.length} / ${members.length}</strong></div>
     <div class="approval-list">${rows}</div>
-    ${canSwitch&&ui.state.identity?.local_demo?`<div class="review-switch"><label for="identity-select">切换本机成员</label>${memberPicker()}</div>`:''}</section>`;
+    ${canSwitch&&ui.state.identity?.edition!=='user'&&ui.state.identity?.local_demo?`<div class="review-switch"><label for="identity-select">切换本机成员</label>${memberPicker()}</div>`:''}</section>`;
 }
 
 function memberPicker(){
@@ -125,7 +145,7 @@ function memberSettings(s){
   const limit=s.room_limits.max;
   const reason=s.members.length>=limit?'寝室人数已达上限。':s.active_id?'添加成员前，请先在「寝室公约 → 调整与协商」中由全员同意撤销公约。':'';
   return `<section class="panel"><div class="panel-title">寝室成员<span class="tag">${s.members.length} / ${limit} 人</span></div>
-    <div class="resident-list">${s.members.map(m=>`<span>${avatar(m)}${esc(m.name)}</span>`).join('')}</div>
+    <div class="resident-list">${s.members.map(m=>`<span>${avatar(m)}${esc(m.name)}${m.id===ui.member?'（我）':''}${button('管理设备','member-devices','small secondary','',`data-member="${m.id}"`)}</span>`).join('')}</div>
     ${reason?`<p class="fineprint">${reason}</p>`:`${s.proposals.some(p=>p.status==='draft')?'<p class="fineprint">添加成员会归档当前草案，之后需重新生成。</p>':''}${memberForm()}`}</section>`;
 }
 
@@ -156,9 +176,9 @@ function settings(){
       <section class="panel"><div class="panel-title">寝室时间</div>
         ${s.clock.mode==='real'?'<p>使用北京时间，值日和提醒会按实际时间运行。</p>':
         `<p>正在使用模拟时间，值日和提醒可能与实际时间不符。</p>${host?button('恢复北京时间','use-clock'):'请联系房主切换。'}`}
-        ${host?`<details id="clock-tools"><summary>模拟日期与时间</summary>${clockPanel()}</details>`:''}
+        ${host&&s.identity.edition!=='user'?`<details id="clock-tools"><summary>模拟日期与时间</summary>${clockPanel()}</details>`:''}
       </section>
-      ${host?`<section class="panel"><div class="panel-title">本机身份</div>
+      ${host&&s.identity.edition!=='user'?`<section class="panel"><div class="panel-title">本机身份</div>
         <label for="identity-select">当前成员</label>
         ${memberPicker()}
         <p class="fineprint">本机可切换成员并以该身份操作。切换后会关闭当前聊天，并暂停原成员的电脑采集。</p>
@@ -173,4 +193,26 @@ function settings(){
   return heading('设置')+`<div class="settings-layout">
     <nav class="settings-menu" aria-label="设置分类">${tabs}</nav>
     <div class="settings-body">${(views[id]||views.personal)()}</div></div>`;
+}
+
+function starter(){
+  const steps=ui.state.identity?.starter;
+  if(!steps||ui.state.mode==='unconfigured'||ui.state.room_setup_pending||ui.inbox||ui.page==='room')return '';
+  const tasks=[
+    ['agreement','看看寝室公约','在这里说说你的生活习惯。提交后室友都能看到，先看看就好。'],
+    ['affairs','找到公共账本','买了公共用品，可以在这里记账、选分摊人。练习时不用真的记一笔。'],
+    ['settings','看看个人资料','这里可以换头像、修改昵称，也能调整通知。']
+  ];
+  const current=tasks.find(([key])=>key===ui.tour&&key===ui.page);
+  const finished=tasks.every(([key])=>steps.includes(key));
+  const book='<span class="guide-book"><img src="/static/milk/brand.svg" alt=""></span>';
+  if(current)return `<aside class="guide-note" role="region" aria-label="奶蛙指引">
+    <b><img src="/static/milk/brand.svg" alt="奶蛙" width="32" height="32">　${current[1]}</b><p>${current[2]}</p>${button('我知道了','starter-read','small')}
+    ${button('稍后再看','starter-close','secondary small')}</aside>`;
+  if(!ui.bookOpen)return `<button class="guide-launch ${finished?'':'new'}" data-action="starter-open" aria-label="奶蛙修炼手册">${book}</button>`;
+  return `<aside class="guide-note"><b>奶蛙修炼手册</b>
+    <p>${finished?'都看过啦！随时可以再来翻翻。':'这是我送你的手册。基础配置已经完成，挑一项，我带你去看看。'}</p>
+    <small>✓ 本机资料　✓ 创建寝室　✓ 选择模型</small>
+    ${tasks.map(([key,title])=>button((steps.includes(key)?'✓　':'→　')+title,'starter-visit','secondary small','',`data-step="${key}"`)).join('')}
+    ${button('收起手册','starter-close','small')}</aside>`;
 }

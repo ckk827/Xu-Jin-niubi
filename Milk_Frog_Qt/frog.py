@@ -1,5 +1,5 @@
 """Standalone Qt trial. Frog can also share the host's existing QApplication."""
-import sys
+import sys, os
 import random
 from time import monotonic
 from math import hypot, exp, radians, sin, cos
@@ -15,7 +15,7 @@ else:
     from art import Artwork, ASSETS, HERE, curve
 
 DURATION = dict(nod=1320,pat=1050,nuzzle=1650,tickle=1300,protest=1650,nap=5600,
-                tilt=1650,glance=1900,stretch=2240,wave=1650,land=420,walk=2070)
+                tilt=1650,glance=1900,stretch=2240,wave=1650,dance=23000,land=420,walk=2070)
 
 
 def clock():
@@ -31,7 +31,7 @@ class Frog(QWidget):
         self.setWindowTitle('奶蛙小家 · Qt 移植试用')
         self.setCursor(Qt.OpenHandCursor)
         self.art=Artwork()
-        self.settings=None if trial else QSettings(str(HERE/'preferences.ini'),QSettings.IniFormat)
+        self.settings=None if trial else QSettings(os.getenv('SOULBAND_PET_CONFIG',str(HERE/'preferences.ini')),QSettings.IniFormat)
         self.sound=not trial and self.settings.value('audio',True,type=bool)
         self.clips={}
         if not trial:
@@ -82,8 +82,22 @@ class Frog(QWidget):
         if self.settings:
             self.settings.setValue('size',size)
 
+    def stop_dance(self):
+        music=self.clips.get("dance")
+        if music is not None:
+            music.stop()
+
+    def hideEvent(self,event):
+        if self.action=="dance":
+            self.stop_dance()
+            self.action="idle"
+        super().hideEvent(event)
+
     def act(self,name,side=1):
+        if self.action=="dance":
+            self.stop_dance()
         self.previous=self.pose
+        self.timer.setInterval(16)
         self.action,self.start,self.direction=name,clock(),side
         self.next_idle=self.start+random.randint(10500,15000)
         if name=='nap':
@@ -92,21 +106,37 @@ class Frog(QWidget):
             self.restore_seat=self.sitting
         if name=='carry':
             self.start+=round(self.seat_progress*240)
+        if name=='dance':
+            self.start+=round(self.seat_progress*440)
         if name=='walk':
             self.sitting=False
             self.walk_start=self.pos()
             self.start+=round(self.seat_progress*440)
-        if self.sound and not self.quiet and name in self.clips:
-            self.clips[name].play()
+        if name=="dance" and self.start>clock():
+            start=self.start
+            QTimer.singleShot(start-clock(), lambda: self.play_effect(name)
+                              if self.action==name and self.start==start and self.isVisible() else None)
+        else:
+            self.play_effect(name)
         self.update()
 
+    def play_effect(self,name):
+        clip=self.clips.get(name)
+        if self.sound and not self.quiet and clip is not None:
+            if clip.isPlaying():
+                clip.stop()
+            clip.play()
+
     def tick(self):
+        interval = 40 if self.action=="idle" else 16
+        if self.timer.interval()!=interval:
+            self.timer.setInterval(interval)
         now=clock()
         dt=min(80,now-self.last)
         self.last=now
         # Unfold a seated frog in the air, then return to the user's chosen posture.
         airborne=self.action=='carry' or (self.action=='land' and self.restore_seat and now-self.start<125)
-        sit=(self.sitting or (self.quiet and self.action in ('idle','nap'))) and not airborne
+        sit=self.action!='dance' and (self.sitting or (self.quiet and self.action in ('idle','nap'))) and not airborne
         self.seat_progress=max(0,min(1,self.seat_progress+(1 if sit else -1)*dt/(240 if airborne else 440)))
         self.seat=curve([0,0,1,1],self.seat_progress)
         angle=radians(self.pose[3]) if self.pose else 0
@@ -144,6 +174,8 @@ class Frog(QWidget):
             else:
                 u=(u-ramp/2)/(1-ramp)
             self.move(self.bounded(self.walk_start+QPoint(round(self.direction*240*u),0)))
+        if self.action=="dance" and (self.quiet or not self.sound or elapsed>=DURATION["dance"]):
+            self.stop_dance()
         if elapsed>=DURATION.get(self.action,float('inf')):
             self.previous=None
             self.action='idle'

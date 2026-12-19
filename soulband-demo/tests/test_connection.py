@@ -22,10 +22,44 @@ class ConnectionTests(unittest.TestCase):
             self.assertEqual(paired.status_code,200,paired.text)
             self.assertEqual(paired.json()['member_id'],'m3')
             self.assertEqual(self.remote.post(path,json=data).status_code,401)
+    def test_device_revocation_and_invite_scope(self):
+        def issue(device, member="m2"):
+            return self.local.post("/api/connection/pair-code", json={"member_id":member,"device":device}).raise_for_status().json()["code"]
+
+        def redeem(code, platform):
+            return self.remote.post("/api/access/redeem", json={"code":code,"platform":platform})
+
+        pc = issue("pc")
+        self.assertEqual(redeem(pc,"web").status_code,409)
+        token = redeem(pc,"pc").raise_for_status().json()["token"]
+        auth = {"Authorization":"Bearer "+token}
+        self.assertEqual(self.local.post("/api/access/code",headers=auth,json={"member_id":"m3"}).status_code,403)
+        self.remote.post("/api/pc/heartbeat",headers=auth,json={"sequence":1,"sampled_at":time.time(),
+            "idle_seconds":1,"locked":False,"session_active":True}).raise_for_status()
+        web = redeem(issue("web"),"web").raise_for_status().json()["token"]
+        old, new, other = issue("pc"), issue("pc"), issue("pc","m3")
+        self.assertEqual(redeem(old,"pc").status_code,401)
+        body = {"member_id":"m2","device":"pc"}
+        self.local.post("/api/connection/cancel-invite",json=body).raise_for_status()
+        self.assertEqual(redeem(new,"pc").status_code,401)
+        self.remote.get("/api/state",headers=auth).raise_for_status()
+        pending = issue("pc")
+        self.local.post("/api/connection/revoke",json=body).raise_for_status()
+        self.assertEqual(redeem(pending,"pc").status_code,401)
+        self.assertEqual(self.remote.get("/api/state",headers=auth).status_code,401)
+        self.remote.get("/api/state",headers={"Authorization":"Bearer "+web}).raise_for_status()
+        self.assertEqual(redeem(other,"pc").json()["member_id"],"m3")
+        pc_data = next(d for d in db.read()["members"][1]["devices"] if d["id"]=="pc")
+        self.assertNotIn("peer_key",pc_data)
+        self.assertEqual(pc_data["signal"],"unknown")
+        phone = issue("phone")
+        self.local.post("/api/connection/revoke",json={**body,"device":"phone"}).raise_for_status()
+        self.assertEqual(self.remote.post("/api/mobile/pair",json={"code":phone,"installation_id":"test-phone-install"}).status_code,401)
+
     def test_remote_and_seat_cannot_manage_host(self):
         token=self.local.post('/api/demo/seat',json={'member_id':'m2'}).json()['token']
         for client,headers in [(self.remote,{}),(self.local,{'Authorization':'Bearer '+token})]:
-            for path in ('start','stop','pair-code','revoke','join-invitation'):
+            for path in ('start','stop','pair-code','revoke','cancel-invite','join-invitation'):
                 response=client.post('/api/connection/'+path,headers=headers,json={'member_id':'m1','device':'pc'})
                 self.assertIn(response.status_code,(401,403),response.text)
             self.assertIn(client.get('/api/connection/status',headers=headers).status_code,(401,403))

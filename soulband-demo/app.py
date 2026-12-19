@@ -381,7 +381,8 @@ async def lifespan(app):
 app = FastAPI(title="宿伴 Soulband Demo", version=sensing.VERSION, lifespan=lifespan)
 app.include_router(mobile_api.router)
 app.include_router(access.router)
-app.include_router(access.seat_router)
+if os.getenv("SOULBAND_EDITION")!="user":
+    app.include_router(access.seat_router)
 app.include_router(business.router)
 app.include_router(task_settings.router)
 app.include_router(demand_api.router)
@@ -394,7 +395,10 @@ app.middleware("http")(access.protect)
 
 @app.get("/api/health")
 def health():
-    return {"app": "soulband-demo", "version": sensing.VERSION, "ok": True}
+    status = {"app": "soulband-demo", "version": sensing.VERSION, "ok": True}
+    if os.getenv("SOULBAND_EDITION"):
+        status["edition"] = os.environ["SOULBAND_EDITION"]
+    return status
 
 
 def companion_status(state, owner):
@@ -429,7 +433,13 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
     identity = {"member_id": x_member_id, "local_demo": request.state.local_demo,
                 "seat": getattr(request.state, "seat", False),
                 "platform": getattr(request.state, "platform", None)}
+    identity["edition"] = os.getenv("SOULBAND_EDITION","legacy")
     identity["companion"] = companion_status(raw, x_member_id)
+    if request.state.local_demo:
+        identity["companion"]["setup_pending"] = bool(raw.get("room_setup_pending") or raw["mode"]=="unconfigured")
+        identity["guided"] = bool(raw.get("guided_start"))
+        identity["profile_ready"] = bool(raw.get("profile_ready"))
+        identity["starter"] = raw.get("starter_steps")
     analysis = raw.get("analysis")
     analysis_expired = analysis and analysis.get("context_key") != sensing.analysis_key(raw)
     if since is not None and since == raw["revision"] and not analysis_expired:
@@ -440,6 +450,9 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
                 "live": live_view(raw),
                 "identity": identity}
     state = sensing.prepare(raw)
+    state.pop("starter_steps",None)
+    state.pop("guided_start",None)
+    state.pop("profile_ready",None)
     if analysis_expired:
         state["analysis"] = None
     member(state, x_member_id)
@@ -468,6 +481,8 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
         state["proposal_questions"] = [q for q in state["proposal_questions"] if q["demand_id"] in public_sources]
     state["feedbacks"] = [{k:v for k,v in f.items() if k != "reporter"} for f in state["feedbacks"]]
     state["identity"] = identity
+    for bill in state["bills"]:
+        bill["archived"] = business.bill_closed(bill)
     state["room_limits"] = {"min": MIN_ROOM_MEMBERS, "max": MAX_ROOM_MEMBERS}
     if request.state.local_demo:
         state["api_key_saved"] = bool(model_connection.saved_key(state.get("api_base_url", "")))
@@ -761,6 +776,8 @@ async def analyze_now():
 
 @app.put("/api/settings")
 def settings(body: SettingsInput):
+    if os.getenv("SOULBAND_EDITION")=="user" and body.mode=="demo":
+        raise HTTPException(403,"用户版请选择真实模型")
     try:
         model_connection.save(body)
     except ValueError as exc:
@@ -920,7 +937,7 @@ def toggle_task(task_id: str, request: Request, x_member_id: str = Header(defaul
         item = next((t for t in state["tasks"] if t["id"] == task_id), None)
         if not item:
             raise HTTPException(404, "任务不存在")
-        if not request.state.local_demo and item["owner"] != x_member_id:
+        if item["owner"] != x_member_id:
             raise HTTPException(403, "仅任务负责人可修改完成状态")
         item["done"] = not item["done"]
         return item
@@ -934,11 +951,12 @@ class BillInput(BaseModel):
 
 
 @app.post("/api/bills")
-def create_bill(body: BillInput):
+def create_bill(body: BillInput, x_member_id: str = Header(default="m1")):
     total = int(Decimal(body.amount) * 100)
     if total <= 0:
         raise HTTPException(400, "金额必须大于零")
     def change(state):
+        member(state, x_member_id)
         chosen = body.participants or [m["id"] for m in state["members"]]
         if not body.title.strip():
             raise HTTPException(400, "账单名称不能为空")
@@ -947,7 +965,7 @@ def create_bill(body: BillInput):
         people = [member(state, identity) for identity in chosen]
         count = len(people)
         base, extra = divmod(total, count)
-        item = {"id": uid("b"), "title": body.title.strip(), "total_cents": total,
+        item = {"id": uid("b"), "created_by": x_member_id, "title": body.title.strip(), "total_cents": total,
                 "shares": [{"member_id": m["id"], "cents": base + (1 if i < extra else 0)} for i, m in enumerate(people)], "settled": []}
         state["bills"].append(item)
         return item
@@ -966,7 +984,7 @@ def frog_records(state, owner, tool):
     elif tool == "covenant":
         result["clauses"] = (engine.active_proposal(state) or {}).get("clauses", [])
     elif tool == "bills":
-        result["bills"] = state["bills"]
+        result["bills"] = [b for b in state["bills"] if not b.get("cancelled_at")]
     elif tool not in ("bill", "demand"):
         raise HTTPException(400, "不支持的操作")
     # Ignore unrelated sensor updates but invalidate old forms after relevant changes.
@@ -1010,7 +1028,7 @@ def frog_confirm(body: FrogCommit, request: Request):
             raise HTTPException(409, "记录已变化，请重新核对")
         fields = body.fields
         if body.tool == "bill" and isinstance(fields, BillInput):
-            create_bill(fields)
+            create_bill(fields, owner)
         elif body.tool == "demand" and isinstance(fields, DemandInput):
             add_demand(fields, owner)
         elif body.tool == "swap" and isinstance(fields, business.SwapInput):
@@ -1061,7 +1079,7 @@ def index(theme: str = ''):
     # stale index.html would hide static asset updates (scripts, styles).
     if theme == "milk" or os.environ.get("SOULBAND_MILK_UI") == "1":
         html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=prefs1"><script defer src="/static/milk/theme.js?v=prefs1"></script>'
+        theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=life3"><script defer src="/static/milk/theme.js?v=life3"></script>'
         return Response(html.replace("</head>", theme + "</head>"), media_type="text/html",
                         headers={"Cache-Control": "no-cache"})
     return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-cache"})

@@ -127,6 +127,15 @@ def read() -> dict:
         return _load(conn)
 
 
+def ensure_local_account(state, conn):
+    """One private account per user database, independent of the current room."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS local_account (
+        slot INTEGER PRIMARY KEY CHECK(slot=1), account_id TEXT UNIQUE NOT NULL, created REAL NOT NULL)""")
+    conn.execute("INSERT OR IGNORE INTO local_account VALUES(1,?,?)", (uuid.uuid4().hex, time.time()))
+    state["profile_ready"] = True
+    state.setdefault("starter_steps", [])
+
+
 def mutate(fn, bump=True, *, initial_state=seed):
     """Apply ``fn`` to the stored state and persist it.
 

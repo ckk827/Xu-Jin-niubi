@@ -10,12 +10,15 @@ def main():
     root = Path(__file__).resolve().parent
     first = "--first-run" in sys.argv
     smoke = "--smoke-test" in sys.argv
-    name = "preview" if first else "main"
+    edition = "developer" if "--developer" in sys.argv else "user" if "--user" in sys.argv else None
+    name = edition or ("preview" if first else "main")
     log = root / "data" / ("launch-smoke.log" if smoke else f"launch-{name}.log")
     try:
         powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         command = [str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
                    "Bypass", "-File", str(root / "Start-Ready.ps1"), "-Main"]
+        if edition:
+            command.extend(["-Edition", edition])
         if first:
             command.append("-FirstRun")
         if smoke:

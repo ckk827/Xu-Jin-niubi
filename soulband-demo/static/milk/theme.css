@@ -343,3 +343,43 @@ progress::-webkit-progress-value{background:#65ac8a}
  .settings-body :is(#profile-form,#member-add-form) .field{flex-basis:145px}
  .settings-body :is(#profile-form,#member-add-form) .btn{padding:10px;font-size:14px}
 }
+
+.frog-avatars{display:flex;flex-wrap:wrap;gap:8px;border:0;padding:0;margin:0 0 18px}
+.frog-avatars legend{margin-bottom:8px}
+.frog-avatars label{display:flex;align-items:center;gap:6px;border:1px solid #dfe8dc;border-radius:16px;padding:8px 12px;cursor:pointer}
+.frog-avatars label:has(:checked){background:#ecf7ed;border-color:#21604f}
+.frog-avatars input{width:16px;height:16px;accent-color:#21604f}
+
+.first-meet{min-height:95vh;display:grid;place-items:center;padding:24px}
+.first-card{width:min(860px,100%);display:grid;grid-template-columns:36% 1fr;background:white;border-radius:32px;overflow:hidden;box-shadow:0 14px 48px #244a3610}
+.frog-hello{display:grid;place-items:center;background:radial-gradient(circle,#6e9f77 0 34%,#427c60 34% 42%,#21594c 42%);padding:40px 0}
+.frog-hello img{width:76%;max-height:290px;object-fit:contain;animation:hello-nod 1.2s ease both;transform-origin:50% 95%}
+@keyframes hello-nod{0%,100%{transform:rotate(0)}35%{transform:rotate(-9deg) translateY(-8px)}68%{transform:rotate(5deg)}}
+.hello-text{padding:clamp(24px,4vw,54px);align-self:center}
+.hello-text small{color:#39765c;letter-spacing:2px}
+.hello-text h1{font-size:clamp(24px,3vw,34px);margin:18px 0}
+.hello-text p,.guide-tip{line-height:1.8;color:#436358;margin:0 0 24px}
+.hello-text .btn{margin-top:12px}
+.guide-tip{display:flex;align-items:center;gap:12px;background:#edf6ec;padding:14px;border-radius:16px}
+.guide-tip img{width:38px;height:38px}
+@media(max-width:680px){.first-meet{padding:14px}.first-card{grid-template-columns:1fr}.frog-hello{padding:16px}.frog-hello img{height:130px}}
+@media(prefers-reduced-motion:reduce){.frog-hello img{animation:none}}
+
+.guide-launch,.guide-note{position:fixed;right:20px;bottom:18px;z-index:24}
+.guide-launch{border:0;background:transparent;cursor:pointer;padding:6px}
+.guide-book{display:grid;place-items:center;width:46px;height:54px;background:#ffdf83;border:3px solid #242a24;border-radius:6px 10px 10px 6px;box-shadow:inset 5px 0 #e6a957,inset 0 -5px ivory,0 4px 10px #17332728;transform:rotate(7deg)}
+.guide-book img{width:32px;background:white;border-radius:50%}
+.guide-note{width:min(310px,calc(100vw - 40px));max-height:66vh;overflow:auto;display:grid;gap:12px;background:#fffdf4;border:1px solid #d6e5d7;border-radius:24px;padding:22px;box-shadow:0 10px 44px #15342826}
+.guide-note p{margin:0;line-height:1.65}
+.guide-focus{position:relative;outline:4px solid #edc552;outline-offset:5px;border-radius:12px;box-shadow:0 0 0 100vmax #17382c33}
+@media(prefers-reduced-motion:no-preference){.guide-launch.new .guide-book{animation:guide-breathe 2s ease-in-out 3}}
+@keyframes guide-breathe{50%{transform:translateY(-4px) rotate(7deg) scale(1.06)}}
+@media(max-width:700px){.guide-note{max-height:38vh;bottom:10px}.guide-launch{bottom:6px;right:8px}}
+
+.desktop-greeting:not(.intro-complete) .frog-hello img{animation-play-state:paused}
+.guide-note b{display:flex;align-items:center}
+.guide-focus:before{content:'↓';position:absolute;right:12px;top:-28px;background:#ffdb76;color:#163e33;font-size:24px;line-height:36px;width:36px;text-align:center;border-radius:50%}
+@media(min-width:960px){.guide-note{bottom:82px}.guide-launch{right:28px}}
+
+.connection-member .device-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:40px}
+.connection-member .device-line span{margin-right:auto}

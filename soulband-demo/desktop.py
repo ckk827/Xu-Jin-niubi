@@ -16,11 +16,18 @@ ROOT = Path(__file__).resolve().parent
 URL = "http://127.0.0.1:8765"
 
 
+# Loopback probes should not wait for Windows proxy discovery or a refused
+# HTTP connection while the server is still importing its dependencies.
+_local_http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def healthy():
     try:
-        with urllib.request.urlopen(URL + "/api/health", timeout=1) as response:
+        with _local_http.open(URL + "/api/health", timeout=.25) as response:
             import json
-            return json.load(response).get("app") == "soulband-demo"
+            status = json.load(response)
+            return (status.get("app")=="soulband-demo" and
+                    status.get("edition","legacy")==os.getenv("SOULBAND_EDITION","legacy"))
     except (OSError, ValueError):
         return False
 
@@ -28,8 +35,9 @@ def healthy():
 def ensure_server():
     if healthy():
         return None
-    (ROOT / "data").mkdir(exist_ok=True)
-    output = open(ROOT / "data" / "server.log", "a", encoding="utf-8")
+    folder = Path(os.environ.get("SOULBAND_DB", ROOT / "data/soulband.sqlite3")).parent
+    folder.mkdir(parents=True,exist_ok=True)
+    output = open(folder / "server.log", "a", encoding="utf-8")
     from urllib.parse import urlsplit
     port = urlsplit(URL).port
     process = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
@@ -75,7 +83,12 @@ def main():
     from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
     from PySide6.QtWebEngineWidgets import QWebEngineView
 
+    edition = os.getenv("SOULBAND_EDITION","host")
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Soulband.MilkFrog.Desktop."+edition)
     app = QApplication(sys.argv[:1])
+    app.setWindowIcon(QIcon(str(ROOT / "static/milk/brand.ico")))
     app.setApplicationName("宿伴 Soulband")
     try:
         process = ensure_server()
@@ -87,13 +100,15 @@ def main():
     window = QMainWindow()
     first_run = os.getenv("SOULBAND_FIRST_RUN") == "1"
     window.setWindowTitle("宿伴 Soulband · 首次体验（重新启动将创建新寝室）" if first_run else "宿伴 Soulband")
+    if edition in ("user","developer"):
+        window.setWindowTitle("宿伴 Soulband · "+("用户版" if edition=="user" else "开发者版"))
     app.setApplicationVersion(VERSION)
     window.resize(1440, 980)
     window.setMinimumSize(800, 650)
     view = QWebEngineView()
     profile = QWebEngineProfile("SoulbandHost", view)
     from qt_cache import configure, attach_chooser
-    configure(profile, "first-run/" + Path(os.environ["SOULBAND_DB"]).parent.name if first_run else "host")
+    configure(profile, "first-run/" + Path(os.environ["SOULBAND_DB"]).parent.name if first_run else edition)
     # Keep persistent profile data, but avoid stale or locked Chromium HTTP caches.
     profile.setHttpCacheType(QWebEngineProfile.MemoryHttpCache)
     view.setPage(QWebEnginePage(profile, view))
@@ -116,7 +131,7 @@ def main():
     painter.setFont(font)
     painter.drawText(14, 45, "宿")
     painter.end()
-    brand = QIcon(str(ROOT / "static" / "milk" / "brand.svg"))
+    brand = app.windowIcon()
     window.setWindowIcon(brand if not brand.pixmap(64, 64).isNull() else QIcon(pixmap))
     app.setWindowIcon(window.windowIcon())
     tray = QSystemTrayIcon(window.windowIcon(), window)
@@ -173,6 +188,10 @@ def main():
     def reveal():
         if loaded["ready"] and loaded["intro"]:
             loading.reveal_page(stack, view)
+            def entered():
+                view.page().runJavaScript("document.documentElement.classList.add('intro-complete')")
+                notifications()
+            loading.fade.finished.connect(entered)
             print("Qt application UI rendered successfully.", flush=True)
     def intro_finished():
         loaded["intro"] = True
@@ -180,7 +199,13 @@ def main():
     if not args.smoke_test and (not companion or companion.pet.sound):
         loading.enable_sound()
     loading.finished.connect(intro_finished)
-    window.show()
+    window.showNormal()
+    if not args.smoke_test:
+        window.raise_()
+        window.activateWindow()
+        window.windowHandle().requestActivate()
+        if sys.platform=="win32" and app.platformName()=="windows":
+            ctypes.windll.user32.SetForegroundWindow(ctypes.c_void_p(int(window.winId())))
     def mark_ready(value):
         if not value or loaded["ready"]:
             return
@@ -188,6 +213,16 @@ def main():
         if args.ready_file:
             args.ready_file.write_text("ready", encoding="ascii")
         startup_timer.stop()
+        if args.smoke_test:
+            if loaded["intro"]:
+                reveal()
+            else:
+                loading.finish()
+            return
+        if not window.isMinimized() and not window.isActiveWindow():
+            window.raise_()
+            window.activateWindow()
+        QTimer.singleShot(120, loading.begin)
         reveal()
     def probe_page():
         if not loaded["ready"]:
@@ -220,14 +255,14 @@ def main():
                     QTimer.singleShot(100, save)
                     return
                 target = ROOT / "screenshots" / "desktop-window.png"
-                if first_run:
+                if first_run or edition!="host":
                     target = Path(os.environ["SOULBAND_DB"]).parent / "welcome.png"
                 target.parent.mkdir(exist_ok=True)
                 def verify(payload):
                     import json
                     details = json.loads(payload or "{}")
                     text = details.get("text", "")
-                    if not any(marker in (text or "") for marker in ("寝室概览", "我们的寝室", "选择你的大模型", "欢迎来到宿伴", "为寝室选择 AI")):
+                    if not any(marker in (text or "") for marker in ("寝室概览", "我们的寝室", "选择你的大模型", "欢迎来到宿伴", "为寝室选择 AI", "你好呀，我是奶蛙")):
                         print("Desktop UI did not finish rendering", flush=True)
                         app.exit(1)
                         return

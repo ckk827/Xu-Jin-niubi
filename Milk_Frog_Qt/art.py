@@ -42,6 +42,11 @@ class Artwork:
             raise FileNotFoundError('请保留相邻 Milk_Frog_Family 目录中的两张角色原图')
         self.heart = path('M27 49 C-33 9 13 -12 27 9 C41 -12 87 9 27 49 Z')
 
+        self.back = self.canvas()
+        with QPainter(self.back) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setClipPath(self.front)
+            p.drawImage(-1263,0,self.sheet)
         self.bodies = []
         for i, outline in enumerate((self.front,self.seat)):
             body = self.canvas()
@@ -53,6 +58,12 @@ class Artwork:
                 else:
                     p.drawImage(0,0,self.sheet)
             self.bodies.append(body)
+        # Blend the back into the shared lower body once, outside the animation loop.
+        with QPainter(self.back) as p:
+            for y in range(320,391):
+                p.setOpacity((y-320)/70)
+                row=QRectF(0,y,758,1)
+                p.drawImage(row,self.bodies[0],row)
         # Isolate the original forelimb and foot behind a continuous belly.
         self.torso=path('M379 74 C300 74 233 128 221 211 C210 285 218 308 184 363 '
                         'C192 415 186 452 175 500 Q176 557 202 595 '
@@ -79,6 +90,7 @@ class Artwork:
             p.setRenderHint(QPainter.Antialiasing)
             p.setClipPath(self.torso)
             p.drawImage(0,0,self.bodies[0])
+            self.solid_belly=self.belly.copy()
             p.setCompositionMode(QPainter.CompositionMode_DestinationOut)
             for x in (246,512):
                 fade=QRadialGradient(x,662,75)
@@ -141,6 +153,10 @@ class Artwork:
         return layers[0]
 
     def compose(self,seat,opening,look,action,laugh):
+        # Breathing transforms the painter, so the fully open face is reusable.
+        key_face = (seat,look) if seat in (0,1) and opening==1 and not laugh else None
+        if key_face and getattr(self,"cached_face_key",None)==key_face:
+            return self.cached_face
         # Align eye lines and floor before blending premultiplied pixels.
         if seat in (0,1):
             frame=self.bodies[int(seat)].copy()
@@ -157,6 +173,8 @@ class Artwork:
             p.scale(1-.112*seat,1-.166*seat)
             p.translate(-379,-201)
             self.face(p,opening,look,action,laugh)
+        if key_face:
+            self.cached_face_key,self.cached_face=key_face,frame
         return frame
 
     @staticmethod
@@ -169,8 +187,14 @@ class Artwork:
         legs=sin(phase*1.12+1.1)
         return tuple(effort*(.5+side*wave*.5) for wave in (arms,legs) for side in (-1,1))
 
-    def carried_frame(self,frame,limbs):
-        out=self.canvas()
+    def carried_frame(self,frame,limbs,cross=0,compact=False):
+        # Match typical room/desktop targets without allocating a full-size layer.
+        if compact:
+            out=QImage(379,380,QImage.Format_ARGB32_Premultiplied)
+            out.setDevicePixelRatio(0.5)
+            out.fill(Qt.transparent)
+        else:
+            out=self.canvas()
         with QPainter(out) as p:
             p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
             for i in range(2):
@@ -203,8 +227,8 @@ class Artwork:
                 p.setCompositionMode(QPainter.CompositionMode_DestinationOver)
                 p.fillPath(shoulder,blend)
                 p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-                p.translate(273,595)
-                p.rotate(32*kick-7*limbs[3-i])
+                p.translate(273+90*cross,595)
+                p.rotate(32*kick-7*limbs[3-i]-48*cross)
                 p.scale(1,1-.28*kick+.19*limbs[3-i])
                 p.translate(-273,-595)
                 p.setClipPath(self.leg)
@@ -221,7 +245,11 @@ class Artwork:
             p.fillRect(QRectF(-244,0,488,244),shade)
             p.restore()
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-            p.drawImage(QRectF(0,391,758,369),self.belly,QRectF(0,391,758,369))
+            p.drawImage(QRectF(0,390,758,370),self.belly,QRectF(0,390,758,370))
+            if cross:
+                p.setOpacity(cross)
+                p.drawImage(QRectF(0,580,758,180),self.solid_belly,QRectF(0,580,758,180))
+                p.setOpacity(1)
             p.setClipPath(self.torso)
             p.drawImage(QRectF(0,0,758,391),frame,QRectF(0,0,758,391))
         return out
@@ -297,9 +325,122 @@ class Artwork:
             p.fillPath(path('M337 325 Q379 298 421 325 Q379 356 337 325'),QColor('#f39670'))
             p.restore()
 
+    def dribble(self,p,t,blink):
+        # Clip 12.5–23.5. Each release and catch is a hand contact.
+        contacts=((0,-166,470),(560,-190,473),(1240,-155,489),(1750,188,462),
+                  (2280,-190,457),(2740,-172,480),(3240,181,482),(3740,-169,455),
+                  (4220,-191,459),(4750,-193,417),(5270,183,458),(5730,166,489),
+                  (6250,-202,407),(7010,-154,468),(7500,0,407),(8000,-152,222),
+                  (8500,154,470),(8950,-168,442),(9470,176,401),(10010,-160,482),
+                  (10470,0,413),(10740,-163,269),(11000,-370,30))
+        for a,b in zip(contacts,contacts[1:]):
+            if t<=b[0]:
+                break
+        u=(t-a[0])/(b[0]-a[0])
+        x=a[1]+(b[1]-a[1])*u
+        y=a[2]+(b[2]-a[2])*u
+        bounce=a[0]<7010 or a[0] in (8950,9470)
+        if bounce:
+            y=648-(648-y)*(1-abs(1-2*u)**2)
+        elif a[0]>=10470:
+            y-=50*sin(pi*u)
+        side=max(-1,min(1,x/150))
+        dip=curve([400,0,648,1],y)
+        reach=curve([0,1,250,1,470,.52,648,0],y)
+        limbs=(reach*(1-side)/2,reach*(1+side)/2,
+               .43*max(0,side),.43*max(0,-side))
+        gaze=(side*7,(y-380)*.024)
+        body=self.carried_frame(self.compose(0,blink,gaze,'idle',0),limbs,
+                                compact=abs(p.deviceTransform().m11())<=.5)
+        p.save()
+        p.translate(379+side*10,715)
+        p.shear(-side*.065,0)
+        p.scale(.89,.98-.105*dip)
+        p.drawImage(-379,-715,body)
+        p.restore()
+        p.save()
+        p.translate(379+x,y)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(50,26,5,round(58*curve([400,0,648,1],y))))
+        p.drawEllipse(QPointF(0,715-y),63,10)
+        p.scale(1+.06*dip,1-.05*dip)
+        g=QRadialGradient(-23,-29,101)
+        for pos,color in ((0,'#ffbf69'),(.52,'#ed762f'),(1,'#9f391a')):
+            g.setColorAt(pos,QColor(color))
+        p.setBrush(g)
+        p.setPen(QPen(QColor('#66321f'),4))
+        p.drawEllipse(QPointF(),66,66)
+        p.rotate(t*.21)
+        p.setBrush(Qt.NoBrush)
+        p.drawLine(-66,0,66,0)
+        p.drawLine(0,-66,0,66)
+        for sign in (-1,1):
+            seam=QPainterPath(QPointF(sign*39,-53))
+            seam.quadTo(sign*4,0,sign*39,53)
+            p.drawPath(seam)
+        p.restore()
+        return (1,1,blink,0,0,0,*gaze,*limbs)
+
+    def dance(self,p,t,now,look,blink):
+        if t<11000:
+            return self.dribble(p,max(t,0),blink)
+        t-=11000
+        # Local clip 23.5–35.5 s. Cue times in ms, then sway, lean, height,
+        # left/right arm and foot lifts. A raised foot transfers weight to the other.
+        cues = (
+            (0,0,0,1,0,0,0,0),(350,-10,-6,.90,.42,.15,0,0),
+            (550,0,5,.98,1,1,.65,0),(1050,0,0,.97,.1,.2,0,.9),
+            (1450,0,0,1,0,0,0,0),(1920,14,10,.88,.12,.36,0,0),
+            (2130,-9,-7,.98,.32,.06,0,0),(2370,15,12,.91,.05,.42,0,0),
+            (2570,-6,-5,1,.4,.04,0,0),(2740,17,12,.89,.1,.35,0,0),
+            (3030,18,9,.99,.1,.1,1,0),(3480,0,0,.88,0,0,0,0),
+            (3940,-12,-11,1,1,.18,0,.5),(4420,8,13,.96,.1,.1,0,0),
+            (4990,0,-8,.82,.25,.16,0,0),(5240,0,0,.97,.7,.7,0,0),
+            (5450,0,4,.92,1,1,.92,1),(5720,0,4,.95,.46,.62,0,0),
+            (5900,9,12,.81,0,0,0,0),(6500,-14,-10,.86,.1,.24,0,.42),
+            (7030,10,6,.98,.05,.1,.5,0),(7430,0,0,1,1,1,0,0),
+            (7930,0,-5,.91,.15,.12,0,0),(8460,-13,-12,.94,.1,1,0,0),
+            (8980,8,9,1,.98,.05,0,0),(9450,20,13,.76,.08,.74,.55,0),
+            (9930,-10,-9,.83,.35,.04,0,0),(10190,0,0,.96,.6,.4,0,0),
+            (10460,0,4,.92,.45,.7,1,.48),(10760,0,0,.95,.25,.4,0,0),
+            (10880,0,-4,.82,.42,.52,0,0),(11130,-12,-7,1,1,.85,0,.48),
+            (11500,10,7,.95,.78,1,.4,0),(11800,0,2,.9,.38,.32,0,0),
+            (12000,0,0,1,0,0,0,0))
+        t=max(0,min(t,12000))
+        for a,b in zip(cues,cues[1:]):
+            if t<=b[0]:
+                u=curve([a[0],0,b[0],1],t)
+                break
+        x,angle,sy,left,right,kick_l,kick_r=[v+(w-v)*u for v,w in zip(a[1:],b[1:])]
+        jump=0
+        for start,end in ((5240,5720),(10190,10760)):
+            if start<t<end:
+                f=(t-start)/(end-start)
+                jump=-4*86*f*(1-f)
+        turn=curve([0,0,590,0,1070,1,3090,1,3660,0],t)
+        gaze=(angle*.45,0)
+        limbs=(left,right,kick_l,kick_r)
+        if .25<turn<.75:
+            frame=self.walking_frame(t,1 if t<2000 else -1)
+        else:
+            face=self.back if turn>=.5 else self.compose(0,blink,gaze,'idle',0)
+            cross=curve([5240,0,5450,1,5720,0],t)
+            frame=self.carried_frame(face,limbs,cross,abs(p.deviceTransform().m11())<=.5)
+        p.save()
+        p.translate(379+x*.55,715+jump)
+        p.shear(-angle*.006,0)
+        narrow=sin(2*pi*turn)**2
+        p.scale(1-.12*max(left,right)-.16*sin(pi*turn)-.004*abs(angle)-.15*narrow,sy)
+        p.translate(-379,-715)
+        p.drawImage(0,0,frame)
+        p.restore()
+        return (1,sy,blink,0,jump,0,*gaze,*limbs)
+
     def render(self,p,action,t,now,seat,look,direction,blink,previous=None):
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         p.translate(-89,0)
+        if action=='dance' and not seat:
+            return self.dance(p,t,now,look,blink)
         turn=curve([0,0,150,1,1920,1,2070,0],t) if action=='walk' else 0
         if turn>=.5:
             p.translate(379,715)
@@ -367,8 +508,10 @@ class Artwork:
             # Rigid face, smoothly diminishing rotation below the neck, fixed feet.
             neck=int(345+32*seat)
             p.setRenderHint(QPainter.Antialiasing,False)
-            for y in [0,*range(neck,550),550]:
-                height=neck if not y else (210 if y==550 else 1)
+            # One strip per displayed pixel on small pets.
+            step=max(1,min(5,round(1/max(.01,abs(p.deviceTransform().m22())))))
+            for y in [0,*range(neck,550,step),550]:
+                height=neck if not y else (210 if y==550 else min(step,550-y))
                 p.save()
                 p.setClipRect(QRectF(0,y,758,height),Qt.IntersectClip)
                 p.translate(379,neck)

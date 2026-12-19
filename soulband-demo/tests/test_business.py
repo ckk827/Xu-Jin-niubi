@@ -26,6 +26,26 @@ class BusinessTests(unittest.TestCase):
         self.assertEqual(r.status_code, expected, r.text)
         return r.json()
 
+    def test_only_owner_can_toggle_and_bill_history(self):
+        self.request('/tasks/t1/toggle',who='m2',expected=403)
+        self.assertTrue(self.request('/tasks/t1/toggle')['done'])
+        self.request('/tasks/t1/toggle',who='m2',expected=403)
+        body = dict(title='水费',amount='9.99',participants=['m1','m2'])
+        bill = self.request('/bills',body,who='m2')
+        url = '/bills/'+bill['id']
+        self.request(url+'/cancel',expected=403)
+        self.request(url+'/cancel',who='m2')
+        self.request(url+'/settle',expected=409)
+        self.request(url+'/cancel',who='m2',expected=409)
+        second = self.request('/bills',body)
+        url = '/bills/'+second['id']
+        self.request(url+'/settle')
+        read = lambda: self.request('/state',method='GET')['bills']
+        self.assertEqual([b['archived'] for b in read()],[True,False])
+        self.request(url+'/settle',who='m2')
+        self.assertTrue(read()[-1]['archived'])
+        self.request(url+'/cancel',expected=409)
+
     def activate(self):
         p = self.request("/proposals/generate")
         for n in range(1, 5):

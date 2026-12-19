@@ -114,6 +114,7 @@ class BubbleMenu(QDialog):
                                      ('寝室公约','heart','agreement'),('室友留言','mail','private')]:
                 self.add(label,symbol,lambda k=key:host.navigate(k))
         elif page=='play':
+            self.add('跳支舞','play',lambda:pet.act('dance'),primary=True)
             self.add('起身' if pet.sitting else '坐下','face',pet.toggle_sitting)
             for label,symbol,name,d in [('打个盹','moon','nap',1),('歪头','heart','tilt',-1),
                     ('左右张望','eye','glance',1),('伸懒腰','play','stretch',1),
@@ -122,6 +123,8 @@ class BubbleMenu(QDialog):
         elif page=='prefs':
             for label,symbol,key in [('自主散步','right','stroll'),('视线跟随','eye','follow'),
                                      ('自主互动','heart','play'),('互动音效','sound','sound')]:
+                if key=='sound' and pet.quiet:
+                    label='音效·公约静音'
                 self.add(label,symbol,lambda value,k=key:setattr(pet,k,value),state=getattr(pet,key))
             self.add('奶蛙大小','size','size')
             self.add('退出宿伴和奶蛙' if host else '退出奶蛙','exit',host.quit if host else pet.close)

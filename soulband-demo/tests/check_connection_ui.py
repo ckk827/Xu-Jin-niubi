@@ -74,6 +74,12 @@ def main():
             page.get_by_role('button',name='生成配对码',exact=True).click()
             expect(page.locator('[data-pair-code]')).to_be_visible()
             phone_code=page.locator('[data-pair-code]').inner_text()
+            page.once('dialog',lambda d:d.accept())
+            page.locator('[data-action="connection-cancel"][data-member="m2"][data-device="phone"]').click()
+            expect(page.locator('[data-pair-code]')).to_have_count(0)
+            page.get_by_role('button',name='生成配对码',exact=True).click()
+            expect(page.locator('[data-pair-code]')).to_be_visible()
+            phone_code=page.locator('[data-pair-code]').inner_text()
             pair=tls_request('/mobile/pair',{'code':phone_code,'installation_id':'connection-test-phone'})
             assert pair['member_id']=='m2',pair
             shot('03-phone-code-bound-to-member')

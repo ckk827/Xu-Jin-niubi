@@ -31,7 +31,7 @@ def connection(bridge):
 
     headers["X-Frog-Room"] = bridge.memory_room
 
-    def call(method="GET", suffix="", body=None):
+    def room_call(method="GET", suffix="", body=None):
         with httpx.Client(timeout=6, trust_env=False, verify=verify, headers=headers) as client:
             response = client.request(method, base + "/api/frog-memory" + suffix, json=body)
             response.raise_for_status()
@@ -39,6 +39,34 @@ def connection(bridge):
             if data["owner"] != owner:
                 raise ValueError("成员身份已变更")
             return data
+    if not remote or not controls.get("local_room"):
+        return room_call
+
+    local_headers = {"X-Frog-Room": controls["local_room"], "X-Local-Personal": "1"}
+    def call(method="GET", suffix="", body=None):
+        if suffix.startswith("/business/"):
+            return room_call(method, suffix, body)
+        # Namespace both sets of IDs. A remote row must never address local storage.
+        personal = suffix.startswith("/local-") or (not suffix and body and body["kind"] == "personal")
+        if suffix and not suffix.startswith(("/local-", "/room-")):
+            raise ValueError("记忆来源不明")
+        if suffix and body and (body["kind"] == "personal") != personal:
+            raise ValueError("不能改变记忆范围")
+        if personal:
+            data = room_call()
+        else:
+            data = room_call(method, suffix.replace("/room-", "/", 1), body)
+        with httpx.Client(timeout=6, trust_env=False, headers=local_headers) as client:
+            path = mode.base + "/api/frog-memory"
+            response = (client.request(method, path + suffix.replace("/local-", "/", 1), json=body)
+                        if personal else client.get(path))
+            local = response.raise_for_status().json()
+        if local["owner"] != "m1":
+            raise ValueError("本机身份已变化")
+        private = [dict(r, id="local-"+r["id"], owner=owner) for r in local["items"]
+                   if r["owner"] == "m1" and r["kind"] == "personal"]
+        shared = [dict(r, id="room-"+r["id"]) for r in data["items"] if r["kind"] != "personal"]
+        return dict(data, items=private+shared, local_personal=True)
     return call
 
 
@@ -132,7 +160,9 @@ class Editor(QDialog):
         self.changed |= self.writing
         self.data = result
         owner = result["owner"]
-        self.note.setText(result["members"][owner] + " · 记忆保存在宿主机，聊天时会选取相关内容。")
+        note = ("个人记忆留在本机，寝室和短期记忆保存在当前宿主机。"
+                if result.get("local_personal") else "记忆保存在宿主机，聊天时会选取相关内容。")
+        self.note.setText(result["members"][owner] + " · " + note)
         self.items.clear()
         for r in result["items"]:
             author = result["members"].get(r["owner"], "室友")
@@ -180,7 +210,8 @@ class Editor(QDialog):
         self.until.setVisible(index == 2)
         for box in self.checks.values():
             box.setVisible(index == 2)
-        self.hint.setText(["仅当前成员可见。", "全寝室可见，请勿填写私人内容。", "本人和勾选成员可见，到期自动失效。"][index])
+        personal = "保存在本机，换寝室后仍可使用。" if self.data and self.data.get("local_personal") else "仅当前成员可见。"
+        self.hint.setText([personal, "全寝室可见，请勿填写私人内容。", "本人和勾选成员可见，到期自动失效。"][index])
 
     def submit(self):
         kind = list(KINDS)[self.kind.currentIndex()]
