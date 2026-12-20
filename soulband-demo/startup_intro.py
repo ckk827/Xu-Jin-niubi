@@ -1,7 +1,7 @@
 """Desktop wordmark, painted in logical pixels while the web view loads."""
 from pathlib import Path
 
-from PySide6.QtCore import QUrl, Qt, QPointF, QElapsedTimer, QTimer, Signal, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import QUrl, Qt, QRectF, QPointF, QElapsedTimer, QTimer, Signal, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QWidget, QGraphicsOpacityEffect, QStackedLayout
 
@@ -74,7 +74,58 @@ class StartupIntro(QWidget):
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.timeout.connect(self.tick)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setAccessibleName("宿伴--寝室中的第五人，点击或按 Esc 跳过")
+        self.progress = self.target = 0
+        self.loader = QTimer(self)
+        self.loader.setInterval(16)
+        self.loader.timeout.connect(self.advance_progress)
+        self.setAccessibleName("宿伴启动进度")
+
+    def page_progress(self, percent):
+        # The web load signal precedes the first usable application state.
+        self.target = max(self.target, round(percent * .9))
+        if self.progress < self.target and not self.loader.isActive():
+            self.loader.start()
+
+    def page_ready(self):
+        self.target = 100
+        self.loader.start()
+        self.setFocus()
+
+    def advance_progress(self):
+        self.progress = min(self.progress + 2, self.target)
+        if self.progress == self.target:
+            self.loader.stop()
+        if self.progress == 100:
+            self.setAccessibleName("按任意键进入宿伴 Soulband")
+            self.setCursor(Qt.PointingHandCursor)
+        self.update()
+
+    def draw_progress(self, painter):
+        painter.fillRect(self.rect(), QColor("#f8f7ef"))
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.translate(self.width()/2, self.height()/2)
+        width = min(370, self.width()*.62)
+        font = QFont("Segoe UI")
+        font.setWeight(QFont.DemiBold)
+        font.setPixelSize(32)
+        painter.setFont(font)
+        painter.setPen(QColor("#21594c"))
+        painter.drawText(QRectF(-100,-69,200,54), Qt.AlignCenter, f"{self.progress}%")
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#dce8de"))
+        painter.drawRoundedRect(QRectF(-width/2,-5,width,10),5,5)
+        if self.progress:
+            end = width*self.progress/100
+            painter.setBrush(QColor("#21644f"))
+            painter.drawRoundedRect(QRectF(-width/2,-5,end,10),5,5)
+            painter.setBrush(QColor("#ffdb70"))
+            painter.drawEllipse(QPointF(end-width/2,0),7,7)
+        if self.progress == 100:
+            font.setFamily("Microsoft YaHei UI")
+            font.setPixelSize(17)
+            painter.setFont(font)
+            painter.setPen(QColor("#21594c"))
+            painter.drawText(QRectF(-200,24,400,40), Qt.AlignCenter, self.accessibleName())
 
     def enable_sound(self):
         # Preload before showing the window. Audio must never block startup.
@@ -98,6 +149,8 @@ class StartupIntro(QWidget):
         if not (window.isActiveWindow() and window.windowHandle() and window.windowHandle().isExposed() and not window.isMinimized()):
             QTimer.singleShot(80, self.begin)
             return
+        self.unsetCursor()
+        self.setAccessibleName("宿伴--寝室中的第五人，点击或按 Esc 跳过")
         self.clock.start()
         self.last_tick = 0
         self.timer.start(16)
@@ -136,6 +189,7 @@ class StartupIntro(QWidget):
 
     def finish(self):
         if not self.skipped:
+            self.loader.stop()
             self.skipped = True
             self.timer.stop()
             if self.sound:
@@ -144,10 +198,18 @@ class StartupIntro(QWidget):
             self.finished.emit()
 
     def mousePressEvent(self, event):
-        self.finish()
+        if self.clock.isValid():
+            self.finish()
+        elif self.progress == 100:
+            self.begin()
 
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Escape, Qt.Key_Space, Qt.Key_Return):
+        if event.isAutoRepeat():
+            return
+        if not self.clock.isValid():
+            if self.progress == 100:
+                self.begin()
+        elif event.key() in (Qt.Key_Escape, Qt.Key_Space, Qt.Key_Return):
             self.finish()
         else:
             super().keyPressEvent(event)
@@ -155,9 +217,7 @@ class StartupIntro(QWidget):
     def paintEvent(self, event):
         with QPainter(self) as painter:
             if not self.clock.isValid() and not self.skipped:
-                painter.fillRect(self.rect(), QColor("#f8f7ef"))
-                painter.setPen(QColor("#21594c"))
-                painter.drawText(self.rect(), Qt.AlignCenter, "正在打开宿伴…")
+                self.draw_progress(painter)
                 return
             draw_intro(painter, self.width(), self.height(),
                        self.duration if self.skipped else self.ms)

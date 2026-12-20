@@ -28,7 +28,7 @@ with QPainter(sheet) as painter:
 assert sheet.save(str(out/'compare.png'))
 for size in [50,75,100,125,150]:
     pet.zoom(size)
-    pet.taps=0
+    pet.touch.count=0
     for y,expected in [(0.3,'pat'),(.3,'nuzzle'),(.62,'tickle'),(.62,'tickle'),(.62,'protest')]:
         QTest.mouseClick(pet,Qt.LeftButton,pos=QPoint(pet.width()//2,int(y*pet.height())))
         assert pet.action==expected,pet.action

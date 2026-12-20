@@ -122,9 +122,16 @@ def _load(conn, initial_state=seed) -> dict:
     return value
 
 
-def read() -> dict:
+@contextmanager
+def read_snapshot():
+    """Read state and associated private data under the same host lock."""
     with LOCK, connection() as conn:
-        return _load(conn)
+        yield _load(conn), conn
+
+
+def read() -> dict:
+    with read_snapshot() as (state, _):
+        return state
 
 
 def ensure_local_account(state, conn):

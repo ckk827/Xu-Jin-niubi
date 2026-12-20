@@ -1,10 +1,10 @@
 """A mirrored fan of floating controls, anchored beside the desktop pet."""
 from functools import lru_cache
 
-from PySide6.QtCore import Qt, QSize, QVariantAnimation, QEasingCurve
+from PySide6.QtCore import Qt, QSize, QTimer, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QIcon, QPainter, QPixmap, QColor
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QApplication, QDialog, QPushButton
+from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QLabel
 
 
 # Simple rounded silhouettes stay legible at desktop scale.
@@ -60,10 +60,63 @@ class BubbleMenu(QDialog):
         self.motion.setDuration(170)
         self.motion.setEasingCurve(QEasingCurve.OutCubic)
         self.motion.valueChanged.connect(self.arrange)
+        self.level = QLabel(self, Qt.ToolTip | Qt.FramelessWindowHint |
+                            Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
+        self.level.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.level.setAttribute(Qt.WA_TranslucentBackground)
+        self.level.setStyleSheet('QLabel {background:#fff8d9;color:#215949;border:2px solid #ffdc75;'
+                                 'border-radius:19px;padding:7px 17px;font:600 15px "Microsoft YaHei UI"}')
+        self.level.setAlignment(Qt.AlignCenter)
+        self.level_timer = QTimer(self)
+        self.level_timer.setInterval(150)
+        self.level_timer.timeout.connect(self.update_level)
         self.items = []
         self.result_action = None
         self.page = ''
         self.show_page('play' if pet.resume_play_menu else 'main')
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.pet.companion:
+            self.update_level()
+            self.level_timer.start()
+
+    def hideEvent(self, event):
+        self.level_timer.stop()
+        self.level.hide()
+        super().hideEvent(event)
+
+    def set_level_visible(self, enabled):
+        self.pet.show_level = enabled
+        if self.pet.settings:
+            self.pet.settings.setValue('showLevel', enabled)
+        self.update_level()
+
+    def update_level(self):
+        growth = getattr(self.pet, 'growth', None)
+        if not self.show_level or not growth or not self.isVisible():
+            self.level.hide()
+            return
+        label = f"奶蛙  Lv.{growth['level']}   ·   {growth['xp']} 经验"
+        if self.level.text() != label:
+            self.level.setText(label)
+            self.level.adjustSize()
+        a, pet = self.area, self.pet.geometry()
+        w, h = self.level.width(), self.level.height()
+        x = max(a.left(), min(pet.center().x()-w//2, a.right()+1-w))
+        y = pet.top()+round(pet.height()*.08)-h-10
+        if y < a.top():
+            y = min(pet.bottom()+4, a.bottom()+1-h)
+        self.level.move(x, y)
+        if not self.level.isVisible():
+            self.level.show()
+
+    @property
+    def show_level(self):
+        if not hasattr(self.pet, 'show_level'):
+            settings = self.pet.settings
+            self.pet.show_level = settings.value('showLevel', True, type=bool) if settings else True
+        return self.pet.show_level
 
     def add(self, label, symbol, target, *, state=None, primary=False):
         item = QPushButton(glyph(symbol), ' '+label, self)
@@ -127,6 +180,7 @@ class BubbleMenu(QDialog):
                     label='音效·公约静音'
                 self.add(label,symbol,lambda value,k=key:setattr(pet,k,value),state=getattr(pet,key))
             if host:
+                self.add('显示等级','play',self.set_level_visible,state=self.show_level)
                 self.add('主动陪伴','bell',host.set_care,state=host.care_enabled)
             self.add('奶蛙大小','size','size')
             self.add('退出宿伴和奶蛙' if host else '退出奶蛙','exit',host.quit if host else pet.close)

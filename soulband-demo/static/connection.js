@@ -38,7 +38,7 @@ function deviceSummary(m){
 async function loadConnection(){
  if(!ui.state?.identity?.local_demo)return;
  try{ui.connection=await api('/connection/status');ui.connectionError=ui.connection.network_changed?'网络地址已变化，请关闭后重新开启联机以更新证书。':null;}catch(e){ui.connectionError=e.message;}
- if(ui.page==='connection')render();
+ if(ui.page==='connection'||(ui.page==='settings'&&document.getElementById('connection-member')))render();
 }
 document.addEventListener('change',event=>{
  if(event.target.id==='connection-member'){ui.connectionMember=event.target.value;ui.connectionCode=null;render();}

@@ -41,7 +41,6 @@ window.milkTheme = (() => {
         <p>${hint}${review?'有一份草案等你看。':''}</p>
         <form id="home-talk"><input id="home-draft" autocomplete="off" aria-label="和奶蛙聊聊" maxlength="1000" placeholder="问问奶蛙，或者说说今天的事…" value="${esc(ui.homeDraft||'')}"><button>${native?'和奶蛙聊聊':'整理表达'} ↗</button></form>
       </section>
-      ${ui.state.identity.starter?.length===0&&!ui.bookOpen?button('翻开奶蛙送我的修炼手册','starter-open','secondary small'):''}
       <div class="milk-grid home-grid">
         <div class="milk-stack">
           ${card('今日待办 <small>'+done+' / '+tasks.length+' 完成</small>',tasks.length?taskLines(false,tasks):'<p class="fineprint">今天没有待办</p>',link('共同生活 →','to-affairs'))}
@@ -165,8 +164,9 @@ function settings(){
   const views={
     personal:()=>`<section class="panel personal-card">
       <div class="profile-heading">${avatar(me())}<h2>个人资料</h2></div>
-      ${nicknameForm()}
-      ${host?'':button('退出当前设备登录','logout','secondary small')}</section>${notificationPanel()}`,
+      ${s.identity.achievements?.includes('warm_home')?`<div class="home-award">${icon('home',18)}<strong>温暖的家</strong><small>已注册账户并创建寝室</small></div>`:''}
+      ${ui.tour==='settings'&&ui.lesson>=0?practicePanel():nicknameForm()}
+      ${host?'':button('退出当前设备登录','logout','secondary small')}${localAccountControls()}</section>${notificationPanel()}`,
     sensors:()=>`<section class="panel"><div class="panel-title">参与状态判断的设备</div>
       <p class="panel-sub">只使用勾选设备的状态。没有数据时显示未知。</p>${participationForm()}</section>`+
       sensingPanel()+`<section class="panel milk-people"><div class="panel-title">成员设备 ${hostSensingButton()}</div>${s.members.map(memberCard).join('')}</section>`,
@@ -195,24 +195,278 @@ function settings(){
     <div class="settings-body">${(views[id]||views.personal)()}</div></div>`;
 }
 
+function growthSummary(growth){
+  if(!growth)return '';
+  const {level,xp,level_start:start,next_level:next}=growth;
+  const remaining=next===null?'已满级':`再得 ${next-xp} 经验升级`;
+  return `<section class="frog-growth" aria-label="奶蛙成长">
+    <div><strong>奶蛙 Lv.${level}</strong><small>累计 ${xp} 经验</small></div>
+    <progress aria-label="本级经验" value="${next===null?1:xp-start}" max="${next===null?1:next-start}"></progress>
+    <small role="status">${remaining}</small>
+  </section>`;
+}
+
+// Rasterize the SVG noise once while idle, outside the click-to-open path.
+function warmManual(){
+  const art=new Image();
+  art.src='/static/milk/reading.svg';
+  const paper=new Image();
+  paper.onload=()=>{
+    const tile=document.createElement('canvas');
+    tile.width=paper.width;tile.height=paper.height;
+    tile.getContext('2d').drawImage(paper,0,0);
+    document.documentElement.style.setProperty('--manual-grain',`url(${tile.toDataURL()})`);
+  };
+  paper.src='/static/milk/paper.svg';
+}
+
+function giftScene(book){
+  const hello=ui.gift==='hello', dock=ui.gift==='dock';
+  const message=hello?esc(me().name)+'，欢迎回家！我是奶蛙，给你准备了一份见面礼。':
+    dock?'收好啦！点右下角的手册，我陪你做第一项练习。':'送你一本《奶蛙修炼手册》！我们一起用它熟悉寝室吧。';
+  return `<div class="gift-scene gift-${ui.gift}" role="dialog" aria-modal="true" aria-label="奶蛙的见面礼">
+    <div class="gift-friend"><span class="gift-actor">
+      <img src="/static/milk/frog.png" alt="奶蛙">
+      <svg viewBox="0 0 464 608" aria-hidden="true">
+        <defs>
+          <linearGradient id="paw" gradientUnits="userSpaceOnUse" x1="0" y1="266" x2="0" y2="482">
+            <stop stop-color="#ffed91"/><stop offset=".7" stop-color="#ffdb75"/><stop offset="1" stop-color="#e6a345"/>
+          </linearGradient>
+        </defs>
+        <path class="gift-pocket" d="M117 392 Q218 422 328 392 Q323 490 225 490 Q123 490 117 392Z" fill="url(#paw)" stroke="#eab34b" stroke-width="5"/>
+        <g stroke="url(#paw)" stroke-width="65" stroke-linecap="round" fill="none"><path/><path/></g>
+      </svg>
+    </span>
+      <div aria-live="polite">${message}
+      ${hello?'<button class="btn" data-action="gift-show">看看礼物</button>':''}</div>
+    </div>
+    ${hello?'':`<button class="guide-launch ${dock?'new':''}" data-action="${dock?'starter-open':'gift-take'}"
+      aria-label="${dock?'奶蛙修炼手册':'收下奶蛙修炼手册'}"><span class="gift-arrow" aria-hidden="true"></span>${book}</button>`}
+    <button class="gift-skip" data-action="gift-skip">稍后再看</button>
+  </div>`;
+}
+
 function starter(){
   const steps=ui.state.identity?.starter;
+  const growth=ui.state.identity?.growth;
   if(!steps||ui.state.mode==='unconfigured'||ui.state.room_setup_pending||ui.inbox||ui.page==='room')return '';
-  const tasks=[
-    ['agreement','看看寝室公约','在这里说说你的生活习惯。提交后室友都能看到，先看看就好。'],
-    ['affairs','找到公共账本','买了公共用品，可以在这里记账、选分摊人。练习时不用真的记一笔。'],
-    ['settings','看看个人资料','这里可以换头像、修改昵称，也能调整通知。']
-  ];
-  const current=tasks.find(([key])=>key===ui.tour&&key===ui.page);
+  const tasks=[['agreement','制定寝室公约'],['affairs','记账与结清'],['settings','试换头像和昵称']];
   const finished=tasks.every(([key])=>steps.includes(key));
+  const pending=!finished||['daily','weekly'].some(period=>growth?.[period]?.some(item=>!item.done));
   const book='<span class="guide-book"><img src="/static/milk/brand.svg" alt=""></span>';
-  if(current)return `<aside class="guide-note" role="region" aria-label="奶蛙指引">
-    <b><img src="/static/milk/brand.svg" alt="奶蛙" width="32" height="32">　${current[1]}</b><p>${current[2]}</p>${button('我知道了','starter-read','small')}
-    ${button('稍后再看','starter-close','secondary small')}</aside>`;
-  if(!ui.bookOpen)return `<button class="guide-launch ${finished?'':'new'}" data-action="starter-open" aria-label="奶蛙修炼手册">${book}</button>`;
-  return `<aside class="guide-note"><b>奶蛙修炼手册</b>
-    <p>${finished?'都看过啦！随时可以再来翻翻。':'这是我送你的手册。基础配置已经完成，挑一项，我带你去看看。'}</p>
-    <small>✓ 本机资料　✓ 创建寝室　✓ 选择模型</small>
-    ${tasks.map(([key,title])=>button((steps.includes(key)?'✓　':'→　')+title,'starter-visit','secondary small','',`data-step="${key}"`)).join('')}
-    ${button('收起手册','starter-close','small')}</aside>`;
+  const key='milk-gift:'+(ui.state.identity.companion?.room||ui.state.room_id)+':'+ui.member;
+  if(ui.giftKey!==key){
+    if(!ui.giftKey)(window.requestIdleCallback||window.setTimeout)(warmManual);
+    ui.giftKey=key;
+    ui.gift=ui.state.identity.guided&&!steps.length&&!localStorage.getItem(key)?'hello':null;
+  }
+  if(ui.gift)return giftScene(book);
+  if(ui.tour)return practiceNote();
+  if(!ui.bookOpen)return `<button class="guide-launch ${pending?'new':''}" data-action="starter-open" aria-label="奶蛙修炼手册">${book}</button>`;
+  return `<div class="manual-layer" role="dialog" aria-modal="true" aria-labelledby="manual-title">
+    <div class="manual-spread">
+      <section class="manual-sheet manual-life">
+        <h2 id="manual-title">奶蛙修炼手册</h2>
+        <img src="/static/milk/reading.svg" alt="奶蛙在荷叶上看书">
+        ${growthSummary(growth)}
+      </section>
+      <section class="manual-sheet manual-list">
+        ${manualChecklist(tasks,steps,growth,finished)}
+        <button data-action="starter-close" class="manual-close">收起手册</button>
+      </section>
+    </div>
+  </div>`;
+}
+
+function manualChecklist(tasks,steps,growth,finished){
+  const sections=[['starter','新手'],['daily','每日'],['weekly','每周']];
+  const active=ui.manualSection||'starter';
+  const starter=active==='starter';
+  const items=starter?tasks.map(([key,title])=>({key,title,done:steps.includes(key),xp:growth?.available?.[key]})):growth?.[active]||[];
+  const next=tasks.find(([key])=>!steps.includes(key));
+  const hint=starter?(finished?'全都打勾啦，辛苦了！':`点「${next[1]}」，我陪你一步步试。`):
+    (active==='daily'?'每天 00:00 刷新 · 试行期只记进度':'每周一 04:00 刷新');
+  return `<div class="manual-index" role="group" aria-label="任务分类">
+      ${sections.map(([id,label])=>`<button data-action="manual-section" data-section="${id}" aria-pressed="${active===id}">${label}<span class="manual-read">任务</span></button>`).join('')}
+      ${items.length?`<small aria-label="完成进度">${items.filter(item=>item.done).length} / ${items.length}</small>`:''}
+    </div>
+    <div class="manual-entries">${items.length?items.map(item=>manualRow(item,starter)).join(''):`
+      <div class="manual-empty">
+        <svg aria-hidden="true" viewBox="0 0 120 64" fill="none" stroke="#436655" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path fill="#c3d9a3" d="M12 45C9 25 103 24 107 42L72 46 101 51C75 65 15 58 12 45Z"/>
+          <path fill="#ffdc78" d="M32 43C36 33 31 10 57 10S80 32 87 43Q63 53 32 43Z"/>
+          <path d="M43 29q4-5 8 0m14 0q4-5 8 0m-21 7q6 3 12 0M5 58h17m74-1h15"/>
+          <path stroke="#b77729" d="M87 18q9 0 9-10 0 10 9 10-9 0-9 10 0-10-9-10Z"/>
+        </svg>
+        ${active==='daily'?'今天':'本周'}还没有任务
+      </div>`}</div>
+    <p class="manual-voice">${hint}</p>`;
+}
+
+function manualRow({key,title,done,xp,count,target},starter){
+  const sketches={
+    chat:'<path fill="#a3cfb2" d="M3 15C3 1 32 0 32 15Q32 28 16 26L7 31L9 24Q3 22 3 15Z"/><path d="M10 15h1m6 0h1m6 0h1"/>',
+    play:'<circle fill="#ffca80" cx="18" cy="18" r="14"/><path d="M4 18h28M18 4v28M8 8q11 10 0 20M28 8q-11 10 0 20"/>',
+    duty:'<path d="M26 3L17 18"/><path fill="#ffda83" d="M14 14L23 19L19 32Q9 29 4 23Z"/><path d="M11 27l4-5m0 7 3-5"/>',
+    agreement:'<path fill="#ffda83" d="M7 6l21-2 1 26-23 1z"/><path fill="#fffbea" d="M11 3l-1 5 13-1-1-5z"/><path d="M11 14l12-1M11 19l7-1M17 24l3 2 6-6"/>',
+    affairs:'<path fill="#a3cfb2" d="M7 5l21-2 1 26-21 2z"/><path d="M12 5l1 25M5 11h4M5 17h4M5 24h4"/><circle fill="#ffda74" cx="24" cy="21" r="9"/><path d="M21 17l3 4 3-4M21 22h6M24 21v5"/>',
+    settings:'<path fill="#f5c0a4" d="M3 10Q2 7 7 7L30 6Q33 6 33 10L32 28 4 29Z"/><path fill="#fffbea" d="M13 9l1-6 9-1 1 7z"/><circle cx="13" cy="16" r="3" fill="#fffbea"/><path d="M8 24q5-10 10 0M22 15h7M22 20h5"/>'
+  };
+  const tag=starter?'button':'div';
+  return `<${tag} class="manual-row" ${starter?`data-action="starter-visit" data-step="${key}"`:''}>
+    <svg aria-hidden="true" viewBox="0 0 36 36">${sketches[key]||sketches.agreement}</svg>
+    <span>${esc(title)}${starter?'':` <small>${count}/${target}</small>`}</span><small>${!done&&xp?'+'+xp+' 经验':''}</small>
+    <svg aria-hidden="true" viewBox="0 0 36 36"><path d="M5 7Q15 5 29 6L30 30Q17 29 6 31Z"/>
+      ${done?'<path class="manual-tick" d="M9 16L16 24Q22 13 33 3"/>':''}</svg>
+    ${done?'<span class="manual-read">✓ 已完成</span>':''}
+  </${tag}>`;
+}
+
+// Exercises live in the same panels as the real forms, with separate field IDs.
+// No practice form uses a business submit handler.
+const exercises={
+  agreement:[
+    ['.field','写一条希望大家遵守的约定，比如“晚上十一点后戴耳机”。'],
+    ['.practice-submit','点「提交诉求」。正式提交的诉求在寝室里公开，记得保护隐私。','提交诉求'],
+    ['.practice-result','把大家的诉求汇总起来，点「生成公约草案」。这次我们用你的诉求做示范。','生成公约草案'],
+    ['.practice-result','逐条核对草案，有分歧先协商。认可这版，再点下方按钮确认。','确认此版本'],
+    ['.practice-result','你已确认。实际公约需要全员确认才生效，修改后要重新确认。','模拟全员确认']
+  ],
+  affairs:[
+    ['.field','先给账单起个名字，比如“洗衣液”。'],
+    ['.practice-money','填入这笔开销的总金额，比如 12.50。'],
+    ['.practice-members','勾选自己和一起分摊的室友。这次选上自己，才能练习结清。'],
+    ['.practice-submit','点「预览分摊」，核对每个人的金额。','预览分摊'],
+    ['.practice-result','核对分摊明细，确认无误后记一笔。','记一笔公共账单'],
+    ['.practice-result','实际付清自己的份额后，再点「确认本人已结清」。这个按钮不会转账。','确认本人已结清'],
+    ['.practice-result','每人只能确认自己的份额。所有人结清后，账单会自动移入「已归档账单」。','查看归档示例']
+  ],
+  settings:[
+    ['.frog-avatars','选一个喜欢的头像试试。'],
+    ['.field','试着输入一个昵称，看看室友会怎样称呼你。'],
+    ['.practice-submit','点「预览资料」，看看头像和昵称的搭配。','预览资料']
+  ]
+};
+
+function practiceNote(){
+  const steps=exercises[ui.tour],n=ui.lesson;
+  const preview=n===steps.length;
+  const tip=n<0?`先点导航里的「${pages[ui.tour][0]}」。`:preview?ui.preview:steps[n][1];
+  return `<svg id="practice-shade" class="guide-shade" aria-hidden="true"><path fill="#0b251f" fill-opacity=".79" fill-rule="evenodd"/></svg><aside class="guide-note" aria-label="奶蛙指引">
+    <b><img src="/static/milk/frog.png" width="40" alt="奶蛙"> 练习模式 · ${n+2} / ${steps.length+2}</b>
+    <p aria-live="polite">${esc(tip)}</p>
+    <small>练习内容仅供预览，不会发布或保存。</small>
+    <div>${preview?button('完成练习','starter-read','small'):n>=0&&!steps[n][2]?button('下一步','practice-next','small'):''}
+    ${n>0?button('上一步','practice-back','secondary small'):''}
+    ${button('退出练习','starter-close','ghost small')}</div></aside>`;
+}
+
+function practicePanel(){
+  const key=ui.tour;
+  const forms={
+    agreement:'<div class="field"><label for="trial-text">我的诉求</label><textarea id="trial-text" required maxlength="1500" placeholder="写下你的建议"></textarea></div>',
+    affairs:`<div class="field"><label for="trial-text">账单名称</label><input id="trial-text" maxlength="80" required></div>
+      <div class="field practice-money"><label for="trial-amount">总金额（元）</label><input id="trial-amount" type="number" min="0.01" max="999999.99" step="0.01" required></div>
+      <fieldset class="practice-members"><legend>参与分账成员</legend>${ui.state.members.map(m=>`<label><input type="checkbox" name="participant" value="${esc(m.id)}"> ${esc(m.name)}</label>`).join('')}</fieldset>`,
+    settings:`<fieldset class="frog-avatars"><legend>我的头像</legend>${[['initial','昵称缩写'],['big','大奶蛙'],['little','小奶蛙']].map(([id,label])=>`<label><input type="radio" name="trialAvatar" value="${id}">${avatar({...me(),avatar:id})}${label}</label>`).join('')}</fieldset>
+      <div class="field"><label for="trial-text">我的昵称</label><input id="trial-text" maxlength="20" required></div>`
+  };
+  return `<div id="practice-panel"><strong>奶蛙陪练 · 仅预览</strong>${forms[key]}
+    <div class="practice-submit">${button(exercises[key].find(step=>step[0]==='.practice-submit')[2],'practice-next','small')}</div><section class="practice-result" hidden></section></div>`;
+}
+
+
+function practiceResult(panel,step,final){
+  const result=panel.querySelector('.practice-result');
+  const text=panel.querySelector('#trial-text').value.trim();
+  const title=esc(text);
+  let body;
+  if(ui.tour==='agreement'){
+    const status=['我的公开诉求','公约草案 · 待确认','我已确认 · 等待室友','全员已确认 · 已生效'][step-2];
+    body=`<b>${status}</b><p>${step===2?'':'第一条　'}${title}</p>`;
+    ui.preview='大家都确认后，这份公约就生效啦！';
+  }else if(ui.tour==='affairs'){
+    const cents=Math.round(panel.querySelector('#trial-amount').valueAsNumber*100);
+    const ids=[...panel.querySelectorAll(':checked')].map(el=>el.value);
+    const rows=ids.map((id,i)=>{
+      const share=Math.floor(cents/ids.length)+Number(i<cents%ids.length);
+      const paid=final||(step===6&&id===ui.member);
+      return `<div>${esc(person(id).name)}　¥${(share/100).toFixed(2)}　${paid?'已结清':step===4?'':'待结清'}</div>`;
+    });
+    body=`<b>${final?'已归档账单':step===4?'分摊预览':'公共账单'} · ${title}</b><p>合计 ¥${(cents/100).toFixed(2)}</p>${rows.join('')}`;
+    ui.preview='全部结清啦！以后可以在公共记账下方的「已归档账单」查到它。';
+  }else{
+    const label=panel.querySelector(':checked').closest('label').lastChild.textContent.trim();
+    body=`<b>资料预览</b><p>${esc(label)} · ${title}</p>`;
+    ui.preview='这就是你的资料预览。正式更改时记得保存哦。';
+  }
+  patchApplication(body+(final?'':button(exercises[ui.tour][step][2],'practice-next','small')),result);
+}
+
+
+// Keep the same actor across layouts. Measure the two poses before painting either.
+function presentManual(){
+  const actor=document.querySelector('.gift-actor');
+  const speech=actor.nextElementSibling;
+  const start=actor.getBoundingClientRect();
+  const offer=ui.gift==='hello';
+  ui.gift=offer?'offer':'dock';
+  updateGuide();
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  const end=actor.getBoundingClientRect();
+  const center=(r,axis)=>axis==='x'?r.left+r.width/2:r.top+r.height/2;
+  const dx=center(start,'x')-center(end,'x'),dy=center(start,'y')-center(end,'y');
+  const duration=offer?1220:760,delay=offer?1430:0;
+  const timing={duration,delay,fill:'backwards',easing:'cubic-bezier(.42,0,.2,1)'};
+  actor.animate([{transform:`translate(${dx}px,${dy}px) scale(${start.width/end.width})`},{transform:'none'}],timing);
+  speech.animate([{opacity:0,transform:'translateY(8px)'},{opacity:1,transform:'none'}],
+    {delay:delay+duration-310,duration:390,fill:'backwards'});
+  if(!offer)return;
+  const scene=actor.closest('.gift-scene');
+  const book=scene.querySelector('.guide-launch');
+  const dest=book.getBoundingClientRect();
+  const arms=actor.querySelectorAll('g path');
+  const pocket=actor.querySelector('.gift-pocket');
+  const body=actor.querySelector('img');
+  scene.classList.add('presenting');
+  book.disabled=true;
+  // Joint positions in the 464 x 608 character canvas. The book follows both hands.
+  const poses=[
+    [0,55,391,409,391,225,438,0],
+    [520,167,424,305,411,236,440,0],
+    [810,171,386,297,386,234,364,1],
+    [1250,158,286,306,286,232,258,1],
+    [1470,158,286,306,286,232,258,1],
+    [1830,111,277,353,277,232,258,1],
+    [2210,55,391,409,391,232,258,1]
+  ];
+  const release=1430,scale=start.width/464;
+  const clock=document.timeline.currentTime??performance.now();
+  function frame(now){
+    if(!scene.isConnected||ui.gift!=='offer')return;
+    const t=Math.max(0,now-clock);
+    const i=poses.findIndex(row=>row[0]>t);
+    const a=poses[i<0?poses.length-1:i-1],b=i<0?a:poses[i];
+    const u=i<0?1:(t-a[0])/(b[0]-a[0]);
+    const [,lx,ly,rx,ry,x,y,opacity]=a.map((v,k)=>v+(b[k]-v)*u*u*(3-2*u));
+    arms[0].setAttribute('d',`M94 312 Q36 386 ${lx} ${ly}`);
+    arms[1].setAttribute('d',`M370 312 Q428 386 ${rx} ${ry}`);
+    const fade=Math.min(1,t/170,Math.max(0,(2210-t)/170));
+    actor.querySelector('svg').style.opacity=fade;
+    body.style.clipPath=fade>.48?'polygon(0 0,100% 0,100% 46%,84% 54%,85.5% 65%,85% 71%,100% 71%,100% 100%,0 100%,0 71%,15% 71%,14.5% 65%,16% 54%,0 46%)':'';
+    pocket.style.opacity=Math.min(1,Math.max(0,(1440-t)/420));
+    const f=Math.min(1,Math.max(0,(t-release)/duration));
+    const ease=f*f*(3-2*f);
+    const tx=(start.left+x*scale-center(dest,'x'))*(1-ease);
+    const ty=(start.top+y*scale-center(dest,'y'))*(1-ease)-Math.sin(f*Math.PI)*44;
+    const size=140*scale/book.offsetWidth;
+    book.style.transform=`translate(${tx}px,${ty}px) scale(${size+(dest.width/book.offsetWidth-size)*ease})`;
+    book.style.opacity=opacity;
+    if(f<1){requestAnimationFrame(frame);return;}
+    book.style.transform=book.style.opacity='';
+    scene.classList.remove('presenting');
+    book.disabled=false;
+    book.focus({preventScroll:true});
+  }
+  frame(clock);
 }

@@ -1,5 +1,6 @@
 """Host/member role switching within a single Qt window and event loop."""
 import json
+from urllib.parse import urlsplit
 import httpx
 from PySide6.QtCore import QObject, Slot
 
@@ -10,6 +11,25 @@ class MemberMode(QObject):
         self.window,self.stack,self.host_view,self.base,self.notifier=window,stack,host_view,base,notifier
         self.member=None
         self.companion=None
+        # Only mirror our loopback session for native requests to this host.
+        self.local_cookies = {}
+        origin = urlsplit(base)
+        name = f"soulband_local_{origin.port or 80}"
+        def session(cookie, removed=False):
+            if (bytes(cookie.name()) != name.encode() or cookie.domain().lstrip('.') != origin.hostname
+                    or cookie.path() != '/api' or not cookie.isHttpOnly()):
+                return
+            value = bytes(cookie.value()).decode('ascii', errors='ignore')
+            if not removed:
+                self.local_cookies = {name: value}
+            elif self.local_cookies.get(name) == value:
+                self.local_cookies = {}
+                if self.companion and not self.member:
+                    self.companion.sync("locked", {"setup_pending": True})
+        store = host_view.page().profile().cookieStore()
+        store.cookieAdded.connect(session)
+        store.cookieRemoved.connect(lambda cookie: session(cookie, True))
+        store.loadAllCookies()
 
     @Slot()
     def changing_identity(self):
@@ -36,7 +56,7 @@ class MemberMode(QObject):
         try:
             if self.host_view.url().toString().rstrip('/')!=self.base.rstrip('/'):
                 raise RuntimeError('只能从本机寝室界面切换模式')
-            with httpx.Client(timeout=5,trust_env=False) as client:
+            with httpx.Client(timeout=5,trust_env=False,cookies=self.local_cookies) as client:
                 result=client.get(self.base+'/api/connection/status');result.raise_for_status()
                 if result.json()['enabled']:
                     raise RuntimeError('本机正在主持联机，请先关闭联机，再加入其他寝室')

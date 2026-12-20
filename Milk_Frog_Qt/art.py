@@ -10,6 +10,7 @@ HERE = Path(__file__).resolve().parent
 ASSETS = HERE.parent / 'Milk_Frog_Family'
 DATA = json.loads((HERE/'motion.json').read_text())
 TRACKS = DATA['tracks']
+STEP_MS = 345
 
 
 def curve(keys, t):
@@ -258,7 +259,7 @@ class Artwork:
         frame=self.canvas()
         with QPainter(frame) as p:
             p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-            self.walk(p,t*pi/345,direction)
+            self.walk(p,t*pi/STEP_MS,direction)
         return frame
 
     def walk(self, p, phase, direction):
@@ -341,7 +342,7 @@ class Artwork:
         y=a[2]+(b[2]-a[2])*u
         bounce=a[0]<7010 or a[0] in (8950,9470)
         if bounce:
-            y=648-(648-y)*(1-abs(1-2*u)**2)
+            y=648-(648-y)*(1-4*min(u,1-u)**2)
         elif a[0]>=10470:
             y-=50*sin(pi*u)
         side=max(-1,min(1,x/150))
@@ -363,6 +364,13 @@ class Artwork:
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(50,26,5,round(58*curve([400,0,648,1],y))))
         p.drawEllipse(QPointF(0,715-y),63,10)
+        self.basketball(p,t*.21,dip)
+        p.restore()
+        return (1,1,blink,0,0,0,*gaze,*limbs)
+
+    @staticmethod
+    def basketball(p,angle,dip=0):
+        p.save()
         p.scale(1+.06*dip,1-.05*dip)
         g=QRadialGradient(-23,-29,101)
         for pos,color in ((0,'#ffbf69'),(.52,'#ed762f'),(1,'#9f391a')):
@@ -370,7 +378,7 @@ class Artwork:
         p.setBrush(g)
         p.setPen(QPen(QColor('#66321f'),4))
         p.drawEllipse(QPointF(),66,66)
-        p.rotate(t*.21)
+        p.rotate(angle)
         p.setBrush(Qt.NoBrush)
         p.drawLine(-66,0,66,0)
         p.drawLine(0,-66,0,66)
@@ -379,8 +387,6 @@ class Artwork:
             seam.quadTo(sign*4,0,sign*39,53)
             p.drawPath(seam)
         p.restore()
-        return (1,1,blink,0,0,0,*gaze,*limbs)
-
     def dance(self,p,t,now,look,blink):
         if t<11000:
             return self.dribble(p,max(t,0),blink)
@@ -436,7 +442,7 @@ class Artwork:
         p.restore()
         return (1,sy,blink,0,jump,0,*gaze,*limbs)
 
-    def render(self,p,action,t,now,seat,look,direction,blink,previous=None):
+    def render(self,p,action,t,now,seat,look,direction,blink,previous=None,walk_time=None):
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         p.translate(-89,0)
         if action=='dance' and not seat:
@@ -446,7 +452,7 @@ class Artwork:
             p.translate(379,715)
             p.scale(1-.12*(1-turn),1-.18*(1-turn))
             p.translate(-379,-715)
-            p.drawImage(0,0,self.walking_frame(t,direction))
+            p.drawImage(0,0,self.walking_frame(t if walk_time is None else walk_time,direction))
             return (1,1,1,0,0,0,*look,0,0,0,0)
         base = {'nuzzle':'pat','protest':'pat'}.get(action,action)
         tracks = TRACKS.get(base,{})

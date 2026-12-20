@@ -1,6 +1,6 @@
 /* Update existing elements instead of replacing the application on each poll. */
-function patchApplication(html){
-  const root=document.getElementById('app'),template=document.createElement('template');
+function patchApplication(html,root=document.getElementById('app')){
+  const template=document.createElement('template');
   template.innerHTML=html;
   const key=node=>node.nodeType===1?(node.id?'id:'+node.id:node.dataset.taskId?'task:'+node.dataset.taskId:node.dataset.demandId?'demand:'+node.dataset.demandId:node.dataset.action?'action:'+JSON.stringify(Object.entries(node.dataset).filter(([name])=>name!=='fixedDisabled').sort()):''):'';
   const compatible=(a,b)=>a&&a.nodeType===b.nodeType&&(a.nodeType!==1||a.tagName===b.tagName)&&key(a)===key(b);

@@ -1,5 +1,6 @@
 """Qt-only bridge. The standalone frog never imports the host."""
 import hashlib
+from uuid import uuid4
 import time
 import os
 import sys
@@ -80,6 +81,8 @@ class Companion(QObject):
         self.sync(None, None)
 
     def room_visibility(self, visible):
+        if self.stopping:
+            return
         if visible:
             self.restore_pet = self.restore_pet or self.pet.isVisible()
             self.bubble.hide()
@@ -254,7 +257,24 @@ class Companion(QObject):
             history["day"] = day
         return key, history
 
+    def record_interaction(self, kind):
+        # Reuse the signed-in host web session. Never use a paired client's identity
+        # or include chat contents in the event.
+        if (self.stopping or not self.mode or self.mode.member is not None
+                or self.context != (False, "m1") or self.waiting):
+            return
+        event = json.dumps({"kind": kind, "event_id": uuid4().hex, "room": self.memory_room})
+        self.mode.host_view.page().runJavaScript("""
+        (async event=>{
+          if(typeof ui==='undefined'||ui.member!=='m1'||!ui.state?.identity?.growth)return;
+          if(ui.state.identity.growth.daily.some(t=>t.key===event.kind&&t.done))return;
+          const result=await api('/growth/event','POST',event);
+          if(result.changed)await poll();
+        })(""" + event + """).catch(()=>{ /* Task service unavailable, keep the pet responsive. */ });
+        """)
+
     def sync(self, owner, state):
+        self.pet.growth = state.get("growth") if state and owner else None
         if self.stopping:
             return
         context = (bool(self.mode and self.mode.member),owner) if state and owner else None
@@ -274,8 +294,8 @@ class Companion(QObject):
             self.pet.quiet = False
         if not context:
             return
-        if self.guided:
-            pending = bool(state.get("setup_pending"))
+        if self.guided or owner == "locked" or self.waiting:
+            pending = owner == "locked" or (self.guided and bool(state.get("setup_pending")))
             if pending != self.waiting:
                 self.waiting = pending
                 self.chat_action.setEnabled(not pending)
@@ -425,6 +445,10 @@ class Companion(QObject):
     def eventFilter(self, obj, event):
         if obj is self.pet and event.type() in (QEvent.Move, QEvent.Resize) and self.bubble.isVisible():
             self.position_bubble()
+        if obj is self.window and not self.stopping and (
+                event.type() == QEvent.Show or
+                event.type() == QEvent.WindowStateChange and not self.window.isMinimized()):
+            self.pet.resume_audio()
         if obj is self.window and event.type() == QEvent.Close and not self.stopping:
             self.leave_room()
             if self.pet.isVisible() or self.tray.isSystemTrayAvailable():

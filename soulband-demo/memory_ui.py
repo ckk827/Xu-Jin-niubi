@@ -32,7 +32,8 @@ def connection(bridge):
     headers["X-Frog-Room"] = bridge.memory_room
 
     def room_call(method="GET", suffix="", body=None):
-        with httpx.Client(timeout=6, trust_env=False, verify=verify, headers=headers) as client:
+        with httpx.Client(timeout=6, trust_env=False, verify=verify, headers=headers,
+                          cookies=None if remote else getattr(mode, "local_cookies", {})) as client:
             response = client.request(method, base + "/api/frog-memory" + suffix, json=body)
             response.raise_for_status()
             data = response.json()
@@ -56,7 +57,7 @@ def connection(bridge):
             data = room_call()
         else:
             data = room_call(method, suffix.replace("/room-", "/", 1), body)
-        with httpx.Client(timeout=6, trust_env=False, headers=local_headers) as client:
+        with httpx.Client(timeout=6, trust_env=False, headers=local_headers, cookies=getattr(mode, "local_cookies", {})) as client:
             path = mode.base + "/api/frog-memory"
             response = (client.request(method, path + suffix.replace("/local-", "/", 1), json=body)
                         if personal else client.get(path))

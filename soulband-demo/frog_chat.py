@@ -507,7 +507,7 @@ class Chat(QDialog):
         """)
         from frog_room import FrogRoom
         self.room = FrogRoom(pet)
-        self.replied.connect(self.room.react)
+        self.replied.connect(self.room.chat_reply)
         outer = QHBoxLayout(self)
         outer.setSpacing(20)
         outer.setContentsMargins(0,0,0,0)
@@ -588,6 +588,7 @@ class Chat(QDialog):
         self.entry = QLineEdit()
         self.entry.setMaxLength(1000)
         self.entry.setPlaceholderText("聊聊天，或问“今天谁值日？”")
+        self.entry.textEdited.connect(self.room.chat_started)
         self.entry.returnPressed.connect(self.send)
         row.addWidget(self.entry, 1)
         self.submit = QPushButton("发送")
@@ -781,6 +782,8 @@ class Chat(QDialog):
         self.scroll_reply(0, self.scroll.verticalScrollBar().maximum())
 
     def busy(self, value):
+        if value:
+            self.room.chat_started()
         self.chat_model.setEnabled(not value)
         self.memory.setEnabled(not value)
         self.entry.setReadOnly(value)
@@ -871,6 +874,7 @@ class Chat(QDialog):
             else:
                 self.add(reply)
             self.replied.emit(reaction)
+            self.pet.companion.record_interaction("chat")
         else:
             self.lines.removeWidget(self.pending)
             self.pending.deleteLater()

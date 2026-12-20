@@ -5,9 +5,11 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Header, HTTPException, Request
-from pydantic import BaseModel, Field, model_validator
+from fastapi import APIRouter, Header, HTTPException, Request, Response
+from pydantic import BaseModel, Field, SecretStr, model_validator
 import engine
+import frog_growth
+import local_login
 import sensing
 import storage as db
 from members import new_member, require_member
@@ -24,35 +26,48 @@ class PersonalProfile(Profile):
     avatar: Literal["initial", "big", "little"] | None = None
 
 
+class Registration(PersonalProfile):
+    password: SecretStr
+
+
 @router.put("/local-account")
-def register_local(body: PersonalProfile, request: Request):
+def register_local(body: Registration, request: Request, response: Response):
     if not request.state.local_demo or request.state.member_id!="m1":
         raise HTTPException(403, "请在本机创建个人资料")
     name = body.name.strip()
     if not name:
         raise HTTPException(400, "请输入昵称")
 
+    record = local_login.password_record(body.password)
     def save(state, conn):
+        if state.get("profile_ready") or local_login.credential(conn):
+            raise HTTPException(409, "本机账户已注册")
         if not state.get("guided_start") or not state.get("room_setup_pending"):
             raise HTTPException(409, "请在个人设置中修改资料")
         db.ensure_local_account(state, conn)
+        local_login.store(conn, record)
         require_member(state,"m1").update(name=name,avatar=body.avatar or "little")
         return {"ok":True}
 
-    return db.transact(save)
+    db.transact(save)
+    return local_login.issue(request, response, record[0])
 
 
 @router.put("/starter/{step}")
 def complete_starter(step: Literal["agreement","affairs","settings"], request: Request):
     if not request.state.local_demo or request.state.member_id!="m1":
         raise HTTPException(403, "仅限本机账户")
-    def save(state):
+    changed = False
+    def save(state, conn):
+        nonlocal changed
         if "starter_steps" not in state or state.get("room_setup_pending") or state["mode"]=="unconfigured":
             raise HTTPException(409, "请先完成寝室配置")
         if step not in state["starter_steps"]:
             state["starter_steps"].append(step)
-        return {"ok":True}
-    return db.mutate(save)
+            changed = True
+        steps = state["starter_steps"]
+        return {"ok": True, "starter": steps, "growth": frog_growth.progress(steps, conn=conn, state=state)}
+    return db.transact(save, bump=lambda: changed)
 
 
 @router.put("/profile")
@@ -382,14 +397,17 @@ async def assistant(body: Question, x_member_id: str = Header(default="m1")):
 
 
 @router.post("/tasks/{identity}/complete")
-def complete(identity: str, x_member_id: str = Header(default="m1")):
-    def save(state):
+def complete(identity: str, request: Request, x_member_id: str = Header(default="m1")):
+    def save(state, conn):
         target = item(state, "tasks", identity)
         if target["owner"] != x_member_id:
             raise HTTPException(403, "仅任务负责人可确认完成")
-        target["done"] = True
+        if not target["done"]:
+            target["done"] = True
+            if request.state.local_demo:
+                frog_growth.duty_done(state, conn, target, x_member_id)
         return target
-    return db.mutate(save)
+    return db.transact(save)
 
 
 @router.post("/negotiations/{identity}/suggest")

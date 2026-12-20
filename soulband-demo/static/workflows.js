@@ -1,4 +1,42 @@
 /* User-reviewed operations, shared by desktop and the mobile browser. */
+function localPasswordFields(){
+  return `<div class="field"><label for="new-password">登录密码</label>
+    <input id="new-password" type="password" autocomplete="new-password" required minlength="8" maxlength="128" placeholder="8 至 128 个字符"></div>
+    <div class="field"><label for="repeat-password">再输一次密码</label>
+    <input id="repeat-password" type="password" autocomplete="new-password" required minlength="8" maxlength="128"></div>
+    <small>仅用于本机登录，暂不支持找回密码。</small>`;
+}
+function localAccountControls(){
+  const identity=ui.state.identity;
+  if(!identity.local_demo||!identity.profile_ready||ui.member!=='m1'||ui.tour)return '';
+  return `<div class="local-security"><details><summary>${identity.password_set?'修改登录密码':'设置登录密码'}</summary>
+    <form id="password-form">${identity.password_set?'<div class="field"><label for="old-password">当前密码</label><input id="old-password" type="password" autocomplete="current-password" required></div>':''}
+    ${localPasswordFields()}<button class="btn">保存密码</button></form></details>
+    ${identity.password_set?'<button class="text-button" type="button" id="local-logout">退出本机登录</button>':''}</div>`;
+}
+function showLocalLogin(){
+  if(ui.localLocked)return;
+  ui.localLocked=true;
+  ui.member='m1';
+  localStorage.removeItem('soulband-member');
+  ui.state=null;
+  guideGeneration++;
+  document.getElementById('modal')?.close();
+  document.getElementById('toast').textContent='';
+  patchApplication(`<main class="content"><section class="card panel login-card">
+    <img width="76" src="/static/milk/frog.png" alt="奶蛙">
+    <h1>欢迎回来</h1><form id="login-form"><div class="field">
+    <label for="login-password">本机账户密码</label>
+    <input id="login-password" type="password" autocomplete="current-password" required maxlength="128"></div>
+    <button class="btn">登录宿伴</button></form><p id="login-error" role="alert"></p></section></main>`);
+  document.getElementById('login-password').focus();
+}
+document.addEventListener('click',async event=>{
+  if(event.target.id!=='local-logout')return;
+  try{await api('/local-account/logout','POST',{});location.reload();}
+  catch(error){toast(error.message);}
+});
+
 function loginView(){
   ui.state=null;
   document.getElementById('app').innerHTML='<main class="content"><section class="card panel login-card"><h1>连接我们的寝室</h1><p class="panel-sub">请在宿主电脑「设备联机」选择浏览器，为本人生成登录码。</p><form id="login-form"><div class="field"><label for="login-code">10 位登录码</label><input id="login-code" required minlength="10" maxlength="10" autocomplete="off"></div><button class="btn">配对并登录</button></form><p id="login-error" role="alert"></p></section></main>';
@@ -19,12 +57,46 @@ ${window.milkTheme?covenantControls(p):profilePanel()}</div>`;
 
 document.addEventListener('submit',async event=>{
   const f=event.target, val=id=>document.getElementById(id).value;
+  if(f.id==='login-form'&&ui.localLocked){
+    event.preventDefault();
+    const submit=f.querySelector('button');
+    submit.disabled=true;
+    try{await api('/local-account/login','POST',{password:val('login-password')});location.reload();}
+    catch(error){
+      document.getElementById('login-error').textContent=error.message;
+      submit.disabled=false;
+      f.reset();
+      document.getElementById('login-password').focus();
+    }
+    return;
+  }
+  if(f.id==='password-form'||f.id==='register-form'){
+    event.preventDefault();
+    if(val('new-password')!==val('repeat-password')){
+      toast('两次输入的密码不一致');
+      document.getElementById('repeat-password').focus();
+      return;
+    }
+    if(f.id==='password-form'){
+      const submit=f.querySelector('button');
+      submit.disabled=true;
+      try{
+        await api('/local-account/password','POST',{password:val('new-password'),current_password:document.getElementById('old-password')?.value});
+        f.reset();
+        f.closest('details').open=false;
+        await refresh(true);
+        toast('密码已保存');
+      }catch(error){toast(error.message);}
+      finally{submit.disabled=false;}
+      return;
+    }
+  }
   if(f.id==='login-form'){
     event.preventDefault();
     try{const r=await api('/access/redeem','POST',{code:val('login-code').trim(),platform:'web'});sessionStorage.setItem('soulband-token',r.token);ui.member=r.member_id;await refresh();}catch(e){const error=document.getElementById('login-error');if(error)error.textContent=e.message;}return;
   }
   const operations={
-    'register-form':()=>api('/local-account','PUT',{name:val('profile-name'),avatar:f.elements.namedItem('avatar').value}),
+    'register-form':()=>api('/local-account','PUT',{password:val('new-password'),name:val('profile-name'),avatar:f.elements.namedItem('avatar').value}),
     'profile-form':()=>api('/profile','PUT',{name:val('profile-name'),avatar:f.elements.namedItem('avatar')?.value}),
     'member-add-form':()=>api('/members','POST',{name:val('new-member-name')}),
     'assistant-form':async()=>{const r=await api('/assistant','POST',{text:val('question')});ui.assistantReply=r.reply;ui.confirmTask=r.confirm_task_id;},
@@ -86,13 +158,48 @@ function profilePanel(){
 }
 
 function nicknameForm(first=false){
-  const current=first?{...me(),avatar:'little'}:me();
-  return `<form id="${first?'register-form':'profile-form'}">
+  const id=first?'register-form':'profile-form';
+  const current=first?{...me(),avatar:'little',name:''}:me();
+  const saved=current.avatar||'initial';
+  const owner=JSON.stringify([ui.state.room_id,ui.member,current.name,saved]);
+  const form=document.getElementById(id);
+  // Read only public draft fields. Never copy passwords during a background repaint.
+  const draft=form?.dataset.owner===owner&&form.dataset.dirty==='true';
+  const name=draft?form.querySelector('#profile-name').value:current.name;
+  const selected=draft?form.elements.namedItem('avatar').value:saved;
+  return `<form id="${id}" data-owner="${esc(owner)}" data-dirty="${!!draft}">
+    <div id="profile-preview">${avatar({...current,avatar:selected,name})}<strong>${esc(name.trim()||'你的昵称')}</strong><small>室友看到的样子</small></div>
     <fieldset class="frog-avatars"><legend>我的头像</legend>
-    ${[['initial','昵称缩写'],['big','大奶蛙'],['little','小奶蛙']].map(([key,name])=>
-      `<label><input type="radio" name="avatar" value="${key}" ${key===(current.avatar||'initial')?'checked':''}>${avatar({...me(),avatar:key})}${name}</label>`).join('')}
-    </fieldset><div class="field"><label for="profile-name">我的昵称</label><input id="profile-name" value="${first?'':esc(me().name)}" placeholder="室友怎么称呼你？" maxlength="20" required></div><button class="btn ${first?'':'secondary'}">${first?'创建本机账户':'保存个人资料'}</button></form>`;
+    ${[['initial','昵称缩写'],['big','大奶蛙'],['little','小奶蛙']].map(([key,title])=>
+      `<label><input type="radio" name="avatar" value="${key}" ${key===selected?'checked':''}>${avatar({...current,name,avatar:key})}${title}</label>`).join('')}
+    </fieldset><div class="field"><label for="profile-name">我的昵称</label><input id="profile-name" value="${esc(name)}" placeholder="室友怎么称呼你？" maxlength="20" required></div>
+    ${first?localPasswordFields():`<button type="button" class="text-button" id="profile-revert" ${draft?'':'hidden'}>撤销修改</button>`}
+    <button class="btn ${first?'':'secondary'}">${first?'创建本机账户':'保存个人资料'}</button></form>`;
 }
+
+function previewProfile(form){
+  const input=form.querySelector('#profile-name');
+  const name=input.value.trim(),choice=form.elements.namedItem('avatar').value;
+  input.setCustomValidity(name?'':'请输入昵称');
+  const dirty=input.value!==me().name||choice!==(me().avatar||'initial');
+  form.dataset.dirty=String(form.id==='register-form'||dirty);
+  const revert=form.querySelector('#profile-revert');
+  if(revert)revert.hidden=!dirty;
+  const preview=form.querySelector('#profile-preview');
+  patchApplication(`${avatar({...me(),name,avatar:choice})}<strong>${esc(name||'你的昵称')}</strong><small>室友看到的样子</small>`,preview);
+  form.querySelector('input[value="initial"] + .avatar').textContent=Array.from(name).at(-1)||'我';
+}
+document.addEventListener('input',event=>{
+  const input=event.target;
+  if(input.matches('#profile-name,input[name="avatar"]')&&input.form?.matches('#register-form,#profile-form'))previewProfile(input.form);
+});
+document.addEventListener('click',event=>{
+  if(event.target.id!=='profile-revert')return;
+  const form=event.target.form;
+  form.querySelector('#profile-name').value=me().name;
+  form.elements.namedItem('avatar').value=me().avatar||'initial';
+  previewProfile(form);
+});
 
 function participationForm(){
   return `<form id="participation-form"><div class="check-row">${me().devices.map(d=>`<label><input type="checkbox" name="participant-device" value="${d.id}" ${d.participating===false?'':'checked'}> ${esc(d.label)}</label>`).join('')}</div><button class="btn secondary mt-3">保存参与设备</button></form>`;

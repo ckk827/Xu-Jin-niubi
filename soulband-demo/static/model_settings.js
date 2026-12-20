@@ -64,14 +64,14 @@ document.addEventListener('submit',event=>{
   event.preventDefault();event.stopImmediatePropagation();
   const payload=modelFormPayload();
   ui.page='models';
+  const first=window.milkTheme&&ui.state.identity.guided&&ui.state.mode==='unconfigured';
   act(async()=>{
     if(payload.mode==='ollama'&&!ui.state.cache_settings?.managed){ui.state.cache_settings=await api('/cache/settings','PUT',{directory:ui.state.cache_settings.directory});}
-    const first=ui.state.identity.guided&&ui.state.mode==='unconfigured';
     await api('/settings','PUT',payload);
-    if(first)ui.bookOpen=true;
+    if(first)ui.page='overview';
     const input=document.getElementById('model-api-key');if(input)input.value='';
     if(payload.mode==='ollama')ui.localSetup=await api('/settings/local-setup','POST');
-  },payload.mode==='ollama'?'已选择本地模型，准备进度见下方。':'模型连接已保存。');
+  },first?'':payload.mode==='ollama'?'已选择本地模型，准备进度见下方。':'模型连接已保存。');
 });
 
 document.addEventListener('click',async event=>{
@@ -94,7 +94,7 @@ document.addEventListener('click',async event=>{
 });
 
 setInterval(async()=>{
-  if(typeof ui==='undefined'||!ui.state?.identity?.local_demo||ui.state.mode!=='ollama'||!['settings','models'].includes(ui.page)||ui.busy)return;
+  if(typeof ui==='undefined'||!ui.state?.identity?.local_demo||ui.state.mode!=='ollama'||!['settings','models'].includes(ui.page)||ui.busy||ui.gift||ui.bookOpen||ui.tour)return;
   try{
     ui.localSetup=await api('/settings/local-setup');
     const progress=document.getElementById('model-setup-progress');if(progress)progress.innerHTML=modelSetupProgress();

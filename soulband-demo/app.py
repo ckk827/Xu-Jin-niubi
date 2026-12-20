@@ -18,12 +18,16 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import engine
 import storage as db
+import frog_growth
+import local_login
 import sensing
 import mobile_api
 import access
@@ -381,6 +385,8 @@ async def lifespan(app):
 app = FastAPI(title="宿伴 Soulband Demo", version=sensing.VERSION, lifespan=lifespan)
 app.include_router(mobile_api.router)
 app.include_router(access.router)
+app.include_router(local_login.router)
+app.include_router(frog_growth.router)
 if os.getenv("SOULBAND_EDITION")!="user":
     app.include_router(access.seat_router)
 app.include_router(business.router)
@@ -391,6 +397,14 @@ app.include_router(pc_api.router)
 app.include_router(room_messages.router)
 app.include_router(frog_memory.router)
 app.middleware("http")(access.protect)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    # Default validation details include the offending input, potentially the password.
+    if request.url.path.startswith("/api/local-account"):
+        return JSONResponse({"detail": "请检查昵称和密码格式"}, status_code=422)
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.get("/api/health")
@@ -431,9 +445,13 @@ def companion_status(state, owner):
 
 @app.get("/api/state")
 def state_view(request: Request, x_member_id: str = Header(default="m1"), since: int | None = None):
-    raw = db.read()
-    if request.state.local_demo and not any(m["id"] == x_member_id for m in raw["members"]):
-        x_member_id = raw["members"][0]["id"]
+    with db.read_snapshot() as (raw, conn):
+        if request.state.local_demo and not any(m["id"] == x_member_id for m in raw["members"]):
+            x_member_id = raw["members"][0]["id"]
+        password_set = local_login.credential(conn) is not None
+        growth = None
+        if request.state.local_demo and x_member_id == "m1" and "starter_steps" in raw:
+            growth = frog_growth.progress(raw["starter_steps"], conn=conn, state=raw)
     identity = {"member_id": x_member_id, "local_demo": request.state.local_demo,
                 "seat": getattr(request.state, "seat", False),
                 "platform": getattr(request.state, "platform", None)}
@@ -443,7 +461,16 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
         identity["companion"]["setup_pending"] = bool(raw.get("room_setup_pending") or raw["mode"]=="unconfigured")
         identity["guided"] = bool(raw.get("guided_start"))
         identity["profile_ready"] = bool(raw.get("profile_ready"))
-        identity["starter"] = raw.get("starter_steps")
+        if x_member_id == "m1":
+            identity["starter"] = raw.get("starter_steps")
+            identity["password_set"] = password_set
+            # Only the local account owns progress. A generated room ID distinguishes
+            # an actual creation from a seeded demo or an unfinished setup.
+            if raw.get("profile_ready"):
+                created = raw.get("room_id") and not raw.get("room_setup_pending")
+                identity["achievements"] = ["warm_home"] if created else []
+            if growth is not None:
+                identity["growth"] = growth
     analysis = raw.get("analysis")
     analysis_expired = analysis and analysis.get("context_key") != sensing.analysis_key(raw)
     if since is not None and since == raw["revision"] and not analysis_expired:
@@ -937,15 +964,17 @@ async def feedback(body: FeedbackInput, x_member_id: str = Header(default="m1"))
 
 @app.post("/api/tasks/{task_id}/toggle")
 def toggle_task(task_id: str, request: Request, x_member_id: str = Header(default="m1")):
-    def change(state):
+    def change(state, conn):
         item = next((t for t in state["tasks"] if t["id"] == task_id), None)
         if not item:
             raise HTTPException(404, "任务不存在")
         if item["owner"] != x_member_id:
             raise HTTPException(403, "仅任务负责人可修改完成状态")
         item["done"] = not item["done"]
+        if item["done"] and request.state.local_demo:
+            frog_growth.duty_done(state, conn, item, x_member_id)
         return item
-    return db.mutate(change)
+    return db.transact(change)
 
 
 class BillInput(BaseModel):
@@ -1052,7 +1081,7 @@ def frog_confirm(body: FrogCommit, request: Request):
         elif body.tool == "assign" and isinstance(fields, business.TaskInput):
             business.task_create(fields, owner)
         elif body.tool == "complete" and isinstance(fields, FrogComplete):
-            business.complete(fields.task_id, owner)
+            business.complete(fields.task_id, request, owner)
         else:
             raise HTTPException(422, "请核对操作内容")
     return {"owner": owner, "ok": True}

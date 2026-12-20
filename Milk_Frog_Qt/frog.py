@@ -6,13 +6,13 @@ from math import hypot, exp, radians, sin, cos
 from PySide6.QtCore import Qt, QPoint, QPointF, QTimer, QSettings, QUrl
 from PySide6.QtGui import QPainter, QCursor
 from PySide6.QtWidgets import QApplication, QWidget
-from PySide6.QtMultimedia import QSoundEffect
+from PySide6.QtMultimedia import QSoundEffect, QMediaDevices
 if __package__:
     from .bubble_menu import BubbleMenu
-    from .art import Artwork, ASSETS, HERE, curve
+    from .art import Artwork, ASSETS, HERE, curve, STEP_MS
 else:
     from bubble_menu import BubbleMenu
-    from art import Artwork, ASSETS, HERE, curve
+    from art import Artwork, ASSETS, HERE, curve, STEP_MS
 
 DURATION = dict(nod=1320,pat=1050,nuzzle=1650,tickle=1300,protest=1650,nap=5600,
                 tilt=1650,glance=1900,stretch=2240,wave=1650,dance=23000,land=420,walk=2070)
@@ -22,24 +22,61 @@ def clock():
     return int(monotonic()*1000)
 
 
+class TouchSequence:
+    def __init__(self):
+        self.last_kind = None
+        self.last_tap = self.count = 0
+
+    @staticmethod
+    def region(point, seat=0):
+        if point.y() <= 330+58*seat:
+            return "pat"
+        if point.y() < 650 and abs(point.x()-379) < 193:
+            return "tickle"
+
+    def tap(self, kind, now):
+        repeated = self.last_kind == kind and now-self.last_tap <= 1450
+        self.count = self.count+1 if repeated else 1
+        self.last_kind, self.last_tap = kind, now
+        if self.count >= (2 if kind=="pat" else 3):
+            self.count = 0
+            return "nuzzle" if kind=="pat" else "protest"
+        return kind
+
+
+class Footsteps:
+    def __init__(self):
+        self.last = -1
+
+    def update(self, elapsed, duration, pet):
+        # The alternating feet meet the floor halfway through each stride.
+        index = (elapsed - STEP_MS//2)//STEP_MS
+        if index > self.last and elapsed < duration-70:
+            self.last = index
+            pet.play_effect("step"+str(index % 2))
+
+
 class Frog(QWidget):
     def __init__(self, trial=False, companion=None):
         super().__init__(None,Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.companion=companion
+        self.growth=None
         self.setWindowTitle('奶蛙小家 · Qt 移植试用')
         self.setCursor(Qt.OpenHandCursor)
         self.art=Artwork()
         self.settings=None if trial else QSettings(os.getenv('SOULBAND_PET_CONFIG',str(HERE/'preferences.ini')),QSettings.IniFormat)
         self.sound=not trial and self.settings.value('audio',True,type=bool)
         self.clips={}
+        self.sources = {}
+        self.stale_effects = set()
         if not trial:
+            self.outputs = QMediaDevices(self)
+            self.outputs.audioOutputsChanged.connect(self.refresh_audio)
             for file in (ASSETS/'sounds').glob('*.wav'):
-                clip=QSoundEffect(self)
-                clip.setSource(QUrl.fromLocalFile(str(file)))
-                clip.setVolume(.45)
-                self.clips[file.stem]=clip
+                self.sources[file.stem] = QUrl.fromLocalFile(str(file))
+                self.load_effect(file.stem)
         self.follow=self.play=True
         self.quiet=False
         self.stroll=self.menu_open=self.sitting=False
@@ -50,8 +87,8 @@ class Frog(QWidget):
         self.down=self.glide=self.hover=None
         self.velocity=QPointF()
         self.direction=1
-        self.last_kind=''
-        self.last_tap=self.taps=0
+        self.touch = TouchSequence()
+        self.steps = Footsteps()
         self.action='idle'
         self.start=self.last=clock()
         self.next_idle=self.start+10000
@@ -59,7 +96,9 @@ class Frog(QWidget):
         size=self.settings.value('size',100,type=int) if self.settings else 100
         self.zoom(size if size in (50,75,100,125,150) else 100)
         area=self.screen().availableGeometry()
-        self.move(area.bottomRight()-QPoint(self.width()+28,self.height()+10))
+        # Leave the lower-right handbook button accessible in Soulband.
+        margin = 152 if companion else 28
+        self.move(self.bounded(area.bottomRight()-QPoint(self.width()+margin,self.height()+10)))
         self.timer=QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.setTimerType(Qt.PreciseTimer)
@@ -87,7 +126,12 @@ class Frog(QWidget):
         if music is not None:
             music.stop()
 
+    def showEvent(self,event):
+        self.resume_audio()
+        super().showEvent(event)
+
     def hideEvent(self,event):
+        self.touch = TouchSequence()
         if self.action=="dance":
             self.stop_dance()
             self.action="idle"
@@ -109,6 +153,7 @@ class Frog(QWidget):
         if name=='dance':
             self.start+=round(self.seat_progress*440)
         if name=='walk':
+            self.steps.last = -1
             self.sitting=False
             self.walk_start=self.pos()
             self.start+=round(self.seat_progress*440)
@@ -120,9 +165,42 @@ class Frog(QWidget):
             self.play_effect(name)
         self.update()
 
+    def resume_audio(self):
+        # A Windows endpoint may remain Ready after suspension without producing sound.
+        # Renew short effects only on first use, never interrupt a dancing frog.
+        self.stale_effects.update(self.sources.keys() - {"dance"})
+        self.refresh_audio()
+
+    def load_effect(self, name):
+        self.stale_effects.discard(name)
+        old = self.clips.get(name)
+        if old is not None:
+            old.stop()
+            old.deleteLater()
+        clip = QSoundEffect(self)
+        clip.setVolume(.24 if name.startswith("step") else .45)
+        clip.setSource(self.sources[name])
+        self.clips[name] = clip
+        return clip
+
+    def refresh_audio(self):
+        if not self.sources:
+            return
+        output = QMediaDevices.defaultAudioOutput()
+        if output.isNull():
+            return
+        for name in self.sources:
+            clip = self.clips[name]
+            device = clip.audioDevice()
+            if (clip.status() in (QSoundEffect.Status.Error, QSoundEffect.Status.Null)
+                    or not device.isNull() and device.id() != output.id()):
+                self.load_effect(name)
+
     def play_effect(self,name):
         clip=self.clips.get(name)
         if self.sound and not self.quiet and clip is not None:
+            if name in self.stale_effects or (name in self.sources and clip.status() in (QSoundEffect.Status.Error, QSoundEffect.Status.Null)):
+                clip = self.load_effect(name)
             if clip.isPlaying():
                 clip.stop()
             clip.play()
@@ -164,6 +242,8 @@ class Frog(QWidget):
         if self.action=='walk':
             if self.seat_progress>0:
                 self.start=now
+            if self.isVisible():
+                self.steps.update(now-self.start, DURATION['walk'], self)
             u=max(0,min(1,(now-self.start)/DURATION['walk']))
             # Constant stride with short acceleration and deceleration ramps.
             ramp=.08
@@ -266,18 +346,14 @@ class Frog(QWidget):
             else:
                 self.act('land')
             return
-        if point.y()<=330+58*self.seat:
-            kind='pat'
-        elif point.y()<650 and abs(point.x()-379)<193:
-            kind='tickle'
-        else:
-            return
-        self.taps=self.taps+1 if kind==self.last_kind and now-self.last_tap<=1450 else 1
-        self.last_kind,self.last_tap=kind,now
-        if self.taps>=(2 if kind=='pat' else 3):
-            kind='nuzzle' if kind=='pat' else 'protest'
-            self.taps=0
-        self.act(kind,1 if point.x()>379 else -1)
+        kind = self.touch.region(point, self.seat)
+        if kind:
+            self.act(self.touch.tap(kind, now), 1 if point.x()>379 else -1)
+            self.record_play()
+
+    def record_play(self):
+        if self.companion:
+            self.companion.record_interaction("play")
 
     def toggle_sitting(self):
         self.act('idle')
@@ -292,6 +368,8 @@ class Frog(QWidget):
         menu=BubbleMenu(self,pos)
         try:
             menu.exec()
+            if menu.page=="play" and menu.result_action:
+                self.record_play()
         finally:
             self.menu_open=False
             menu.deleteLater()

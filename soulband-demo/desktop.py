@@ -77,7 +77,7 @@ def main():
         os.environ.setdefault("QT_QUICK_BACKEND", "software")
         os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu")
     prepare_qt_runtime()
-    from PySide6.QtCore import QTimer, QUrl
+    from PySide6.QtCore import QTimer, QUrl, Qt
     from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
     from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QSystemTrayIcon, QStackedWidget
     from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
@@ -121,6 +121,9 @@ def main():
     from PySide6.QtWidgets import QStackedLayout
     stack.layout().setStackingMode(QStackedLayout.StackAll)
     loading.raise_()
+    # Keep the hidden login input from capturing the entry keystroke.
+    view.setFocusPolicy(Qt.NoFocus)
+    loading.setFocus()
     window.setCentralWidget(stack)
     pixmap = QPixmap(64, 64)
     pixmap.fill(QColor("#7b65ce"))
@@ -171,12 +174,13 @@ def main():
                 path = "/reminders/" + reminder["id"] + "/delivered"
                 view.page().runJavaScript("if(ui.member===" + json.dumps(reminder["target"]) + ") api(" + json.dumps(path) + ",'POST',{device:'pc'}).catch(()=>{});")
         view.page().runJavaScript("""JSON.stringify(typeof ui !== 'undefined' && ui.state && ui.state.identity?.member_id===ui.member
-            ? {owner:ui.member, pet:ui.error ? {...ui.state.identity.companion, offline:true} : ui.state.identity.companion, items:ui.state.reminders.filter(r=>r.target===ui.member && !r.read && r.devices.includes('pc'))
+            ? {owner:ui.member, pet:{...ui.state.identity.companion, growth:ui.state.identity.growth, offline:!!ui.error,
+                setup_pending:!!ui.state.identity.companion?.setup_pending || !!document.querySelector(".gift-scene")}, items:ui.state.reminders.filter(r=>r.target===ui.member && !r.read && r.devices.includes('pc'))
               .map(({id,kind,target,devices,message})=>({id,kind,target,devices,message:window.soulbandCompanion?'':message}))}
-            : {})""", received)
+            : (typeof ui!=='undefined' && ui.localLocked ? {owner:'locked',pet:{setup_pending:true}} : {}))""", received)
     notifier = QTimer(window)
     notifier.timeout.connect(notifications)
-    notifier.start(3000)
+    notifier.setInterval(3000)
     from member_mode import MemberMode
     member_mode = MemberMode(window, stack, view, URL, notifier)
     if companion:
@@ -187,9 +191,11 @@ def main():
     loaded = {"ready": False, "intro": False}
     def reveal():
         if loaded["ready"] and loaded["intro"]:
+            view.setFocusPolicy(Qt.StrongFocus)
             loading.reveal_page(stack, view)
             def entered():
                 view.page().runJavaScript("document.documentElement.classList.add('intro-complete')")
+                notifier.start()
                 notifications()
             loading.fade.finished.connect(entered)
             print("Qt application UI rendered successfully.", flush=True)
@@ -222,11 +228,11 @@ def main():
         if not window.isMinimized() and not window.isActiveWindow():
             window.raise_()
             window.activateWindow()
-        QTimer.singleShot(120, loading.begin)
+        loading.page_ready()
         reveal()
     def probe_page():
         if not loaded["ready"]:
-            view.page().runJavaScript("typeof ui !== 'undefined' && !!ui.state && !!document.querySelector('h1')", mark_ready)
+            view.page().runJavaScript("typeof ui !== 'undefined' && (!!ui.state || !!document.getElementById('login-form')) && !!document.querySelector('h1')", mark_ready)
     startup_timer = QTimer(window)
     startup_timer.timeout.connect(probe_page)
     startup_timer.start(300)
@@ -262,7 +268,7 @@ def main():
                     import json
                     details = json.loads(payload or "{}")
                     text = details.get("text", "")
-                    if not any(marker in (text or "") for marker in ("寝室概览", "我们的寝室", "选择你的大模型", "欢迎来到宿伴", "为寝室选择 AI", "你好呀，我是奶蛙")):
+                    if not any(marker in (text or "") for marker in ("寝室概览", "我们的寝室", "选择你的大模型", "欢迎来到宿伴", "为寝室选择 AI", "你好呀，我是奶蛙", "欢迎回来")):
                         print("Desktop UI did not finish rendering", flush=True)
                         app.exit(1)
                         return
@@ -280,6 +286,7 @@ def main():
             QTimer.singleShot(2500, save)
         view.loadFinished.connect(captured)
         QTimer.singleShot(55000, lambda: app.exit(result["code"]))
+    view.loadProgress.connect(loading.page_progress)
     view.setUrl(QUrl(URL))
     return app.exec()
 

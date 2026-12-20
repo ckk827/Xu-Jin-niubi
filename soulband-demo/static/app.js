@@ -107,8 +107,10 @@ function toast(text){const box=document.getElementById('toast');box.textContent=
 async function api(path, method='GET', data){
   const token=sessionStorage.getItem('soulband-token');
   const response=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json','X-Member-Id':ui.member,...(token?{Authorization:'Bearer '+token}:{})},...(data!==undefined?{body:JSON.stringify(data)}:{})});
-  if(response.status===401){if(typeof loginView==='function')loginView();throw Error('请使用宿主机生成的登录码登录');}
+
   let result;try{result=await response.json();}catch{throw Error('服务返回异常，请检查启动窗口。');}
+  if(response.status===401&&result.local_login){showLocalLogin();throw Error('请登录本机账户');}
+  if(response.status===401){if(typeof loginView==='function')loginView();throw Error('请使用宿主机生成的登录码登录');}
   if(!response.ok){throw Error(typeof result.detail==='string'?result.detail:'输入格式不正确，请检查填写内容。');}return result;
 }
 function person(id){return ui.state.members.find(m=>m.id===id);}
@@ -116,8 +118,9 @@ function me(){return person(ui.member);}
 function active(){return ui.state.proposals.find(p=>p.id===ui.state.active_id);}
 function latest(){return ui.state.proposals.at(-1);}
 function avatar(m,cls=''){
-  const src=m.avatar==='big'?'frog.png':m.avatar==='little'?'brand.svg':null;
-  const face=src?`<img alt="" src="/static/milk/${src}" style="width:90%;height:90%;object-fit:contain">`:esc(m.name.slice(-1));
+  const src=m.avatar==='big'?'big-frog.jpg':m.avatar==='little'?'frog.png':null;
+  const framing=m.avatar==='big'?'width:160%;left:-22%;top:-4%':'width:116%;left:-8%;top:-7%';
+  const face=src?`<span style="position:relative;width:100%;height:100%;overflow:hidden;border-radius:50%"><img alt="" src="/static/milk/${src}" style="position:absolute;max-width:none;height:auto;${framing}"></span>`:esc(Array.from(m.name.trim()).at(-1)||'我');
   return `<div class="avatar ${esc(m.color)} ${cls}">${face}</div>`;
 }
 function modeTag(){return `<span class="mode-tag ${['ollama','external'].includes(ui.state.mode)?'real':''}">${icon(ui.state.mode==='demo'?'spark':'shield',12)}${modelLabel()}</span>`;}
@@ -133,6 +136,7 @@ function busyBarText(runtime){
   return '宿主正在'+(busyLabels[runtime.busy_task]||'处理模型任务')+'，页面可以继续浏览；模型返回后按钮会自动恢复。';
 }
 function updateRuntimeBar(){
+  if(ui.gift||ui.tour||ui.bookOpen)return;
   const text=busyBarText(ui.state?.runtime);
   let bar=document.getElementById('runtime-busy');
   if(!text){if(bar)bar.remove();return;}
@@ -167,7 +171,7 @@ function liveDetailText(d){
 // Poll replies stay "unchanged" for device timestamps only; patch those labels in
 // place so the page does not have to be rebuilt every three seconds.
 function applyLive(live){
-  if(!live)return;
+  if(!live||ui.gift||ui.tour||ui.bookOpen)return;
   for(const d of live.devices||[]){
     const key=d.member_id+':'+d.device_id;
     document.querySelectorAll(`[data-live-device="${key}"] [data-live-label]`).forEach(el=>{
@@ -182,7 +186,11 @@ function applyLive(live){
   updateRuntimeBar();
 }
 
+let guideGeneration=0;
 async function refresh(force=true){
+  if(ui.localLocked)return;
+  const generation=guideGeneration;
+  const previousGrowth=ui.state?.identity?.growth;
   const previous=ui.state?.revision;
   const affairsKey=s=>s?JSON.stringify([s.tasks,s.task_settings,s.bills,s.swaps,s.members.map(m=>[m.id,m.name,m.color,m.avatar]),s.identity,s.mode,s.runtime?.error,s.reminders.filter(n=>!n.read).map(n=>n.id)]):null;
   const previousAffairs=ui.page==='affairs'?affairsKey(ui.state):null;
@@ -190,13 +198,17 @@ async function refresh(force=true){
   const previousView=JSON.stringify([ui.state?.clock,ui.state?.members,ui.state?.analysis?.context_key,ui.state?.local_sensor]);
   const role=ui.member;
   const received=await api('/state'+(force||!ui.state?'':`?since=${ui.state.revision}`));
-  if(role!==ui.member)return;
+  if(role!==ui.member||generation!==guideGeneration)return;
   document.getElementById('connection-error')?.remove();
   ui.error=null;
   if(received.unchanged){
     if(ui.state){
       ui.state.runtime=received.runtime;
-      if(received.identity)ui.state.identity={...ui.state.identity,...received.identity};
+      if(received.identity){
+        const oldGrowth=ui.state.identity?.growth;
+        ui.state.identity={...ui.state.identity,...received.identity};
+        if(!ui.tour&&window.milkTheme&&JSON.stringify(oldGrowth)!==JSON.stringify(ui.state.identity.growth))updateGuide();
+      }
       applyLive(received.live);
     }
     return;
@@ -212,11 +224,16 @@ async function refresh(force=true){
     if(!window.soulbandCompanion&&!seenNotifications.has(n.id)&&previous!==undefined&&!n.read&&n.devices.includes(deviceType)) toast(n.message);
     seenNotifications.add(n.id);
   }
+  if(!force&&(ui.bookOpen||ui.tour||ui.gift)&&received.identity?.starter&&!received.room_setup_pending){
+    pendingPaint=true;
+    if(ui.bookOpen&&JSON.stringify(previousGrowth)!==JSON.stringify(received.identity.growth))updateGuide();
+    return;
+  }
   // Device sampling and room activity must not replace an open connection form.
   const connectionView=ui.page==='models'||(ui.state.mode==='unconfigured'&&ui.state.identity?.local_demo);
   const sameConnection=previousConnection===JSON.stringify([ui.state.mode,ui.state.model,ui.state.api_base_url,ui.state.api_key_saved,ui.state.identity?.local_demo,ui.state.room_setup_pending]);
   if(!force&&connectionView&&sameConnection&&ui.page!=='connection')return;
-  const typing=['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)||!!document.querySelector('.signal-menu:not([hidden])');
+  const typing=!!document.querySelector('#password-form[open],details[open] #password-form')||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)||!!document.querySelector('.signal-menu:not([hidden])');
   const changedView=previousView!==JSON.stringify([ui.state.clock,ui.state.members,ui.state.analysis?.context_key,ui.state.local_sensor]);
   if(force || previous!==ui.state.revision || changedView){
     if(!force&&(pointerActive||typing||document.getElementById('modal').open||ui.busy||document.body.dataset.selectMenuOpen)){
@@ -234,7 +251,7 @@ async function refresh(force=true){
 async function act(fn, success, busyText){
   if(ui.busy){toast('正在处理，请稍候。');return;}
   ui.busy=true;
-  document.querySelectorAll('button[data-action]').forEach(b=>b.disabled=true);
+  document.querySelectorAll('button[data-action]:not(#starter-slot *)').forEach(b=>b.disabled=true);
   document.body.setAttribute('aria-busy','true');
   showActionBusy(busyText);
   try{const result=await fn();ui.busy=false;hideActionBusy();await refresh();if(success)toast(typeof success==='function'?success(result):success);return result;}
@@ -245,8 +262,8 @@ async function act(fn, success, busyText){
 document.addEventListener('pointerdown',()=>{pointerActive=true;},{passive:true});
 function flushPendingPaint(){
   pointerActive=false;
-  const typing=['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName);
-  if(!pendingPaint||ui.busy||typing||document.getElementById('modal').open||document.body.dataset.selectMenuOpen)return;
+  const typing=!!document.querySelector('#password-form[open],details[open] #password-form')||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName);
+  if(!pendingPaint||ui.gift||ui.tour||ui.bookOpen||ui.busy||typing||document.getElementById('modal').open||document.body.dataset.selectMenuOpen)return;
   pendingPaint=false;
   render();
 }
@@ -258,6 +275,7 @@ function flushPendingPaint(){
 },{passive:true}));
 
 function render(){
+  if(ui.localLocked)return;
   // Patch the existing tree and keep the parts of
   // the view the user is holding on to: scroll position, focus and text caret.
   const scroller=document.querySelector('.content');
@@ -266,7 +284,9 @@ function render(){
   const focused=document.activeElement;
   const focusId=focused&&focused.id&&focused!==document.body?focused.id:null;
   const selection=focusId&&typeof focused.selectionStart==='number'?[focused.selectionStart,focused.selectionEnd]:null;
+  const visiting=ui.justVisited&&ui.tour===ui.page;
   paint();
+  if(visiting)return;
   const again=document.querySelector('.content');
   if(again&&scroll)again.scrollTop=scroll;
   if(Math.abs(window.scrollY-pageY)>1)window.scrollTo({top:pageY});
@@ -290,7 +310,8 @@ function paint(){
   const section=window.milkTheme?(ui.page==='settings'&&ui.settingsSection==='activity'?'overview':{room:'private',models:'settings',connection:'settings',workflows:'agreement'}[ui.page]||ui.page):ui.page;
   const navButton=(id,[title,name])=>`<button type="button" data-action="nav" data-page="${id}" class="${section===id&&!ui.inbox?'active':''}" ${section===id?'aria-current="page"':''}>${icon(name,20)}<span>${title}</span></button>`;
   const navHtml=navGroups.map(([label,ids])=>`${ids.filter(id=>pages[id]).map(id=>navButton(id,pages[id])).join('')}`).join('');
-  patchApplication(`<div class="layout">
+  const guide=window.milkTheme?.starter()||'';
+  patchApplication(`<div class="layout"${ui.bookOpen&&guide?' inert':''}>
   <aside class="sidebar"><div class="brand"><div class="brand-mark">${icon('home',27)}</div><div class="brand-name">宿伴</div></div>
     <nav class="nav" aria-label="主导航">${navHtml}</nav>${window.milkTheme?milkTheme.account(current,unread):''}
     <div class="side-bottom"><div class="room-pill"><div class="room-icon">${icon('home',19)}</div><div><strong>我们的寝室</strong></div></div></div>
@@ -299,17 +320,111 @@ function paint(){
 
   </header><div class="content ${!ui.inbox&&['agreement','affairs'].includes(ui.page)?'reading-page':''}">${ui.error?`<div class="error-bar">${esc(ui.error)}</div>`:''}${ui.state.runtime.error?`<div class="error-bar">${esc(ui.state.runtime.error)} ${button('重新判断','analyze','small secondary')}</div>`:''}
   ${ui.inbox?inboxPage():({room:()=>heading('奶蛙','',button('室友留言','to-private','secondary small','chat'))+'<div id="frog-room-slot"></div>',overview:overviewPage,models:modelsPage,agreement:agreementPage,affairs:affairsPage,workflows:workflowPage,private:privatePage,settings:settingsPage,connection:connectionPage}[ui.page])()}
-  </div></main></div>${window.milkTheme?.starter()||''}`);
-  if(ui.tour&&ui.tour===ui.page&&!ui.inbox){
-    const target=document.querySelector(({agreement:'#demand-form',affairs:'#bill-form',settings:'.profile-heading'})[ui.tour]);
-    if(target){
-      target.classList.add('guide-focus');
-      if(ui.justVisited)target.scrollIntoView({block:'center'});
-      ui.justVisited=false;
-    }
-  }
+  </div></main></div><div id="starter-slot">${guide}</div>`);
+  syncGuide();
   if(!window.milkTheme&&!ui.state.identity?.local_demo){const picker=document.getElementById('identity-select');picker.disabled=true;picker.options.length=0;picker.add(new Option(current.name+(ui.state.identity?.seat?' · 同机座位':' · 已配对'),current.id));}
   updateRuntimeBar();
+}
+
+// Only the guide changes when opening, closing or acknowledging a lesson.
+function updateGuide(){
+  const slot=document.getElementById('starter-slot');
+  if(!slot)return;
+  patchApplication(milkTheme.starter(),slot);
+  document.querySelector('.guide-focus')?.classList.remove('guide-focus');
+  syncGuide();
+}
+
+function syncGuide(){
+  const manual=document.querySelector('.manual-layer,.gift-scene');
+  const layout=document.querySelector('.layout');
+  if(layout.inert!==!!manual)layout.inert=!!manual;
+  if(manual){
+    if(!manual.contains(document.activeElement))(manual.querySelector('.manual-close')||manual.querySelector('button')).focus({preventScroll:true});
+  }
+  if(!ui.tour||ui.inbox){guideResize.disconnect();return;}
+  const steps=exercises[ui.tour],n=ui.lesson;
+  const panel=document.getElementById('practice-panel');
+  const selector=steps[n]?.[0]||'.practice-result';
+  const target=n<0?document.querySelector(`.nav [data-page="${ui.tour}"]`):panel?.querySelector(selector);
+  if(panel){
+    const result=panel.querySelector('.practice-result');
+    for(const field of [...panel.children].slice(1)){
+      field.inert=field!==target;
+      field.hidden=(field===result)!==(target===result);
+    }
+    if(target===result)practiceResult(panel,n,n===steps.length);
+  }
+  if(target){
+    // Keep the practice path and the separate guide controls interactive.
+    for(let node=panel||target;node!==layout&&layout.contains(node);node=node.parentElement){
+      for(const sibling of node.parentElement.children)if(sibling!==node)sibling.inert=true;
+    }
+    target.classList.add('guide-focus');
+    if(ui.justVisited){
+      const rect=target.getBoundingClientRect();
+      const bottom=innerWidth<850?innerHeight*.60:innerHeight-16;
+      if(n<0||rect.top<12||rect.bottom>bottom)
+        target.scrollIntoView({block:n<0?'nearest':'center',inline:'nearest',behavior:'instant'});
+    }
+    positionGuide();
+    guideResize.disconnect();
+    guideResize.observe(target);
+    guideResize.observe(document.querySelector('.guide-note'));
+  }
+  ui.justVisited=false;
+}
+
+// A single clear window above the whole page also works for clipped, sticky navigation.
+function positionGuide(){
+  const shade=document.querySelector('.guide-shade');
+  const target=document.querySelector('.guide-focus');
+  if(!shade||!target)return;
+  const r=target.getBoundingClientRect();
+  const pad=target.closest('.nav')?0:7;
+  // Bound paint to the viewport, including when the target is partly offscreen.
+  const w=shade.clientWidth,h=shade.clientHeight;
+  const x1=Math.max(0,Math.floor(r.left-pad)),x2=Math.min(w,Math.ceil(r.right+pad));
+  const y1=Math.max(0,Math.floor(r.top-pad)),y2=Math.min(h,Math.ceil(r.bottom+pad));
+  const radius=Math.min(10,(x2-x1)/2,(y2-y1)/2);
+  const hole=radius>0?`M${x1+radius} ${y1}H${x2-radius}Q${x2} ${y1} ${x2} ${y1+radius}
+    V${y2-radius}Q${x2} ${y2} ${x2-radius} ${y2}H${x1+radius}Q${x1} ${y2} ${x1} ${y2-radius}
+    V${y1+radius}Q${x1} ${y1} ${x1+radius} ${y1}Z`:'';
+  const path=shade.firstElementChild,d=`M0 0H${w}V${h}H0Z${hole}`;
+  if(path.getAttribute('d')!==d)path.setAttribute('d',d);
+  const note=document.querySelector('.guide-note');
+  note.classList.toggle('guide-left',r.left+r.width/2>innerWidth/2);
+  const x=note.getBoundingClientRect();
+  note.classList.toggle('guide-top',x.right>r.left&&x.left<r.right&&r.bottom>innerHeight-x.height-96&&r.top>innerHeight-r.bottom);
+}
+const guideResize=new ResizeObserver(positionGuide);
+window.addEventListener('resize',positionGuide);
+document.addEventListener('scroll',()=>{if(ui.tour)positionGuide()},true);
+
+function practiceStep(n){
+  ui.lesson=n;
+  ui.justVisited=true;
+  updateGuide();
+}
+
+function practiceNext(){
+  const panel=document.getElementById('practice-panel');
+  if(!panel||!ui.tour)return;
+  const steps=exercises[ui.tour],n=ui.lesson;
+  if(!steps[n])return;
+  const field=panel.querySelector(steps[n][0]);
+  const input=field.querySelector('input,textarea');
+  if(input){
+    if(input.matches('[type=radio],[type=checkbox]')){
+      if(!field.querySelector(':checked'))return toast('先选一项，再继续吧。');
+    }else if(!input.reportValidity()||!input.value.trim()){
+      input.focus();return;
+    }
+  }
+  if(field.matches('.practice-members')&&![...field.querySelectorAll(':checked')].some(el=>el.value===ui.member))
+    return toast('请勾选自己，才能练习确认本人已结清。');
+  if(n===steps.length-1)practiceResult(panel,n+1,true);
+  practiceStep(n+1);
 }
 
 function heading(title,sub,action=''){
@@ -360,7 +475,7 @@ function agreementPage(){
   <div class="two-col agreement-columns"><section class="card panel"><div class="panel-title">${icon('chat',17)} 大家的诉求 <span class="tag">${ui.state.demands.length} 条公开需求</span></div>
   ${milk&&!ui.state.demands.length?'<p class="panel-sub">先写一条生活建议，再请奶蛙整理成公约。</p>':''}
   ${ui.state.demands.map(d=>`<article class="demand-card" data-demand-id="${esc(d.id)}"><div class="demand-head">${avatar(person(d.member_id))}<strong>${esc(person(d.member_id).name)}</strong>${canManageDemand(d)?button('编辑','demand-edit','small secondary','',`data-id="${esc(d.id)}" aria-label="编辑诉求：${esc(d.text)}"`):''}</div><p>${esc(d.text)}</p></article>`).join('')}
-  <form id="demand-form" class="mt-5"><div class="field"><label for="demand-text">${esc(me().name)}，你希望怎样一起生活？</label><textarea id="demand-text" maxlength="1500" required placeholder="例如：晚上 11 点后，请戴耳机玩游戏。">${esc(ui.demand)}</textarea></div><div class="form-footer"><small class="fineprint">寝室内公开，请勿填写隐私。</small><button class="btn small" type="submit" ${ui.busy?'disabled':''}>${icon('plus',13)}提交诉求</button></div></form><div class="affairs-actions">${ui.state.demands.length?button('删除诉求','demands-delete','small secondary task-delete'):''}</div></section>
+  ${ui.tour==='agreement'&&ui.lesson>=0?practicePanel():`<form id="demand-form" class="mt-5"><div class="field"><label for="demand-text">${esc(me().name)}，你希望怎样一起生活？</label><textarea id="demand-text" maxlength="1500" required placeholder="例如：晚上 11 点后，请戴耳机玩游戏。">${esc(ui.demand)}</textarea></div><div class="form-footer"><small class="fineprint">寝室内公开，请勿填写隐私。</small><button class="btn small" type="submit" ${ui.busy?'disabled':''}>${icon('plus',13)}提交诉求</button></div></form>`}<div class="affairs-actions">${ui.state.demands.length?button('删除诉求','demands-delete','small secondary task-delete'):''}</div></section>
   <div class="stack"><section class="card panel"><div class="panel-title">${icon('spark',17)} ${milk||p?'共同公约':'准备好，共建第一版公约'} ${p?`<span class="tag ${isActive?'green':'amber'}">${milk?'v'+p.version+' · ':''}${isActive?'生效中':p.status==='archived'?'历史版本':p.status==='revoked'?'已撤销':'待审核'}</span>`:''}</div>
   ${questions.length?`<div class="conflict"><strong>综合公约前需要补充</strong>${questions.map((q,i)=>{
     const d=ui.state.demands.find(d=>d.id===q.demand_id);
@@ -392,7 +507,7 @@ function billList(){
     (history.length?`<details id="bill-history" class="more-info"><summary>已归档账单（${history.length}）</summary>${history.map(row).join('')}</details>`:'');
 }
 
-function affairsPage(){return heading('公共事务','公共事务清楚记录，计算交给程序。')+`<div class="two-col"><div class="stack"><section class="card panel"><div class="panel-title">${icon('tasks',17)}公共待办<span class="tag">${ui.state.tasks.filter(t=>!t.done).length} 项未完成</span></div><div class="affairs-actions">${button('新增任务','affairs-task-modal','small','plus','data-form="task-create-form"')}${ui.state.tasks.length?button('删除任务','tasks-delete','small secondary task-delete'):''}${button('任务设置','task-settings','small secondary','settings')}${button('任务互换','affairs-task-modal','small secondary','users','data-form="swap-form"')}</div>${taskSettingsSummary()}${ui.state.tasks.length?taskLines(true):empty('还没有待办，点击「新增任务」开始。','tasks')}</section>${affairsSwapRequests()}</div><section class="card panel"><div class="panel-title">${icon('wallet',17)}公共记账</div><form id="bill-form"><div class="field"><label for="bill-title">账单名称</label><input id="bill-title" maxlength="80" placeholder="例如：洗衣液与垃圾袋" required></div><div class="field"><label for="bill-amount">总金额（元）</label><input id="bill-amount" inputmode="decimal" pattern="[0-9]{1,6}([.][0-9]{1,2})?" placeholder="例如：39.90" required></div><div class="field"><label>参与分账成员</label><div class="check-row">${ui.state.members.map(m=>`<label><input name="bill-member" type="checkbox" value="${m.id}" checked> ${esc(m.name)}</label>`).join('')}</div></div><button class="btn small" type="submit">${icon('plus',13)}记一笔公共账单</button></form>${billList()}</section></div>`;}
+function affairsPage(){return heading('公共事务','公共事务清楚记录，计算交给程序。')+`<div class="two-col"><div class="stack"><section class="card panel"><div class="panel-title">${icon('tasks',17)}公共待办<span class="tag">${ui.state.tasks.filter(t=>!t.done).length} 项未完成</span></div><div class="affairs-actions">${button('新增任务','affairs-task-modal','small','plus','data-form="task-create-form"')}${ui.state.tasks.length?button('删除任务','tasks-delete','small secondary task-delete'):''}${button('任务设置','task-settings','small secondary','settings')}${button('任务互换','affairs-task-modal','small secondary','users','data-form="swap-form"')}</div>${taskSettingsSummary()}${ui.state.tasks.length?taskLines(true):empty('还没有待办，点击「新增任务」开始。','tasks')}</section>${affairsSwapRequests()}</div><section class="card panel"><div class="panel-title">${icon('wallet',17)}公共记账</div>${ui.tour==='affairs'&&ui.lesson>=0?practicePanel():`<form id="bill-form"><div class="field"><label for="bill-title">账单名称</label><input id="bill-title" maxlength="80" placeholder="例如：洗衣液与垃圾袋" required></div><div class="field"><label for="bill-amount">总金额（元）</label><input id="bill-amount" inputmode="decimal" pattern="[0-9]{1,6}([.][0-9]{1,2})?" placeholder="例如：39.90" required></div><div class="field"><label>参与分账成员</label><div class="check-row">${ui.state.members.map(m=>`<label><input name="bill-member" type="checkbox" value="${m.id}" checked> ${esc(m.name)}</label>`).join('')}</div></div><button class="btn small" type="submit">${icon('plus',13)}记一笔公共账单</button></form>`}${billList()}</section></div>`;}
 
 function privatePage(){return heading('私密沟通','先说说我的处境和需要，再整理成我可以对舍友说的话。')+`<div class="private-layout"><section class="card panel"><div class="panel-title">${icon('lock',17)}表达内容</div><p class="panel-sub">原文不保存。整理后可编辑，确认后才发送。</p><form id="private-form"><div class="field"><label for="private-text">发生了什么，对我有什么影响？</label><textarea id="private-text" maxlength="1500" required class="tall" placeholder="比如：晚上能听见唱歌，有点影响休息，但我怕直接说会尴尬…">${esc(ui.privateText)}</textarea></div>${window.milkTheme?'<details class="more-info" id="expression-extra"><summary>补充对象、期望与顾虑（可选）</summary>':''}<div class="field"><label for="private-recipient">想和谁说？（可选）</label><input id="private-recipient" maxlength="100" value="${esc(ui.privateRecipient)}" placeholder="比如：晚上会唱歌的舍友"></div><div class="field"><label for="private-request">希望对方怎样配合？（可选）</label><textarea id="private-request" maxlength="500" placeholder="比如：我准备睡觉时先不唱，其他时间可以一起商量">${esc(ui.privateRequest)}</textarea></div><div class="field"><label for="private-context">有什么顾虑？（可选）</label><input id="private-context" maxlength="500" value="${esc(ui.privateContext)}" placeholder="比如：关系不错，不想让对方觉得我在指责"></div>${window.milkTheme?'</details>':''}<div class="field"><label for="private-style">希望怎样表达？</label><select id="private-style">${[['gentle','温和商量'],['friendly','轻松友好'],['direct','清晰直接']].map(([v,l])=>`<option value="${v}" ${ui.privateStyle===v?'selected':''}>${l}</option>`).join('')}</select></div><div class="form-footer"><small class="fineprint">${ui.state.mode==='demo'?'当前使用固定话术模板，非模型生成。':ui.state.mode==='external'?'内容会发送给所选外部服务商，本软件不存数据库。':'仅发送给宿主机本地 Ollama，不存数据库。'}</small><button type="submit" class="btn" ${ui.busy?'disabled':''}>${icon('spark',15)}帮我整理表达</button></div></form>${ui.privateReply?`<p class="fineprint">我可以这样对舍友说：</p><div class="reply">${esc(ui.privateReply)}</div><p class="fineprint mt-3">未发送内容刷新后清除。</p>${peerMessageForm()}`:''}</section></div>`;}
 
@@ -426,23 +541,62 @@ function reviseModal(id){
 document.addEventListener('click',async event=>{
   const b=event.target.closest('[data-action]');if(!b||b.disabled)return;
   const action=b.dataset.action;
-  if(action==='starter-open'){ui.bookOpen=true;render();return;}
-  if(action==='starter-close'){ui.bookOpen=false;ui.tour=null;render();return;}
-  if(action==='starter-visit'){
-    ui.bookOpen=false;
-    ui.settingsSection='personal';
-    ui.page=ui.tour=b.dataset.step;
-    ui.justVisited=true;
-    ui.inbox=false;
-    render();
+  if(action==='manual-section'){ui.manualSection=b.dataset.section;updateGuide();return;}
+  if(action==='gift-show')return presentManual();
+  if(action==='gift-take'){
+    const from=b.getBoundingClientRect();
+    presentManual();
+    const dock=document.querySelector('.gift-dock .guide-launch');
+    const to=dock.getBoundingClientRect();
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+      const dx=from.left+from.width/2-to.left-to.width/2;
+      const dy=from.top+from.height/2-to.top-to.height/2;
+      dock.animate([{transform:`translate(${dx}px,${dy}px) scale(${from.width/to.width})`},
+        {transform:'none'}],{duration:760,easing:'cubic-bezier(.32,.05,.22,1)'});
+    }
     return;
   }
+  if(action==='starter-open'||action==='gift-skip'){
+    if(ui.gift){localStorage.setItem(ui.giftKey,'received');ui.gift=null;}
+    ui.manualSection='starter';ui.bookOpen=action==='starter-open';
+    updateGuide();return;
+  }
+  if(action==='starter-close'){
+    const repaint=ui.tour||pendingPaint;
+    ui.bookOpen=false;ui.tour=null;ui.preview='';pendingPaint=false;
+    if(repaint)render();else updateGuide();
+    if(event.detail===0)document.querySelector('.guide-launch')?.focus({preventScroll:true});
+    return;
+  }
+  if(action==='starter-visit'){
+    ui.bookOpen=false;ui.tour=b.dataset.step;
+    practiceStep(-1);
+    return;
+  }
+  if(action==='practice-back')return practiceStep(ui.lesson-1);
+  if(action==='practice-next')return practiceNext();
   if(action==='starter-read'){
     const step=ui.tour;
-    return act(async()=>{
-      await api('/starter/'+step,'PUT',{});
-      ui.tour=null;ui.bookOpen=true;
-    });
+    if(!step||ui.lesson!==exercises[step].length)return;
+    const member=ui.member,room=ui.state.room_id;
+    if(!ui.state.identity.starter.includes(step)){
+      b.disabled=true;
+      try{
+        const result=await api('/starter/'+step,'PUT',{});
+        guideGeneration++;
+        if(ui.member!==member||ui.state.room_id!==room)return;
+        // Keep the room revision untouched so polling still sees concurrent changes.
+        if(result.starter&&ui.state.identity.starter.every(s=>result.starter.includes(s))){
+          Object.assign(ui.state.identity,{starter:result.starter,growth:result.growth});
+        }else await refresh();
+      }catch(error){toast(error.message);return;}
+      finally{b.disabled=false;}
+    }
+    if(ui.tour===step&&ui.page===step){
+      ui.tour=null;ui.preview='';ui.bookOpen=true;
+      render();
+    }
+    return;
   }
   if(action==='meet-frog'){
     ui.firstMeet=true;
@@ -493,6 +647,10 @@ document.addEventListener('click',async event=>{
       window.scrollTo({top:0,behavior:'instant'});
       mode.visit_frog(text,ok=>{if(ok)ui.homeDraft='';else if(ui.page==='room')go('private')});
     });
+  }
+  if(action==='nav'&&ui.tour===b.dataset.page&&ui.lesson===-1){
+    ui.settingsSection='personal';ui.page=ui.tour;ui.lesson=0;ui.justVisited=true;
+    render();return;
   }
   if(action==='nav'){
     if(b.dataset.page==='settings')ui.settingsSection='personal';
@@ -553,7 +711,7 @@ document.addEventListener('change',async event=>{
   if(el.id==='private-style')ui.privateStyle=el.value;
 });
 document.addEventListener('keydown',event=>{
-  if(event.key==='Escape')closeSignalMenus();
+  if(event.key==='Escape'){closeSignalMenus();document.querySelector('.manual-close,.gift-skip,.guide-note [data-action=starter-close]')?.click();}
   const trigger=event.target.closest?.('.signal-trigger');if(!trigger)return;
   const menu=trigger.parentElement.querySelector('.signal-menu');if(!menu)return;
   const items=[...menu.querySelectorAll('[role="option"]')];if(!items.length)return;
@@ -597,7 +755,7 @@ document.addEventListener('submit',async event=>{
 });
 
 async function poll(){
-  if(pollInFlight||ui.busy)return;
+  if(ui.localLocked||pollInFlight||ui.busy)return;
   pollInFlight=true;
   try{await refresh(false);}
   catch{

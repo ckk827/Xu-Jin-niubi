@@ -10,6 +10,8 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 import storage as db
+import local_login
+from starlette.concurrency import run_in_threadpool
 from members import require_member
 
 router = APIRouter(prefix="/api/access", tags=["成员设备授权"])
@@ -61,6 +63,9 @@ async def protect(request, call_next):
         return JSONResponse({"detail":"请使用宿主本机身份管理设备"},status_code=403)
     request.state.seat = False
     if request.state.local_demo:
+        if path.rstrip("/") != "/api/local-account/login" and not await run_in_threadpool(local_login.authorize, request):
+            return JSONResponse({"detail":"请登录本机账户","local_login":True}, status_code=401,
+                                headers={"Cache-Control":"no-store"})
         if user_edition:
             request.scope["headers"] = [(k,v) for k,v in request.scope["headers"] if k.lower()!=b"x-member-id"] + [(b"x-member-id",b"m1")]
         request.state.member_id = "m1" if user_edition else request.headers.get("x-member-id","m1")
