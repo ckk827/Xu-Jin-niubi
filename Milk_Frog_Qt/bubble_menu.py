@@ -73,7 +73,7 @@ class BubbleMenu(QDialog):
         self.items = []
         self.result_action = None
         self.page = ''
-        self.show_page('play' if pet.resume_play_menu else 'main')
+        self.show_page('play' if pet.resume_play_menu and pet.action!='bounce' else 'main')
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -93,7 +93,7 @@ class BubbleMenu(QDialog):
         self.update_level()
 
     def update_level(self):
-        growth = getattr(self.pet, 'growth', None)
+        growth = self.pet.frog_growth
         if not self.show_level or not growth or not self.isVisible():
             self.level.hide()
             return
@@ -159,6 +159,11 @@ class BubbleMenu(QDialog):
                 self.add('打开宿伴','home',host.open_window)
                 self.add('寝室事务','list','dorm')
             self.add('陪我玩','play','play',primary=not host)
+            if pet.action=='bounce':
+                self.add('停止弹跳','play',lambda:pet.act('idle'))
+            elif pet.can_bounce:
+                self.add('弹跳模式','play',lambda:pet.act('bounce'))
+                self.items[-1].setEnabled(not pet.quiet)
             self.add('奶蛙偏好','prefs','prefs')
             if host:
                 self.add('隐藏奶蛙','hide',host.hide_pet)

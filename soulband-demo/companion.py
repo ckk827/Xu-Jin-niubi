@@ -6,7 +6,7 @@ import os
 import sys
 import json
 from pathlib import Path
-from PySide6.QtCore import QObject, QEvent, Qt, QTimer, QSize
+from PySide6.QtCore import QObject, QEvent, Qt, QTimer, QSize, QRect
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QPushButton
 
@@ -127,7 +127,12 @@ class Companion(QObject):
                 self.detach_room()
                 return
             chat = self.chat
-            chat.setGeometry(*(round(v * view.zoomFactor()) for v in json.loads(bounds)))
+            x, y, w, h = (round(v * view.zoomFactor()) for v in json.loads(bounds))
+            if w <= 0 or h <= 0:
+                return
+            rect = QRect(x, y, w, h)
+            if chat.geometry() != rect:
+                chat.setGeometry(rect)
             if not chat.isVisible() and view.isVisible():
                 chat.show()
                 chat.raise_()

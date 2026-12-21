@@ -1,9 +1,11 @@
 import sys
 import unittest
 import uuid
+import tempfile
 from pathlib import Path
+from queue import SimpleQueue
 import asyncio
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi.testclient import TestClient
@@ -15,7 +17,7 @@ import frog_tools as ft
 class FrogBusiness(unittest.TestCase):
     def setUp(self):
         self.addCleanup(setattr, db, "DB_PATH", db.DB_PATH)
-        db.DB_PATH = Path(__file__).parent / ".data" / uuid.uuid4().hex / "test.sqlite3"
+        db.DB_PATH = Path(tempfile.gettempdir()) / "frog-business" / uuid.uuid4().hex / "test.sqlite3"
         db.mutate(lambda s:s.update(mode="demo"))
         self.host = TestClient(app.app, headers={"X-Frog-Room":"initial"})
         self.path = "/api/frog-memory/business/"
@@ -32,6 +34,211 @@ class FrogBusiness(unittest.TestCase):
         body = dict(tool=payload.pop("tool"), stamp=payload.pop("stamp"), fields=payload)
         r = self.host.post(self.path+"confirm", json=body)
         self.assertEqual(r.status_code, status, r.text)
+
+    def api(self, method, path):
+        response = self.host.request(method, path)
+        response.raise_for_status()
+        return response.json()
+
+    def preview(self, message, history=None):
+        before = db.read()
+        plan = asyncio.run(ft.plan({}, history or [], message))
+        room = (ft.proposal_room(self.api) if plan.tool == "covenant"
+                else self.api("GET", self.path + plan.tool))
+        reply, form = ft.resolve(plan, message, room)
+        after = db.read()
+        for key in ("demands", "proposals", "active_id"):
+            self.assertEqual(before[key], after[key])
+        return reply, form
+
+    def test_chat_public_to_reapproval(self):
+        private = "我怕室友知道是我抱怨的"
+        history = [dict(user=private, tool="chat")]
+        original = db.read()["demands"]
+        reply, form = self.preview("帮我提个寝室诉求", history)
+        self.assertIsNone(form)
+        self.assertNotIn(private, reply)
+        body = "晚上请戴耳机"
+        reply, form = self.preview("公开提个建议：" + body, history)
+        self.assertIn("全体室友可见", reply)
+        self.assertIn(body, reply)
+        self.assertNotIn(private, reply)
+        self.assertEqual(form["text"], body)
+        self.confirm(form)
+        demands = db.read()["demands"]
+        self.assertEqual(demands[:-1], original)
+        self.assertEqual(demands[-1]["text"], body)
+        self.assertEqual(demands[-1]["member_id"], "m1")
+        self.assertNotIn(private, str(demands))
+
+        _, form = self.preview("生成公约草案")
+        self.assertEqual(form["tool"], "generate")
+        proposal = ft.confirm_proposal(self.api, form)
+        self.assertEqual(proposal["approvals"], [])
+        _, stale = self.preview("确认当前待审公约草案")
+        for version in (1, 2):
+            previous = db.read()["active_id"]
+            for i in range(1, 5):
+                self.host.headers["X-Member-Id"] = f"m{i}"
+                reply, form = self.preview("同意当前待审公约草案")
+                self.assertIn(proposal["clauses"][0]["text"], reply)
+                self.assertEqual(form["proposal_id"], proposal["id"])
+                if version == 2:
+                    self.assertIn("旧确认已作废", reply)
+                    self.assertIn("各成员重新确认", reply)
+                saved = ft.confirm_proposal(self.api, form)
+                self.assertEqual(saved["approvals"], [f"m{k}" for k in range(1, i+1)])
+                self.assertEqual(db.read()["active_id"], proposal["id"] if i == 4 else previous)
+                self.assertIsNone(self.preview("确认当前待审公约草案")[1])
+            self.assertEqual(saved["status"], "active")
+            if version == 1:
+                self.host.headers["X-Member-Id"] = "m1"
+                proposal["clauses"][0]["text"] = "夜间请使用耳机，不外放。"
+                revised = self.host.post(f"/api/proposals/{proposal['id']}/revise",
+                                         json=dict(title="修订版", clauses=proposal["clauses"]))
+                revised.raise_for_status()
+                proposal = revised.json()
+                self.assertEqual(proposal["approvals"], [])
+                self.assertIn("0/4", self.query("covenant", "草案确认进度")[0])
+                with self.assertRaises(ValueError):
+                    ft.confirm_proposal(self.api, stale)
+                self.assertEqual(db.read()["proposals"][-1]["approvals"], [])
+
+    def desktop_fetch(self, method, suffix, body=None):
+        response = self.host.request(method, "/api/frog-memory" + suffix, json=body)
+        response.raise_for_status()
+        return response.json()
+
+    def test_desktop_public_confirmation(self):
+        import frog_chat
+
+        fetch = self.desktop_fetch
+        queue = SimpleQueue()
+        original = db.read()["demands"]
+        message = "公开提个建议：晚上关门请轻一点"
+        for cancel in (True, False):
+            frog_chat.request(queue, {}, [dict(user="私聊内容", tool="chat")], message, fetch)
+            result = queue.get_nowait()
+            self.assertIn("全体室友可见", result[0])
+            form = result[5]
+            self.assertEqual(db.read()["demands"], original)
+            if cancel:
+                frog_chat.request(queue, {}, [], "取消", fetch, form)
+                self.assertIn("已取消", queue.get_nowait()[0])
+                self.assertEqual(db.read()["demands"], original)
+            else:
+                frog_chat.commit(queue, fetch, form)
+                self.assertIn("已提交公开诉求", queue.get_nowait()[0])
+                self.assertEqual(db.read()["demands"][-1]["text"], "晚上关门请轻一点")
+
+    def test_desktop_proposal_confirmation(self):
+        import frog_chat
+        queue = SimpleQueue()
+
+        def submit(message, tool):
+            before = db.read()["proposals"]
+            frog_chat.request(queue, {}, [], message, self.desktop_fetch)
+            result = queue.get_nowait()
+            form = result[5]
+            self.assertEqual(form["tool"], tool)
+            self.assertEqual(db.read()["proposals"], before)
+            if tool == "approve":
+                self.assertIn(before[-1]["clauses"][0]["text"], result[0])
+                self.assertEqual(form["proposal_id"], before[-1]["id"])
+            queue.put(result)
+            chat = Mock(queue=queue, history=[], fetch=self.desktop_fetch)
+            chat.pending.text.return_value = message
+            chat.clear_form.side_effect = lambda: frog_chat.Chat.clear_form(chat)
+            frog_chat.Chat.receive(chat)
+            label = "确认生成公约草案" if tool == "generate" else "确认同意草案"
+            chat.confirm.setText.assert_called_once_with(label)
+            chat.confirm.show.assert_called_once()
+            with patch.object(frog_chat, "Thread") as worker:
+                frog_chat.Chat.submit_form(chat)
+                worker.return_value.start.assert_called_once()
+                job = worker.call_args.kwargs
+                job["target"](*job["args"])
+            self.assertIsNone(chat.form)
+            reply, reaction = chat.queue.get_nowait()
+            self.assertEqual(reaction, "nod", reply)
+            return reply
+
+        self.assertIn("草案 v1", submit("生成公约草案", "generate"))
+        self.assertIn("1/4", submit("确认当前待审公约草案", "approve"))
+        self.assertIn("草案 v2", submit("重新生成公约草案", "generate"))
+        self.assertEqual(db.read()["proposals"][-1]["approvals"], [])
+        for i in range(1, 5):
+            self.host.headers["X-Member-Id"] = f"m{i}"
+            reply = submit("同意当前待审公约草案", "approve")
+            self.assertIn(f"{i}/4", reply)
+            self.assertEqual("已生效" in reply, i == 4)
+            state = db.read()
+            self.assertEqual(state["proposals"][-1]["approvals"], [f"m{k}" for k in range(1, i+1)])
+        self.assertEqual(state["active_id"], state["proposals"][-1]["id"])
+
+    def test_proposal_conflicts(self):
+        import frog_chat
+        _, generate = self.preview("生成公约草案")
+        self.confirm(self.preview("公开提个建议：请轻声关门")[1])
+        self.confirm(generate, 409)
+        self.assertFalse(db.read()["proposals"])
+        self.confirm(self.preview("生成公约草案")[1])
+        _, form = self.preview("同意当前待审公约草案")
+        self.confirm(dict(form, proposal_id="wrong"), 409)
+        self.confirm(dict(form, member_id="m2"), 422)
+        self.host.headers["X-Member-Id"] = "m2"
+        self.confirm(form, 409)
+        self.host.headers["X-Member-Id"] = "m1"
+        self.confirm(self.preview("重新生成公约草案")[1])
+        self.confirm(form, 409)
+        queue = SimpleQueue()
+        frog_chat.commit(queue, self.desktop_fetch, form)
+        self.assertIn("预览已失效", queue.get_nowait()[0])
+        self.assertTrue(all(not p["approvals"] for p in db.read()["proposals"]))
+
+    def test_approval_rechecks_public_demands_after_record_request(self):
+        proposal = self.api("POST", "/api/proposals/generate")
+        for i in range(1, 4):
+            self.host.headers["X-Member-Id"] = f"m{i}"
+            self.api("POST", f"/api/proposals/{proposal['id']}/approve")
+        self.host.headers["X-Member-Id"] = "m4"
+        _, form = self.preview("同意当前待审公约草案")
+        record = app.engine.record_request
+
+        async def changed(snapshot, reviewed):
+            result = await record(snapshot, reviewed)
+            db.mutate(lambda state: state["demands"][0].update(text="诉求已更新"))
+            return result
+
+        with patch("engine.record_request", side_effect=changed) as call:
+            self.confirm(form, 409)
+            call.assert_awaited_once()
+        self.assertEqual(db.read()["proposals"][-1]["approvals"], ["m1", "m2", "m3"])
+
+    def test_validation_detail_is_redacted(self):
+        secret = "private-value-93827"
+        for path, body in [
+            (self.path+"confirm", dict(tool=secret, fields=dict(token=secret, password=secret))),
+            ("/api/demands", dict(text=dict(pair_code=secret))),
+            ("/api/settings/test", dict(mode="external", model="https://"+secret, api_key=secret)),
+        ]:
+            response = self.host.post(path, json=body)
+            self.assertEqual(response.status_code, 422)
+            self.assertIsInstance(response.json()["detail"], str)
+            for value in (secret, "input", "password", "token", "pair_code"):
+                self.assertNotIn(value, response.text)
+
+    def test_public_request_boundaries(self):
+        fake = ft.Plan(tool="demand", day="不限", mine=False, pending=False, person="", subject="")
+        with patch("engine.ollama", return_value=fake):
+            for text in ("不要提交诉求：我想安静", "私聊原话，别公开我的诉求", "我不同意公约草案"):
+                self.assertIsNone(asyncio.run(ft.plan({}, [], text)))
+                self.assertIsNone(self.query("demand", text)[1])
+        _, form = self.preview("帮我提个寝室诉求：夜间轻声")
+        self.assertEqual(form["text"], "夜间轻声")
+        db.mutate(lambda s: s.update(demands=[]))
+        self.assertIsNone(self.preview("生成公约草案")[1])
+        self.assertIsNone(self.preview("确认当前待审公约草案")[1])
 
     def test_records(self):
         self.assertIn("小林", self.query("tasks","今天轮到谁扫地？")[0])
@@ -78,6 +285,12 @@ class FrogBusiness(unittest.TestCase):
         self.assertEqual(data["owner"],"m2")
         r = peer.post(self.path+"confirm",json=dict(tool="complete",stamp=data["stamp"],fields={"task_id":"t1"}))
         self.assertEqual(r.status_code,403)
+        proposal = self.api("POST", "/api/proposals/generate")
+        room = peer.get(self.path+"covenant").json()
+        r = peer.post(self.path+"confirm", json=dict(tool="approve", stamp=room["stamp"],
+                                                    fields={"proposal_id": proposal["id"]}))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(db.read()["proposals"][-1]["approvals"], ["m2"])
 
     def test_follow_up_and_ambiguity(self):
         history = [dict(user="今天谁扫地", tool="tasks", subject="扫地")]

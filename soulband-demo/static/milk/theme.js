@@ -31,11 +31,13 @@ window.milkTheme = (() => {
       const state=ui.state.analysis?.states.find(s=>s.member_id===m.id);
       const manual=m.manual?.expires>Date.now()/1000?m.manual:null;
       const labels={active:'有活动',resting:'可能休息',unknown:'状态未知'};
-      return `<div class="home-person">${avatar(m)}<div><b>${esc(m.name)}</b><small>${esc(manual?.activity||labels[manual?.status||state?.status]||'等待判断')}</small></div></div>`;
+      return `<div class="home-person">${avatar(m)}<div><b>${esc(m.name)}${titleBadge(m)}</b><small>${esc(manual?.activity||labels[manual?.status||state?.status]||'等待判断')}</small></div></div>`;
     }).join('');
     const agreement=`<div class="home-line">${art(quiet?'quiet':'agreement')}<div><b>${quiet?'安静时间 · '+esc(quiet.start)+' — '+esc(quiet.end):esc(proposal?.title||'一起定下寝室公约')}</b><small>${proposal?proposal.approvals.length+' / '+members.length+' 已确认':'从大家的诉求开始'}</small></div>${button(review?'去确认':proposal?'查看':'去共建','to-agreement','small')}</div>`;
     const ledger=bill?`<div class="home-line">${art('expenses')}<div><b>${esc(bill.title)}　¥${(bill.total_cents/100).toFixed(2)}</b><small>${bill.shares.length} 人分摊${share?' · 我的份额 ¥'+(share.cents/100).toFixed(2):''}</small></div>${link('明细','home-bill')}</div>`:'<p class="fineprint">暂无待结清账单</p>';
-    return `<div class="home-head"><h1>我们的寝室</h1><small>周${'日一二三四五六'[date.getDay()]}　·　${date.getMonth()+1} 月 ${date.getDate()} 日</small></div>
+    const roomName=ui.state.room_name||'我们的寝室';
+    const canRenameRoom=ui.state.identity?.local_demo&&ui.member==='m1';
+    return `<div class="home-head"><div class="room-heading"><h1>${esc(roomName)}</h1>${canRenameRoom?`<button type="button" class="room-rename-btn" data-action="room-rename" aria-label="修改寝室名称" title="修改寝室名称">${icon('edit',13)}<span>改名</span></button>`:''}</div><small>周${'日一二三四五六'[date.getDay()]}　·　${date.getMonth()+1} 月 ${date.getDate()} 日</small></div>
       <section class="room-banner"><svg viewBox="0 0 620 220" aria-hidden="true"><circle cx="408" cy="134" r="108" fill="#427b60"/><circle cx="408" cy="134" r="91" fill="#649875"/><path fill="#37745d" d="M0 220Q120 112 278 161T620 91V220"/><path fill="#609175" d="M141 220Q234 151 364 188T620 145V220"/><path fill="#83aa77" d="M213 220Q362 174 620 212V220"/><g fill="#ffe590"><path id="star" d="M0 -10Q1 0 9 0Q1 1 0 10Q-1 1 -9 0Q-1 -1 0 -10" transform="translate(277 65)"/><use href="#star" x="261" y="18"/><use href="#star" x="-45" y="56"/><circle cx="566" cy="36" r="3"/><circle cx="309" cy="107" r="3"/></g><g fill="#bdd3ab"><path d="M557 220q-44-45-22-45t22 45q3-69 28-62t-28 62"/><path d="M244 220q-49-31-31-36t31 36q3-54 18-43t-18 43"/></g></svg><img class="frog" alt="奶蛙" src="/static/milk/frog.png">
         <h2>${greeting}，${esc(me().name)}。</h2>
         <p>${hint}${review?'有一份草案等你看。':''}</p>
@@ -61,7 +63,7 @@ function account(current,unread){
   const simulated=state.clock.mode!=='real';
   return `<div class="top-actions">
     ${state.identity?.edition==='developer'?'<small>开发者版</small>':''}
-    ${state.mode==='demo'?modeTag():!simulated?'<small>我们的寝室</small>':''}
+    ${state.mode==='demo'?modeTag():!simulated?'<small>'+esc(state.room_name||'我们的寝室')+'</small>':''}
     ${simulated?`<button class="clock-alert" data-action="settings-section" data-section="advanced">模拟时间<span> · ${esc(state.clock.date)}</span> ${esc(state.clock.time)}</button>`:''}
     <button class="inbox-button" data-action="inbox" aria-label="我的提醒" title="我的提醒">${icon('bell',20)}${unread?`<span class="count">${unread}</span>`:''}</button>
     <button class="identity" data-action="settings-section" data-section="personal" title="个人设置">${avatar(current)}<b>${esc(current.name)}</b>${state.identity?.seat?' · 演示座位':''}</button>
@@ -79,8 +81,7 @@ function welcome(){
         <div class="hello-text">
           <small>宿伴　/　Soulband</small>
           <h1>${register?'我该怎么称呼你？':'你好呀，我是奶蛙！'}</h1>
-          ${register?`<p>选个头像，告诉我你的昵称。资料保存在这台电脑上，寝室里的伙伴能看到你的昵称和头像。</p>
-            ${nicknameForm(true)}`:`<p>很高兴成为你们寝室的第五人。以后谁值日、公共账怎么分，都可以来问我。</p>
+          ${register?nicknameForm(true):`<p>很高兴成为你们寝室的第五人。以后谁值日、公共账怎么分，都可以来问我。</p>
             ${button('认识一下吧','meet-frog')}`}
           ${ui.error?`<p role="alert">${esc(ui.error)}</p>`:''}
         </div>
@@ -122,7 +123,7 @@ function reviewPanel(p, canSwitch){
   const members=ui.state.members;
   const rows=members.map(m=>{
     const done=p.approvals.includes(m.id);
-    return `<div class="review-member ${done?'confirmed':''}">${avatar(m)}<span>${esc(m.name)}${ui.member===m.id?'（我）':''}</span><small>${icon(done?'check':'clock',14)}${done?'已确认':'待确认'}</small></div>`;
+    return `<div class="review-member ${done?'confirmed':''}">${avatar(m)}<span>${esc(m.name)}${ui.member===m.id?'（我）':''}${titleBadge(m)}</span><small>${icon(done?'check':'clock',14)}${done?'已确认':'待确认'}</small></div>`;
   }).join('');
   return `<section class="milk-review"><div class="review-heading"><b>成员确认</b><strong>${p.approvals.length} / ${members.length}</strong></div>
     <div class="approval-list">${rows}</div>
@@ -143,9 +144,442 @@ function memberSettings(s){
   if(!s.identity?.local_demo)return '';
   const limit=s.room_limits.max;
   const reason=s.members.length>=limit?'寝室人数已达上限。':s.active_id?'添加成员前，请先在「寝室公约 → 调整与协商」中由全员同意撤销公约。':'';
-  return `<section class="panel"><div class="panel-title">寝室成员<span class="tag">${s.members.length} / ${limit} 人</span></div>
-    <div class="resident-list">${s.members.map(m=>`<span>${avatar(m)}${esc(m.name)}${m.id===ui.member?'（我）':''}${button('管理设备','member-devices','small secondary','',`data-member="${m.id}"`)}</span>`).join('')}</div>
-    ${reason?`<p class="fineprint">${reason}</p>`:`${s.proposals.some(p=>p.status==='draft')?'<p class="fineprint">添加成员会归档当前草案，之后需重新生成。</p>':''}${memberForm()}`}</section>`;
+  const cards=s.members.map(m=>`<article class="resident-card">
+    <div class="resident-person">${avatar(m)}<div class="resident-meta">
+      <div class="resident-name"><strong>${esc(m.name)}</strong>${titleBadge(m)}${m.id===ui.member?'<span class="resident-me">我</span>':''}</div>
+    </div></div>
+    ${button('管理设备','member-devices','small secondary resident-devices','',`data-member="${esc(m.id)}"`)}
+  </article>`).join('');
+  return `<section class="panel member-panel"><div class="panel-title">寝室成员<span class="tag">${s.members.length} / ${limit} 人</span></div>
+    <div class="resident-list">${cards}</div>
+    ${reason?`<p class="resident-reason fineprint">${reason}</p>`:`<div class="resident-add">${s.proposals.some(p=>p.status==='draft')?'<p class="fineprint">添加成员会归档当前草案，之后需重新生成。</p>':''}${memberForm()}</div>`}</section>`;
+}
+
+function achievementIcon(key,size=32){
+  const known=['warm_home','not_alone','milk_frog','milk_egg','milk_dog','milk_capy','soy_milk','master_of_milk'];
+  const value=String(key??'');
+  const file=known.includes(value)?value:'warm_home';
+  return `<img class="achievement-icon-img" src="/static/milk/achievements/${esc(file)}.svg" width="${size}" height="${size}" alt="">`;
+}
+
+let achievementAudioCtx=null;
+function playAchievementFanfare(){
+  try{
+    if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    const Ctx=window.AudioContext||window.webkitAudioContext;
+    if(!Ctx)return;
+    if(!achievementAudioCtx)achievementAudioCtx=new Ctx();
+    if(achievementAudioCtx.state==='suspended')achievementAudioCtx.resume().catch(()=>{});
+    const ctx=achievementAudioCtx,now=ctx.currentTime+0.03;
+    // Zelda-inspired ascending chromatic buildup + bright major resolution chime.
+    const lead=[
+      {f:392.00,t:0.00,d:0.14,v:0.16}, // G4
+      {f:415.30,t:0.13,d:0.14,v:0.17}, // G#4
+      {f:440.00,t:0.26,d:0.14,v:0.18}, // A4
+      {f:466.16,t:0.39,d:0.15,v:0.19}, // A#4
+      {f:523.25,t:0.54,d:0.78,v:0.22}, // C5 (resolve)
+      {f:659.25,t:0.56,d:0.74,v:0.16}, // E5
+      {f:783.99,t:0.58,d:0.72,v:0.14}, // G5
+      {f:1046.5,t:0.61,d:0.82,v:0.10}  // C6 shimmer
+    ];
+    for(const n of lead){
+      const osc=ctx.createOscillator(),over=ctx.createOscillator(),gain=ctx.createGain();
+      osc.type='triangle';over.type='sine';
+      osc.frequency.setValueAtTime(n.f,now+n.t);
+      over.frequency.setValueAtTime(n.f*2,now+n.t);
+      const overGain=ctx.createGain();
+      overGain.gain.setValueAtTime(0.22,now+n.t);
+      gain.gain.setValueAtTime(0.0001,now+n.t);
+      gain.gain.exponentialRampToValueAtTime(n.v,now+n.t+0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001,now+n.t+n.d);
+      osc.connect(gain);over.connect(overGain);overGain.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now+n.t);over.start(now+n.t);
+      osc.stop(now+n.t+n.d+0.04);over.stop(now+n.t+n.d+0.04);
+    }
+  }catch{}
+}
+
+const achievementQueue=[];
+let achievementShowing=false;
+let knownUnlockedKeys=null;
+function showNextAchievementBanner(){
+  if(achievementShowing||!achievementQueue.length)return;
+  achievementShowing=true;
+  const item=achievementQueue.shift();
+  let banner=document.getElementById('achievement-unlock-banner');
+  if(!banner){
+    banner=document.createElement('div');
+    banner.id='achievement-unlock-banner';
+    banner.className='achievement-banner';
+    banner.setAttribute('role','status');
+    banner.setAttribute('aria-live','polite');
+    document.body.appendChild(banner);
+  }
+  banner.innerHTML=`<div class="achievement-banner-frame">
+    <div class="achievement-banner-medal">${achievementIcon(item.key,38)}</div>
+    <div class="achievement-banner-text">
+      <span class="achievement-banner-kicker">ACHIEVEMENT UNLOCKED · 获得成就</span>
+      <strong class="achievement-banner-title">${esc(item.title)}</strong>
+      ${item.desc?`<small class="achievement-banner-desc">${esc(item.desc)}</small>`:''}
+    </div>
+  </div>`;
+  banner.classList.remove('show');
+  void banner.offsetWidth;
+  banner.classList.add('show');
+  playAchievementFanfare();
+  setTimeout(()=>{
+    banner.classList.remove('show');
+    setTimeout(()=>{
+      achievementShowing=false;
+      showNextAchievementBanner();
+    },420);
+  },4600);
+}
+
+function checkAchievements(identity,allowNotify){
+  const items=Array.isArray(identity?.achievement_items)?identity.achievement_items:null;
+  if(!items)return;
+  const unlocked=items.filter(item=>item.unlocked);
+  const currentKeys=new Set(unlocked.map(item=>item.key));
+  const storageKey=`soulband-seen-achievements:${identity?.edition||'default'}:${identity?.member_id||'m1'}`;
+  if(knownUnlockedKeys===null){
+    let saved=[];
+    try{saved=JSON.parse(localStorage.getItem(storageKey)||'[]');}catch{saved=[];}
+    knownUnlockedKeys=new Set([...saved,...currentKeys]);
+    try{localStorage.setItem(storageKey,JSON.stringify([...knownUnlockedKeys]));}catch{}
+    return;
+  }
+  const fresh=unlocked.filter(item=>!knownUnlockedKeys.has(item.key));
+  for(const item of fresh)knownUnlockedKeys.add(item.key);
+  if(fresh.length){
+    try{localStorage.setItem(storageKey,JSON.stringify([...knownUnlockedKeys]));}catch{}
+    if(allowNotify){
+      achievementQueue.push(...fresh);
+      showNextAchievementBanner();
+    }
+  }
+}
+
+function achievementPanel(identity){
+  const items=Array.isArray(identity?.achievement_items)?identity.achievement_items:null;
+  if(!items){
+    return identity?.achievements?.includes('warm_home')?`<div class="home-award">${icon('home',18)}<strong>温暖的家</strong><small>已注册账户并创建寝室</small></div>`:'';
+  }
+  if(!items.length)return '';
+  const equippedKey=identity?.equipped_title?.key||null;
+  const unlockedCount=items.filter(item=>item.unlocked).length;
+  return `<div class="achievement-panel" aria-label="成就与称号">
+    <div class="achievement-head">
+      <div class="achievement-head-title"><strong>成就与称号</strong><span class="achievement-count">${unlockedCount} / ${items.length}</span></div>
+    </div>
+    <div class="achievement-list">${items.map(item=>{
+      const unlocked=Boolean(item.unlocked);
+      const equipped=unlocked&&Boolean(item.equipped||equippedKey===item.key);
+      const classes=['achievement-card',unlocked?'unlocked':'locked',equipped?'equipped':'',item.key==='warm_home'?'home-award':''].filter(Boolean).join(' ');
+      return `<div class="${classes}" data-achievement-key="${esc(item.key)}">
+        <div class="achievement-card-top">
+          <div class="achievement-medal" aria-hidden="true">${achievementIcon(item.key,32)}</div>
+          <div class="achievement-info">
+            <strong>${esc(item.title)}</strong>
+            <small>${esc(item.desc)}</small>
+          </div>
+        </div>
+        <div class="achievement-card-foot">
+          <span class="achievement-state ${equipped?'is-equipped':unlocked?'is-unlocked':'is-locked'}">${equipped?'✦ 佩戴中':unlocked?'已解锁':'未解锁'}</span>
+          ${unlocked?button(equipped?'已装备 / 卸下':'装备称号','equip-title',equipped?'small secondary':'small','',`data-key="${esc(item.key)}"`):'<span class="achievement-lock">待解锁</span>'}
+        </div>
+      </div>`;
+    }).join('')}</div>
+  </div>`;
+}
+
+function partnerProgress(character){
+  const xp=Number(character?.xp)||0;
+  const level=Number(character?.level)||0;
+  const maxLevel=Number(character?.max_level)||0;
+  const next=character?.next_level;
+  const maxed=(maxLevel>0&&level>=maxLevel)||next===null||next===undefined;
+  if(maxed)return {maxed:true,value:1,max:1,label:'已满级',detail:`累计 ${xp} 经验`};
+  const nextValue=Math.max(1,Number(next)||1);
+  const start=Number.isFinite(Number(character?.level_start))?Number(character.level_start):0;
+  const max=Math.max(1,nextValue-start);
+  const value=Math.max(0,Math.min(max,xp-start));
+  return {maxed:false,value,max,label:`再得 ${Math.max(0,nextValue-xp)} 经验升级`,detail:`累计 ${xp} 经验`};
+}
+
+function partnerCard(c,frogMaxed,activeKey){
+  const key=String(c?.key||'');
+  const name=String(c?.name||key||'伙伴');
+  const unlocked=Boolean(c?.unlocked);
+  const active=unlocked&&(Boolean(c?.active)||key===activeKey);
+  const level=Number(c?.level)||0;
+  const progress=partnerProgress(c);
+  const classes=['partner-card',unlocked?'unlocked':'locked',active?'active':''].filter(Boolean).join(' ');
+  let action='';
+  if(unlocked){
+    action=active?'':button('切换出战','character-select','small','',`data-key="${esc(key)}"`);
+  }else if(frogMaxed){
+    action=button('解锁伙伴','character-unlock','small','',`data-key="${esc(key)}"`);
+  }else{
+    action='<span class="partner-lock">奶蛙满级后开放</span>';
+  }
+  return `<article class="${classes}" data-character-key="${esc(key)}">
+    <div class="partner-top">
+      <div class="partner-medal" aria-hidden="true">${achievementIcon(key,36)}</div>
+      <div class="partner-info">
+        <div class="partner-name-row"><strong>${esc(name)}</strong>${active?'<span class="partner-active-badge">✦ 出战中</span>':''}</div>
+        <small class="partner-tag">${esc(c?.persona_tag||'奶家伙伴')}</small>
+      </div>
+    </div>
+    <div class="partner-growth">
+      <div class="partner-growth-head"><span class="partner-level">Lv.${level}</span><small>${progress.detail}</small></div>
+      <progress class="partner-xp" aria-label="${esc(name)}经验进度" value="${progress.value}" max="${progress.max}"></progress>
+      <small class="partner-xp-note">${progress.label}</small>
+    </div>
+    <div class="partner-foot">
+      <span class="partner-state ${active?'is-active':unlocked?'is-unlocked':'is-locked'}">${active?'出战中':unlocked?'已解锁':'未解锁'}</span>
+      ${action}
+    </div>
+  </article>`;
+}
+
+function partnerChallengeCard(c,challenge){
+  const key=String(c?.key||'soy_milk');
+  const name=String(c?.name||'豆奶');
+  const cleared=Boolean(challenge?.cleared);
+  const opponents=Array.isArray(challenge?.opponents)&&challenge.opponents.length
+    ?challenge.opponents.slice(0,3):['GPT 龙娘','Claude','DeepSeek'];
+  return `<article class="partner-challenge" data-character-key="${esc(key)}">
+    <div class="partner-challenge-medal" aria-hidden="true">${achievementIcon(key,40)}<span class="partner-challenge-lock">${icon('lock',11)}</span></div>
+    <div class="partner-challenge-text">
+      <span class="partner-challenge-kicker">隐藏伙伴${cleared?' · 已通关':''}</span>
+      <strong>${esc(name)}</strong>
+      <p>${esc(c?.persona_tag||'酷酷的小豆奶，等你赢回来。')}</p>
+      <small>${cleared?'三回合全胜的记录已经到手。':`依次迎战 ${opponents.map(esc).join(' · ')}，三关全胜即可解锁。`}</small>
+    </div>
+    <div class="partner-challenge-action">
+      ${button(`${cleared?'再战隐藏挑战':'挑战隐藏伙伴'} · ${name}`,'boss-challenge','boss-challenge-btn','spark',`data-key="${esc(key)}"`)}
+    </div>
+  </article>`;
+}
+
+function characterPanel(identity){
+  const growth=identity?.growth;
+  const characters=Array.isArray(growth?.characters)?growth.characters.filter(c=>c&&c.key):null;
+  if(!characters||!characters.length)return '';
+  const challenge=growth?.boss_challenge||null;
+  const activeKey=growth?.active_character||characters.find(c=>c?.active)?.key||'milk_frog';
+  const frog=characters.find(c=>c.key==='milk_frog');
+  const frogMaxed=frog
+    ?Number(frog.max_level)>0&&Number(frog.level)>=Number(frog.max_level)
+    :Number(growth?.max_level)>0&&Number(growth?.level)>=Number(growth?.max_level);
+  const unlockedCount=characters.filter(c=>c.unlocked).length;
+  const cards=characters.filter(c=>!c.hidden).map(c=>partnerCard(c,frogMaxed,activeKey)).join('');
+  const hiddenCards=characters.filter(c=>c.hidden).map(c=>{
+    if(c.unlocked)return partnerCard(c,frogMaxed,activeKey);
+    if(challenge?.available)return partnerChallengeCard(c,challenge);
+    return '';
+  }).join('');
+  if(!cards&&!hiddenCards)return '';
+  return `<section class="partner-panel" aria-label="奶家伙伴">
+    <div class="partner-head">
+      <div class="partner-head-title"><strong>奶家伙伴</strong><span class="partner-count">已解锁 ${unlockedCount} / ${characters.length}</span></div>
+    </div>
+    <div class="partner-list">${cards}${hiddenCards}</div>
+  </section>`;
+}
+
+const BOSS_ROUNDS=[
+  {opponent:'GPT 龙娘',hp:72,attacks:[16,20],attackNames:['龙息喷吐','尾翼横扫'],moves:[
+    {name:'奶泡连环弹',desc:'正面硬刚，打乱龙娘的节奏。',damage:24},
+    {name:'豆香护盾',desc:'稳住防守，边挡边说理。',damage:16,shield:12},
+    {name:'回甘小憩',desc:'偷偷喝口豆奶，再回一句。',damage:12,heal:10}
+  ]},
+  {opponent:'Claude',hp:84,attacks:[18,22],attackNames:['长文说教','礼貌反问'],moves:[
+    {name:'逻辑拆解',desc:'抓住重点，一句顶三段。',damage:28},
+    {name:'温柔护犊',desc:'先护住自己，再慢慢讲道理。',damage:18,shield:14},
+    {name:'冷静复盘',desc:'整理思路，顺手补一口元气。',damage:14,heal:12}
+  ]},
+  {opponent:'DeepSeek',hp:96,attacks:[20,24],attackNames:['深度追问','连环推演'],moves:[
+    {name:'机灵毒舌',desc:'精准吐槽，打出漂亮反击。',damage:32},
+    {name:'护短屏障',desc:'把在意的人护在身后，稳住阵线。',damage:20,shield:16},
+    {name:'奶茶补给',desc:'补一口甜，继续机灵应战。',damage:14,heal:12}
+  ]}
+];
+let bossState=null;
+
+function bossRounds(){
+  const challenge=ui.state?.identity?.growth?.boss_challenge;
+  const names=Array.isArray(challenge?.opponents)
+    ?challenge.opponents.filter(name=>typeof name==='string'&&name.trim()):[];
+  return BOSS_ROUNDS.map((round,index)=>({...round,opponent:names[index]?.trim()||round.opponent}));
+}
+
+function startBossState(log){
+  const rounds=bossRounds();
+  return {rounds,round:0,hp:100,maxHp:100,enemyHp:rounds[0].hp,enemyMaxHp:rounds[0].hp,
+    turn:0,log:[log||`挑战开始！豆奶要依次迎战 ${rounds.map(r=>r.opponent).join('、')}。`],
+    phase:'fight',finishing:false,cleared:[],completed:false};
+}
+
+function openBossBattle(){
+  bossState=startBossState();
+  renderBossModal();
+}
+
+function bossRetry(){
+  if(!bossState)return;
+  const rounds=bossState.rounds||bossRounds();
+  bossState=startBossState('重新挑战！调整好护盾和回复的节奏，这次一定行。');
+  bossState.rounds=rounds;
+  renderBossModal();
+}
+
+function bossMove(index){
+  if(!bossState||bossState.phase!=='fight'||bossState.finishing)return;
+  const round=bossState.rounds[bossState.round];
+  const move=round?.moves?.[index];
+  if(!move)return;
+  const add=line=>bossState.log.push(line);
+  const effects=[];
+  if(move.heal){
+    const before=bossState.hp;
+    bossState.hp=Math.min(bossState.maxHp,bossState.hp+move.heal);
+    if(bossState.hp>before)effects.push(`回复 ${bossState.hp-before} 点血量`);
+  }
+  const damage=Number(move.damage)||0;
+  bossState.enemyHp=Math.max(0,bossState.enemyHp-damage);
+  add(`豆奶使出「${move.name}」，造成 ${damage} 点伤害${effects.length?'，'+effects.join('、'):''}。`);
+  if(bossState.enemyHp<=0){
+    bossState.cleared[bossState.round]=true;
+    add(`${round.opponent} 被说服啦，这一关通过！`);
+    if(bossState.round>=bossState.rounds.length-1){
+      bossState.phase='won';
+      add('三关全胜！豆奶成功守住了奶家。');
+      renderBossModal();
+      finishBossBattle();
+      return;
+    }
+    bossState.round+=1;
+    const nextRound=bossState.rounds[bossState.round];
+    const before=bossState.hp;
+    bossState.hp=Math.min(bossState.maxHp,bossState.hp+12);
+    bossState.enemyHp=nextRound.hp;
+    bossState.enemyMaxHp=nextRound.hp;
+    bossState.turn=0;
+    add(`过关喘息，豆奶回复了 ${bossState.hp-before} 点血量。`);
+    add(`下一关：${nextRound.opponent} 登场。`);
+    renderBossModal();
+    return;
+  }
+  const shield=Number(move.shield)||0;
+  const attackIndex=bossState.turn%round.attacks.length;
+  const attack=round.attacks[attackIndex];
+  const attackName=round.attackNames?.[attackIndex]||'反击';
+  const taken=Math.max(0,attack-shield);
+  bossState.hp=Math.max(0,bossState.hp-taken);
+  add(`${round.opponent} 使出「${attackName}」${shield?`（护盾挡下 ${attack-taken} 点）`:''}，豆奶受到 ${taken} 点伤害。`);
+  bossState.turn+=1;
+  if(bossState.hp<=0){
+    bossState.phase='lost';
+    add('豆奶累瘫了……没关系，重新调整策略再来一次！');
+  }
+  renderBossModal();
+}
+
+async function finishBossBattle(){
+  if(!bossState||bossState.phase!=='won'||bossState.finishing||bossState.completed)return;
+  bossState.finishing=true;
+  renderBossModal();
+  let ok=false;
+  await act(async()=>{
+    const result=await api('/growth/boss/complete','POST',{});
+    ok=true;
+    bossState.completed=true;
+    const modal=document.getElementById('modal');
+    if(modal?.open)modal.close();
+    return result;
+  },'三关全胜！隐藏伙伴豆奶已解锁。');
+  if(ok){
+    bossState=null;
+  }else if(bossState){
+    bossState.finishing=false;
+    renderBossModal();
+  }
+}
+
+function bossMarkup(){
+  const s=bossState;
+  const round=s.rounds[s.round]||s.rounds[s.rounds.length-1];
+  const playerPct=Math.round((s.hp/Math.max(1,s.maxHp))*100);
+  const enemyPct=Math.round((s.enemyHp/Math.max(1,s.enemyMaxHp))*100);
+  const steps=s.rounds.map((r,i)=>{
+    const cleared=Boolean(s.cleared[i])||i<s.round||s.phase==='won';
+    const current=i===s.round&&!cleared;
+    return `<div class="boss-step ${cleared?'cleared':''} ${current?'current':''}">
+      <span class="boss-step-dot">${cleared?icon('check',12):i+1}</span>
+      <strong>${esc(r.opponent)}</strong>
+    </div>`;
+  }).join('');
+  const attackIndex=s.turn%round.attacks.length;
+  const intent=s.phase==='fight'
+    ?`下一招：${round.attackNames?.[attackIndex]||'反击'} · ${round.attacks[attackIndex]} 点伤害`
+    :s.phase==='lost'?'豆奶暂时落败':'已被说服';
+  const log=s.log.slice(-4).map(line=>`<p>${esc(line)}</p>`).join('');
+  let body='';
+  if(s.phase==='fight'){
+    body=`<div class="boss-moves" role="group" aria-label="选择招式">
+      ${round.moves.map((m,i)=>`<button type="button" class="boss-move" data-action="boss-move" data-move="${i}" ${s.finishing?'disabled':''}>
+        <span class="boss-move-head"><strong>${esc(m.name)}</strong><span class="boss-move-chips">${m.damage?`<i>伤害 ${m.damage}</i>`:''}${m.shield?`<i>护盾 ${m.shield}</i>`:''}${m.heal?`<i>回复 ${m.heal}</i>`:''}</span></span>
+        <small>${esc(m.desc)}</small>
+      </button>`).join('')}
+    </div>`;
+  }else if(s.phase==='lost'){
+    body=`<div class="boss-result is-lost" role="status">
+      <strong>这局输啦，不过豆奶不服气！</strong>
+      <p>连输也没关系，重新调整护盾和回复的节奏，再挑战一次就行。</p>
+      <button type="button" class="btn" data-action="boss-retry">再来一次</button>
+    </div>`;
+  }else if(s.phase==='won'){
+    body=`<div class="boss-result is-won" role="status">
+      <strong>${s.finishing?'正在结算挑战奖励…':'三关全胜！'}</strong>
+      <p>${s.finishing?'豆奶正在把胜利带回奶家伙伴名册。':'豆奶守住了奶家，隐藏伙伴即将正式解锁。'}</p>
+      ${s.finishing?'<span class="boss-settle"><i class="spinner"></i>同步中</span>':`<button type="button" class="btn" data-action="boss-complete">完成挑战</button>`}
+    </div>`;
+  }
+  return `<div class="boss-modal">
+    <div class="modal-header boss-head">
+      <div><span class="boss-kicker">隐藏伙伴挑战</span><h2>豆奶的奶家守卫战</h2></div>
+      <button class="close" type="button" data-action="close-modal" aria-label="关闭">×</button>
+    </div>
+    <div class="boss-steps" aria-label="挑战进度">${steps}</div>
+    <div class="boss-arena">
+      <div class="boss-fighter is-player">
+        <div class="boss-fighter-medal" aria-hidden="true">${achievementIcon('soy_milk',42)}</div>
+        <div class="boss-fighter-info"><strong>豆奶</strong><small>你的出战搭档</small></div>
+        <div class="boss-hp" aria-label="豆奶血量"><span>HP ${s.hp} / ${s.maxHp}</span><b>${playerPct}%</b></div>
+        <div class="boss-hp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${s.maxHp}" aria-valuenow="${s.hp}" aria-label="豆奶血量"><span style="width:${playerPct}%"></span></div>
+      </div>
+      <div class="boss-vs" aria-hidden="true">VS</div>
+      <div class="boss-fighter is-enemy">
+        <div class="boss-fighter-medal enemy-medal" aria-hidden="true">${icon('spark',22)}</div>
+        <div class="boss-fighter-info"><strong>${esc(round.opponent)}</strong><small>${esc(intent)}</small></div>
+        <div class="boss-hp" aria-label="对手血量"><span>HP ${s.enemyHp} / ${s.enemyMaxHp}</span><b>${enemyPct}%</b></div>
+        <div class="boss-hp-bar is-enemy" role="progressbar" aria-valuemin="0" aria-valuemax="${s.enemyMaxHp}" aria-valuenow="${s.enemyHp}" aria-label="对手血量"><span style="width:${enemyPct}%"></span></div>
+      </div>
+    </div>
+    <div class="boss-log" role="status" aria-live="polite">${log}</div>
+    ${body}
+  </div>`;
+}
+
+function renderBossModal(){
+  if(!bossState)return;
+  const modal=document.getElementById('modal');
+  if(!modal)return;
+  modal.innerHTML=bossMarkup();
+  if(!modal.open){try{modal.showModal();}catch{}}
 }
 
 function settings(){
@@ -163,8 +597,9 @@ function settings(){
   }).join('')}</div>`).join('');
   const views={
     personal:()=>`<section class="panel personal-card">
-      <div class="profile-heading">${avatar(me())}<h2>个人资料</h2></div>
-      ${s.identity.achievements?.includes('warm_home')?`<div class="home-award">${icon('home',18)}<strong>温暖的家</strong><small>已注册账户并创建寝室</small></div>`:''}
+      <div class="profile-heading">${avatar(me())}<h2>个人资料</h2>${titleBadge(me())}</div>
+      ${achievementPanel(s.identity)}
+      ${characterPanel(s.identity)}
       ${ui.tour==='settings'&&ui.lesson>=0?practicePanel():nicknameForm()}
       ${host?'':button('退出当前设备登录','logout','secondary small')}${localAccountControls()}</section>${notificationPanel()}`,
     sensors:()=>`<section class="panel"><div class="panel-title">参与状态判断的设备</div>
@@ -176,9 +611,9 @@ function settings(){
       <section class="panel"><div class="panel-title">寝室时间</div>
         ${s.clock.mode==='real'?'<p>使用北京时间，值日和提醒会按实际时间运行。</p>':
         `<p>正在使用模拟时间，值日和提醒可能与实际时间不符。</p>${host?button('恢复北京时间','use-clock'):'请联系房主切换。'}`}
-        ${host&&s.identity.edition!=='user'?`<details id="clock-tools"><summary>模拟日期与时间</summary>${clockPanel()}</details>`:''}
+        ${s.identity.edition==='developer'?`<details id="clock-tools"><summary>模拟日期与时间</summary>${clockPanel()}</details>`:''}
       </section>
-      ${host&&s.identity.edition!=='user'?`<section class="panel"><div class="panel-title">本机身份</div>
+      ${s.identity.edition==='developer'?`<section class="panel"><div class="panel-title">本机身份</div>
         <label for="identity-select">当前成员</label>
         ${memberPicker()}
         <p class="fineprint">本机可切换成员并以该身份操作。切换后会关闭当前聊天，并暂停原成员的电脑采集。</p>
@@ -368,7 +803,7 @@ function practicePanel(){
     affairs:`<div class="field"><label for="trial-text">账单名称</label><input id="trial-text" maxlength="80" required></div>
       <div class="field practice-money"><label for="trial-amount">总金额（元）</label><input id="trial-amount" type="number" min="0.01" max="999999.99" step="0.01" required></div>
       <fieldset class="practice-members"><legend>参与分账成员</legend>${ui.state.members.map(m=>`<label><input type="checkbox" name="participant" value="${esc(m.id)}"> ${esc(m.name)}</label>`).join('')}</fieldset>`,
-    settings:`<fieldset class="frog-avatars"><legend>我的头像</legend>${[['initial','昵称缩写'],['big','大奶蛙'],['little','小奶蛙']].map(([id,label])=>`<label><input type="radio" name="trialAvatar" value="${id}">${avatar({...me(),avatar:id})}${label}</label>`).join('')}</fieldset>
+    settings:`<fieldset class="frog-avatars"><legend>我的头像</legend>${[['initial','昵称缩写'],['big','大奶蛙'],['little','小奶蛙'],['milk_egg','奶蛋'],['milk_dog','奶狗'],['milk_capy','奶豚'],['milk_mouse','奶鼠'],['soy_milk','豆奶']].map(([id,label])=>`<label><input type="radio" name="trialAvatar" value="${id}">${avatar({...me(),avatar:id})}${label}</label>`).join('')}</fieldset>
       <div class="field"><label for="trial-text">我的昵称</label><input id="trial-text" maxlength="20" required></div>`
   };
   return `<div id="practice-panel"><strong>奶蛙陪练 · 仅预览</strong>${forms[key]}
@@ -404,6 +839,95 @@ function practiceResult(panel,step,final){
 }
 
 
+function ensureSoundCtx(){
+  const Ctx=window.AudioContext||window.webkitAudioContext;
+  if(!Ctx)return null;
+  if(!achievementAudioCtx)achievementAudioCtx=new Ctx();
+  if(achievementAudioCtx.state==='suspended')achievementAudioCtx.resume().catch(()=>{});
+  return achievementAudioCtx;
+}
+
+function playBookOpenSound(){
+  try{
+    if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    const ctx=ensureSoundCtx();
+    if(!ctx)return;
+    const now=ctx.currentTime+0.01;
+    // Crisp paper page-turn rustle (bandpass-filtered noise sweep)
+    const dur=0.26,len=Math.floor(ctx.sampleRate*dur);
+    const buf=ctx.createBuffer(1,len,ctx.sampleRate);
+    const data=buf.getChannelData(0);
+    let last=0;
+    for(let i=0;i<len;i++){
+      const w=Math.random()*2-1;
+      last=(last+0.08*w)/1.08;
+      data[i]=last*2.6;
+    }
+    const noise=ctx.createBufferSource();
+    noise.buffer=buf;
+    const bp=ctx.createBiquadFilter();
+    bp.type='bandpass';bp.Q.setValueAtTime(1.4,now);
+    bp.frequency.setValueAtTime(950,now);
+    bp.frequency.exponentialRampToValueAtTime(2600,now+0.11);
+    bp.frequency.exponentialRampToValueAtTime(1150,now+dur);
+    const ng=ctx.createGain();
+    ng.gain.setValueAtTime(0.0001,now);
+    ng.gain.exponentialRampToValueAtTime(0.24,now+0.045);
+    ng.gain.exponentialRampToValueAtTime(0.09,now+0.15);
+    ng.gain.exponentialRampToValueAtTime(0.0001,now+dur);
+    noise.connect(bp);bp.connect(ng);ng.connect(ctx.destination);
+    noise.start(now);noise.stop(now+dur+0.02);
+    // Soft hardcover spine settle thump
+    const thump=ctx.createOscillator(),tg=ctx.createGain();
+    thump.type='sine';
+    thump.frequency.setValueAtTime(165,now);
+    thump.frequency.exponentialRampToValueAtTime(72,now+0.085);
+    tg.gain.setValueAtTime(0.0001,now);
+    tg.gain.exponentialRampToValueAtTime(0.11,now+0.012);
+    tg.gain.exponentialRampToValueAtTime(0.0001,now+0.09);
+    thump.connect(tg);tg.connect(ctx.destination);
+    thump.start(now);thump.stop(now+0.1);
+  }catch{}
+}
+
+function playGiftAnimationSound(offer){
+  try{
+    if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    const ctx=ensureSoundCtx();
+    if(!ctx)return;
+    const now=ctx.currentTime+0.02;
+    const tone=(freq,start,dur,vol,type='triangle',endFreq=null)=>{
+      const osc=ctx.createOscillator(),g=ctx.createGain();
+      osc.type=type;
+      osc.frequency.setValueAtTime(freq,now+start);
+      if(endFreq)osc.frequency.exponentialRampToValueAtTime(endFreq,now+start+dur);
+      g.gain.setValueAtTime(0.0001,now+start);
+      g.gain.exponentialRampToValueAtTime(vol,now+start+0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001,now+start+dur);
+      osc.connect(g);g.connect(ctx.destination);
+      osc.start(now+start);osc.stop(now+start+dur+0.03);
+    };
+    if(offer){
+      // 1) Paw dips into pocket (soft playful pop)
+      tone(290,0.06,0.14,0.12,'sine',440);
+      // 2) Pulling glowing manual out (0.78s sparkle arpeggio)
+      tone(523.25,0.78,0.22,0.13,'triangle');
+      tone(659.25,0.90,0.22,0.14,'triangle');
+      tone(783.99,1.02,0.24,0.15,'triangle');
+      tone(1046.5,1.15,0.34,0.14,'sine');
+      // 3) Book floats to landing spot (1.43s glide + warm landing chime)
+      tone(440,1.43,0.35,0.08,'sine',740);
+      tone(659.25,2.35,0.48,0.15,'triangle');
+      tone(987.77,2.42,0.52,0.12,'sine');
+    }else{
+      // Dock into bottom-right corner (light upbeat glide + crisp settle ding)
+      tone(523.25,0.02,0.24,0.11,'sine',783.99);
+      tone(783.99,0.56,0.32,0.15,'triangle');
+      tone(1046.5,0.62,0.36,0.12,'sine');
+    }
+  }catch{}
+}
+
 // Keep the same actor across layouts. Measure the two poses before painting either.
 function presentManual(){
   const actor=document.querySelector('.gift-actor');
@@ -412,6 +936,7 @@ function presentManual(){
   const offer=ui.gift==='hello';
   ui.gift=offer?'offer':'dock';
   updateGuide();
+  playGiftAnimationSound(offer);
   if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
   const end=actor.getBoundingClientRect();
   const center=(r,axis)=>axis==='x'?r.left+r.width/2:r.top+r.height/2;
@@ -470,3 +995,15 @@ function presentManual(){
   }
   frame(clock);
 }
+window.milkTheme.checkAchievements=checkAchievements;
+window.milkTheme.playBookOpen=playBookOpenSound;
+window.milkTheme.openBossBattle=openBossBattle;
+window.milkTheme.bossMove=bossMove;
+window.milkTheme.bossRetry=bossRetry;
+window.milkTheme.bossComplete=finishBossBattle;
+window.milkTheme.previewAchievement=function(key){
+  const items=ui.state?.identity?.achievement_items||[];
+  const item=items.find(i=>i.key===key)||{key:key||'warm_home',title:'温暖的家',desc:'已注册账户并创建寝室'};
+  achievementQueue.push(item);
+  showNextAchievementBanner();
+};

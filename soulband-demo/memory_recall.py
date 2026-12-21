@@ -207,7 +207,9 @@ def confirmation_target(reply):
     if not reply.strip().endswith(("？", "?")) or re.search(
             r"还是|或者|什么|哪|谁|怎么|几|多久|为什么|是否|要不要|有没有|是不是没|不想|没有|难道", question):
         return ""
-    return question if re.search(r"吗[呀啊呢]?$|对吧$|是不是", question) else ""
+    return question if re.search(
+        r"是不是|(?:吗|是吧|对吧|对吗|对不对|好不好|行不行|可不可以|成不成|没错吧)[呀啊呢]?$",
+        question) else ""
 
 
 def dialogue_state(history, recent):

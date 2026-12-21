@@ -21,4 +21,4 @@ Write-Host 'Soulband HTTPS host. Keep this window open. Do not share data/tls/*.
 Write-Host 'Local browser: https://127.0.0.1:8766 (first trust the matching soulband-ca.crt).'
 $secureAddresses | ForEach-Object { Write-Host ('Member address: https://' + $_.IPAddress + ':8766') }
 Write-Host 'Bundled v0.4 clients trust this project CA; browser trust instructions: docs/HTTPS.md.'
-& $securePython -m uvicorn app:app --host 0.0.0.0 --port 8766 --ssl-keyfile data/tls/server.key --ssl-certfile data/tls/server.crt
+& $securePython -m uvicorn app:app --no-proxy-headers --host 0.0.0.0 --port 8766 --ssl-keyfile data/tls/server.key --ssl-certfile data/tls/server.crt

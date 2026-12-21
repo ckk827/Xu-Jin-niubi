@@ -78,7 +78,8 @@ class Frog(QWidget):
                 self.sources[file.stem] = QUrl.fromLocalFile(str(file))
                 self.load_effect(file.stem)
         self.follow=self.play=True
-        self.quiet=False
+        self._quiet=False
+        self.quiet_bounce_stop=False
         self.stroll=self.menu_open=self.sitting=False
         self.resume_play_menu=False
         self.seat=self.seat_progress=0.
@@ -104,18 +105,64 @@ class Frog(QWidget):
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.start(16)
 
-    def bounded(self,pos):
-        screen=QApplication.screenAt(pos+self.rect().center()) or self.screen()
+    @property
+    def quiet(self):
+        return self._quiet
+
+    @quiet.setter
+    def quiet(self, value):
+        self._quiet=value
+        if value and self.action=='bounce':
+            self.act('idle')
+            self.quiet_bounce_stop=True
+
+    @property
+    def frog_growth(self):
+        growth=self.growth or {}
+        return next((c for c in growth.get('characters', []) if c['key']=='milk_frog'), growth)
+
+    @property
+    def can_bounce(self):
+        growth=self.frog_growth
+        return bool(growth.get('max_level') and growth.get('level',0)>=growth['max_level'])
+
+    def bounce_step(self, now, dt):
+        # Clamp against this screen before moving, including at shared monitor edges.
+        area=self.screen().availableGeometry()
+        if (self.quiet or not self.can_bounce or self.width()>=area.width()
+                or self.height()>=area.height()):
+            self.act('idle')
+            return
+        x=self.x()+round(self.velocity.x()*dt)
+        y=self.y()+round(self.velocity.y()*dt)
+        right=area.right()+1-self.width()
+        bottom=area.bottom()+1-self.height()
+        hit_x=x<=area.left() or x>=right
+        hit_y=y<=area.top() or y>=bottom
+        if hit_x:
+            self.velocity.setX(abs(self.velocity.x())*(1 if x<=area.left() else -1))
+        if hit_y:
+            self.velocity.setY(abs(self.velocity.y())*(1 if y<=area.top() else -1))
+        self.move(max(area.left(),min(x,right)),max(area.top(),min(y,bottom)))
+        if hit_x or hit_y:
+            self.impact=now
+            self.impact_side=hit_x
+            self.play_effect('pat')
+
+    def bounded(self,pos,screen=None):
+        screen=screen or QApplication.screenAt(pos+self.rect().center()) or self.screen()
         a=screen.availableGeometry()
         return QPoint(max(a.left(),min(pos.x(),a.right()+1-self.width())),
                       max(a.top(),min(pos.y(),a.bottom()+1-self.height())))
 
     def zoom(self,size):
         old_pos=self.pos()
+        screen=self.screen() if self.action=='bounce' else None
         feet=self.pos()+QPoint(self.width()//2,round(self.height()*715/760))
         self.percent=size
         self.resize(round(2.32*size),round(3.04*size))
-        self.move(self.bounded(feet-QPoint(self.width()//2,round(self.height()*715/760))))
+        pos=feet-QPoint(self.width()//2,round(self.height()*715/760))
+        self.move(self.bounded(pos,screen))
         if self.action=='walk':
             self.walk_start+=self.pos()-old_pos
         if self.settings:
@@ -128,21 +175,44 @@ class Frog(QWidget):
 
     def showEvent(self,event):
         self.resume_audio()
+        if not self.timer.isActive():
+            self.timer.start(40 if self.action=="idle" else 16)
         super().showEvent(event)
 
     def hideEvent(self,event):
+        self.timer.stop()
         self.touch = TouchSequence()
+        if self.action=='bounce':
+            self.act('idle')
         if self.action=="dance":
             self.stop_dance()
             self.action="idle"
         super().hideEvent(event)
 
     def act(self,name,side=1):
+        if name=='bounce':
+            if self.quiet or not self.can_bounce or not self.isVisible():
+                return
+            area=self.screen().availableGeometry()
+            if self.width()>=area.width() or self.height()>=area.height():
+                return
+            self.glide=self.down=None
+            self.velocity=QPointF(1.18*side,-.93)
+            self.impact,self.impact_side=clock()-235,False
+            self.resume_play_menu=False
+        elif self.action=='bounce':
+            self.nap_at=clock()+55000
+            self.hover=None
+        elif name=='nap' and self.quiet and self.quiet_bounce_stop:
+            # Companion requests a nap synchronously when it enables quiet mode.
+            return
         if self.action=="dance":
             self.stop_dance()
         self.previous=self.pose
         self.timer.setInterval(16)
         self.action,self.start,self.direction=name,clock(),side
+        if name=='bounce':
+            self.move(self.bounded(self.pos(),self.screen()))
         self.next_idle=self.start+random.randint(10500,15000)
         if name=='nap':
             self.nap_at=self.start+55000
@@ -206,6 +276,7 @@ class Frog(QWidget):
             clip.play()
 
     def tick(self):
+        self.quiet_bounce_stop=False
         interval = 40 if self.action=="idle" else 16
         if self.timer.interval()!=interval:
             self.timer.setInterval(interval)
@@ -213,7 +284,7 @@ class Frog(QWidget):
         dt=min(80,now-self.last)
         self.last=now
         # Unfold a seated frog in the air, then return to the user's chosen posture.
-        airborne=self.action=='carry' or (self.action=='land' and self.restore_seat and now-self.start<125)
+        airborne=self.action in ('carry','bounce') or (self.action=='land' and self.restore_seat and now-self.start<125)
         sit=self.action!='dance' and (self.sitting or (self.quiet and self.action in ('idle','nap'))) and not airborne
         self.seat_progress=max(0,min(1,self.seat_progress+(1 if sit else -1)*dt/(240 if airborne else 440)))
         self.seat=curve([0,0,1,1],self.seat_progress)
@@ -239,6 +310,8 @@ class Frog(QWidget):
                 self.glide=None
                 self.act('land')
         elapsed=now-self.start
+        if self.action=='bounce':
+            self.bounce_step(now,dt)
         if self.action=='walk':
             if self.seat_progress>0:
                 self.start=now
@@ -296,6 +369,15 @@ class Frog(QWidget):
             p.fillRect(self.rect(),Qt.transparent)
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
             p.scale(self.width()/580,self.height()/760)
+            if self.action=='bounce':
+                squash=curve([0,.18,95,-.08,235,0],now-self.impact)
+                sx,sy=1-squash,1+squash*.45
+                p.translate(290,380)
+                if self.impact_side:
+                    p.scale(sx,sy)
+                else:
+                    p.scale(sy,sx)
+                p.translate(-290,-380)
             self.pose=self.art.render(p,self.action,max(0,now-self.start),now,self.seat,
                                       self.look,self.direction,
                                       curve([0,1,85,0,125,0,240,1],now%4400),self.previous)
@@ -305,6 +387,9 @@ class Frog(QWidget):
             self.popup(e.globalPosition().toPoint())
             return
         if e.button()!=Qt.LeftButton:
+            return
+        if self.action=='bounce':
+            self.act('idle')
             return
         self.glide=None
         if self.action in ('walk','nap','carry'):

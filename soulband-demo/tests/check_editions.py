@@ -80,7 +80,7 @@ else:
         assert other.get("/api/state").status_code==401
         assert password not in c.get("/api/state").text
         assert c.get("/api/state").json()["identity"]["profile_ready"]
-        assert c.get("/api/state").json()["identity"]["achievements"] == []
+        assert c.get("/api/state").json()["identity"]["achievements"] == ["milk_frog"]
         c.put("/api/room/setup",json={"member_count":3}).raise_for_status()
         assert c.get("/api/state").json()["identity"]["member_id"]=="m1"
         for path in ("clock","devices/m2/pc"):
@@ -91,11 +91,11 @@ else:
         c.put("/api/settings",json={"mode":"ollama","model":"qwen3:8b"}).raise_for_status()
         result=c.put("/api/starter/settings",json={}).raise_for_status().json()
         assert {task["key"] for task in result["growth"]["daily"]}=={"chat","play"}
-        assert result["growth"]["weekly"]==[]
+        assert [t["key"] for t in result["growth"]["weekly"]] == ["weekly_chat", "weekly_play", "weekly_duty"]
         assert set(result["growth"]["periods"])=={"daily","weekly"}
         assert result["growth"]["max_level"]==4
         snapshot=c.get("/api/state").json()
-        assert snapshot["identity"]["achievements"] == ["warm_home"]
+        assert set(snapshot["identity"]["achievements"]) == {"warm_home", "milk_frog"}
         assert snapshot["identity"]["growth"]["xp"]==30
         assert snapshot["identity"]["growth"]==result["growth"]
         c.put("/api/starter/settings",json={}).raise_for_status()

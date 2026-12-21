@@ -40,7 +40,7 @@ def ensure_server():
     output = open(folder / "server.log", "a", encoding="utf-8")
     from urllib.parse import urlsplit
     port = urlsplit(URL).port
-    process = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
+    process = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app", "--no-proxy-headers", "--host", "127.0.0.1", "--port", str(port)],
                                cwd=ROOT, stdout=output, stderr=output,
                                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
     output.close()
@@ -76,6 +76,12 @@ def main():
         os.environ.setdefault("QT_OPENGL", "software")
         os.environ.setdefault("QT_QUICK_BACKEND", "software")
         os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu")
+    elif sys.platform == "win32" and os.environ.get("SOULBAND_WEBENGINE_GPU") != "1":
+        # Keep GPU compositing enabled for large-window smoothness, while disabling Windows
+        # DirectComposition overlay swaps that cause flicker with native Qt child widgets.
+        flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "").strip()
+        extra = "--disable-direct-composition"
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = f"{flags} {extra}".strip() if flags else extra
     prepare_qt_runtime()
     from PySide6.QtCore import QTimer, QUrl, Qt
     from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap

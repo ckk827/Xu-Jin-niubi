@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+import time
 from typing import Literal
 from uuid import UUID
 
@@ -12,7 +13,6 @@ from storage import LOCAL_TZ
 
 router = APIRouter(prefix="/api/growth")
 
-# Trial balance. No action restrictions depend on these thresholds.
 LEVEL_XP = (0, 20, 50, 90)
 STARTER_XP = {"agreement": 30, "affairs": 30, "settings": 30}
 
@@ -31,12 +31,140 @@ class Task:
             raise ValueError("Invalid task period, target or reward")
 
 
-# Stable task keys identify the same goal across cycles. Daily tasks are trial-only and grant no XP.
+# Stable task keys identify the same goal across cycles.
 TASKS: tuple[Task, ...] = (
-    Task("chat", "和奶蛙聊一次", "daily", "chat", 1, 0),
-    Task("play", "陪奶蛙玩三次", "daily", "play", 3, 0),
-    Task("duty", "完成一项今日值日", "daily", "duty", 1, 0),
+    Task("chat", "和奶蛙聊一次", "daily", "chat", 1, 5),
+    Task("play", "陪奶蛙玩三次", "daily", "play", 3, 10),
+    Task("duty", "完成一项今日值日", "daily", "duty", 1, 15),
+    Task("weekly_chat", "本周和奶蛙聊天 5 次", "weekly", "chat", 5, 25),
+    Task("weekly_play", "本周陪奶蛙玩 10 次", "weekly", "play", 10, 30),
+    Task("weekly_duty", "本周完成 2 次值日", "weekly", "duty", 2, 40),
 )
+
+CHARACTERS = {
+    "milk_frog": ("奶蛙", "温柔陪伴"),
+    "milk_egg": ("奶蛋", "好奇俏皮"),
+    "milk_dog": ("奶狗", "热情直率"),
+    "milk_capy": ("奶豚", "松弛沉稳"),
+    "soy_milk": ("豆奶", "机智幽默"),
+}
+VISIBLE_CHARACTERS = tuple(k for k in CHARACTERS if k != "soy_milk")
+ACHIEVEMENTS = (
+    ("warm_home", "温暖的家", "注册本机账户并创建寝室"),
+    ("not_alone", "并不孤单", "邀请其他成员加入寝室"),
+    ("milk_frog", "奶蛙", "完成本机账户配置，解锁初始伙伴奶蛙"),
+    *((k, name, "解锁伙伴" + name) for k, (name, _) in CHARACTERS.items() if k != "milk_frog"),
+    ("master_of_milk", "the master of 奶", "解锁并练满全部非隐藏奶家角色"),
+)
+
+
+def has_roommate(state):
+    others = {m["id"] for m in state["members"]} - {"m1"}
+    now = time.time()
+    return any(
+        session.get("member_id") in others and not session.get("demo_seat")
+        and session.get("platform") != "seat" and session.get("expires", float("inf")) > now
+        for table in ("client_sessions", "mobile_sessions")
+        for session in state.get(table, {}).values()
+    )
+
+
+def equipped_key(conn):
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='frog_titles'").fetchone():
+        return None
+    row = conn.execute("SELECT key FROM frog_titles WHERE slot=1").fetchone()
+    return row[0] if row else None
+
+
+def achievement_view(state, growth, key):
+    ready = bool(state.get("profile_ready"))
+    unlocked = {c["key"]: c for c in (growth or {}).get("characters", []) if c["unlocked"]}
+    flags = {
+        "warm_home": ready and bool(state.get("room_id")) and not state.get("room_setup_pending"),
+        "not_alone": ready and not state.get("room_setup_pending") and has_roommate(state),
+        **{k: ready and (k == "milk_frog" or k in unlocked) for k in CHARACTERS},
+        "master_of_milk": ready and all(
+            k in unlocked and unlocked[k]["level"] >= unlocked[k]["max_level"]
+            for k in VISIBLE_CHARACTERS),
+    }
+    items = [dict(key=k, title=title, desc=desc, unlocked=flags[k], equipped=flags[k] and k == key)
+             for k, title, desc in ACHIEVEMENTS]
+    equipped = next((dict(key=i["key"], title=i["title"]) for i in items if i["equipped"]), None)
+    return {"achievement_items": items, "equipped_title": equipped}
+
+
+class CharacterChoice(BaseModel):
+    key: str
+
+
+@router.post("/character/unlock")
+def unlock_character(body: CharacterChoice, request: Request):
+    return change_character(request, "unlock", body.key)
+
+
+@router.post("/character/select")
+def select_character(body: CharacterChoice, request: Request):
+    return change_character(request, "select", body.key)
+
+
+@router.post("/boss/complete")
+def complete_boss(request: Request):
+    return change_character(request, "complete", "soy_milk")
+
+
+def change_character(request, action, key):
+    if not request.state.local_demo or request.state.member_id != "m1":
+        raise HTTPException(403, "仅限本机账户")
+
+    def save(state, conn):
+        if not state.get("profile_ready") or "starter_steps" not in state:
+            raise HTTPException(409, "请先完成本机账户配置")
+        steps = state["starter_steps"]
+        current = progress(steps, conn, state=state)
+        roster = {c["key"]: c for c in current["characters"]}
+        if action == "select":
+            if key not in roster or not roster[key]["unlocked"]:
+                raise HTTPException(400, "角色尚未解锁")
+        elif action == "complete":
+            if not current["boss_challenge"]["available"]:
+                raise HTTPException(400, "请先解锁全部明面角色")
+        elif key not in VISIBLE_CHARACTERS or key == "milk_frog":
+            raise HTTPException(400, "该角色不能直接解锁")
+        elif roster["milk_frog"]["level"] < len(LEVEL_XP):
+            raise HTTPException(400, "奶蛙满级后才能解锁")
+        ensure_characters(conn)
+        if action == "select":
+            conn.execute("UPDATE frog_characters SET active=(key=?)", (key,))
+        else:
+            conn.execute("INSERT OR IGNORE INTO frog_characters(key) VALUES(?)", (key,))
+        return {"ok": True, "growth": progress(steps, conn, state=state)}
+
+    return db.transact(save, bump=False)
+
+
+class TitleChoice(BaseModel):
+    key: str | None
+
+
+@router.post("/title")
+def change_title(body: TitleChoice, request: Request):
+    if not request.state.local_demo or request.state.member_id != "m1":
+        raise HTTPException(403, "仅限本机账户")
+
+    def save(state, conn):
+        growth = progress(state.get("starter_steps", []), conn, state=state)
+        view = achievement_view(state, growth, body.key)
+        if body.key and not view["equipped_title"]:
+            raise HTTPException(400, "尚未解锁该成就，无法装备为称号")
+        conn.execute("""CREATE TABLE IF NOT EXISTS frog_titles (
+            slot INTEGER PRIMARY KEY CHECK(slot=1), key TEXT NOT NULL)""")
+        if body.key:
+            conn.execute("INSERT OR REPLACE INTO frog_titles VALUES(1, ?)", (body.key,))
+        else:
+            conn.execute("DELETE FROM frog_titles WHERE slot=1")
+        return {"ok": True, **view}
+
+    return db.transact(save)
 
 
 def is_duty(item, day):
@@ -50,6 +178,26 @@ def duty_done(state, conn, item, owner, now=None):
     if not is_duty(item, periods(now)["daily"]):
         return False
     return record(conn, "duty", f"{state.get('room_id')}:{item['id']}", now)
+
+
+@router.put("/starter/{step}")
+def local_starter(step: Literal["agreement", "affairs", "settings"], request: Request):
+    """Invited members keep their starter progress in their own local database."""
+    if not request.state.local_demo or request.state.member_id != "m1":
+        raise HTTPException(403, "仅限本机账户")
+    changed = False
+
+    def save(state, conn):
+        nonlocal changed
+        if not state.get("profile_ready") or "starter_steps" not in state:
+            raise HTTPException(409, "请先完成本机账户配置")
+        steps = state["starter_steps"]
+        if step not in steps:
+            steps.append(step)
+            changed = True
+        return {"ok": True, "starter": steps, "growth": progress(steps, conn, state=state)}
+
+    return db.transact(save, bump=lambda: changed)
 
 
 class GrowthEvent(BaseModel):
@@ -67,8 +215,9 @@ def interaction(body: GrowthEvent, request: Request):
                 or body.room != (state.get("room_id") or "initial")):
             raise HTTPException(409, "请先完成本机寝室配置")
         now = datetime.now(LOCAL_TZ)
-        items = progress(state["starter_steps"], conn, now, state=state)["daily"]
-        if not any(t["key"] == body.kind and not t["done"] for t in items):
+        items = progress(state["starter_steps"], conn, now, state=state)
+        keys = {task.key for task in TASKS if task.event == body.kind}
+        if not any(t["key"] in keys and not t["done"] for t in items["daily"] + items["weekly"]):
             return {"changed": False}
         return {"changed": record(conn, body.kind, body.event_id.hex, now)}
 
@@ -81,6 +230,26 @@ def periods(now=None):
     shifted = (local - timedelta(hours=4)).date()
     monday = shifted - timedelta(days=shifted.weekday())
     return {"daily": local.date().isoformat(), "weekly": monday.isoformat()}
+
+
+def has_table(conn, name):
+    return conn is not None and conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+    ).fetchone() is not None
+
+
+def legacy_xp(conn):
+    if not has_table(conn, "frog_rewards"):
+        return 0
+    return conn.execute("SELECT COALESCE(SUM(xp),0) FROM frog_rewards WHERE count=target").fetchone()[0]
+
+
+def ensure_characters(conn):
+    # A row means unlocked. Starter XP stays derived from the original steps.
+    conn.execute("""CREATE TABLE IF NOT EXISTS frog_characters (
+        key TEXT PRIMARY KEY, xp INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 0)""")
+    if not conn.execute("SELECT 1 FROM frog_characters WHERE key='milk_frog'").fetchone():
+        conn.execute("INSERT INTO frog_characters VALUES('milk_frog',?,1)", (legacy_xp(conn),))
 
 
 def record(conn, kind, event_id, now=None):
@@ -100,26 +269,43 @@ def record(conn, kind, event_id, now=None):
     # A retry across midnight must not count in the next cycle either.
     if not conn.execute("INSERT OR IGNORE INTO frog_events VALUES(?,?)", (kind,event_id)).rowcount:
         return False
+    ensure_characters(conn)
     for task in matching:
         # Snapshot target and reward on first progress. Later balance changes
         # apply to new cycles only, and completed rewards stay earned.
-        conn.execute("""INSERT INTO frog_rewards VALUES(?,?,?,1,?,?)
-            ON CONFLICT(task,period,start) DO UPDATE SET count=count+1 WHERE count<target""",
-            (task.key, task.period, current[task.period], task.target, task.xp))
+        paid = conn.execute("""INSERT INTO frog_rewards VALUES(?,?,?,1,?,?)
+            ON CONFLICT(task,period,start) DO UPDATE SET count=count+1 WHERE count<target
+            RETURNING count,target,xp""",
+            (task.key, task.period, current[task.period], task.target, task.xp)).fetchone()
+        if paid and paid[0] == paid[1]:
+            conn.execute("UPDATE frog_characters SET xp=xp+? WHERE active=1", (paid[2],))
     return True
 
 
 def progress(completed, conn=None, now=None, *, state=None):
     """Read progress without creating tables or modifying historical records."""
     earned = set(completed)
-    total = sum(xp for key, xp in STARTER_XP.items() if key in earned)
+    balances = {}
+    active = "milk_frog"
+    if has_table(conn, "frog_characters"):
+        for key, xp, selected in conn.execute("SELECT key,xp,active FROM frog_characters"):
+            balances[key] = xp
+            if selected:
+                active = key
+    if "milk_frog" not in balances:
+        balances["milk_frog"] = legacy_xp(conn)
+    balances["milk_frog"] += sum(xp for key, xp in STARTER_XP.items() if key in earned)
+    characters = []
+    for key, (name, tag) in CHARACTERS.items():
+        xp = balances.get(key, 0)
+        level = sum(xp >= threshold for threshold in LEVEL_XP)
+        characters.append(dict(key=key, name=name, hidden=key not in VISIBLE_CHARACTERS,
+                               unlocked=key in balances, level=level, max_level=len(LEVEL_XP),
+                               xp=xp, next_level=LEVEL_XP[level] if level < len(LEVEL_XP) else None,
+                               persona_tag=tag, active=key == active))
     current = periods(now)
     by_period = {"daily": [], "weekly": []}
-    has_rewards = conn is not None and conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='frog_rewards'"
-    ).fetchone()
-    if has_rewards:
-        total += conn.execute("SELECT COALESCE(SUM(xp),0) FROM frog_rewards WHERE count=target").fetchone()[0]
+    has_rewards = has_table(conn, "frog_rewards")
     for task in TASKS:
         row = None
         if has_rewards:
@@ -132,13 +318,19 @@ def progress(completed, conn=None, now=None, *, state=None):
         count, target, xp = row or (0, task.target, task.xp)
         by_period[task.period].append(dict(key=task.key, title=task.title, count=count,
                                            target=target, xp=xp, done=count == target))
-    level = sum(total >= threshold for threshold in LEVEL_XP)
+    selected = next(c for c in characters if c["active"])
+    level = selected["level"]
     return {
+        "active_character": active,
+        "characters": characters,
+        "boss_challenge": {"available": all(k in balances for k in VISIBLE_CHARACTERS),
+                           "cleared": "soy_milk" in balances,
+                           "opponents": ["GPT 龙娘", "Claude", "DeepSeek"]},
         "level": level,
         "max_level": len(LEVEL_XP),
-        "xp": total,
+        "xp": selected["xp"],
         "level_start": LEVEL_XP[level-1],
-        "next_level": LEVEL_XP[level] if level < len(LEVEL_XP) else None,
+        "next_level": selected["next_level"],
         "available": {key: xp for key, xp in STARTER_XP.items() if key not in earned},
         "periods": current,
         **by_period,

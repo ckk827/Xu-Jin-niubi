@@ -68,12 +68,17 @@ def _key(request):
 
 def authorize(request):
     # Sessions expire at process exit as well as on logout or password changes.
+    key = _key(request)
     with _lock:
-        _, expiry = _sessions.get(_key(request), (None, 0))
-        if expiry > time.monotonic():
-            return True
+        salt, expiry = _sessions.get(key, (None, 0))
         with db.connection() as conn:
-            return credential(conn) is None
+            record = credential(conn)
+        if record is None:
+            return True
+        if expiry > time.monotonic() and salt == record[0]:
+            return True
+        _sessions.pop(key, None)
+        return False
 
 
 def issue(request, response, salt):

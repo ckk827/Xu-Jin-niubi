@@ -1,5 +1,5 @@
 """Exercise actual desktop navigation and room animation on disposable storage."""
-import os, sys, uuid, socket, json
+import os, sys, uuid, socket, json, sqlite3, time
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root))
@@ -8,9 +8,9 @@ folder.mkdir(parents=True)
 os.environ.update(SOULBAND_DB=str(folder/'room.sqlite3'), SOULBAND_CACHE_CONFIG=str(folder/'cache.json'), SOULBAND_MILK_UI='1')
 from qt_runtime import prepare_qt_runtime
 prepare_qt_runtime()
-from PySide6.QtWidgets import QApplication,QStackedWidget,QSystemTrayIcon,QPushButton
+from PySide6.QtWidgets import QApplication,QStackedWidget,QSystemTrayIcon,QPushButton,QLabel
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtCore import QUrl,QTimer,Qt,QPoint
+from PySide6.QtCore import QUrl,QTimer,Qt,QPoint,QRectF
 from PySide6.QtTest import QTest
 import desktop,storage
 from companion import Companion
@@ -26,6 +26,19 @@ def setup_room(s):
     s['bills']=[dict(id='b1',title='垃圾袋',total_cents=1200,shares=[
         dict(member_id=m['id'],cents=300) for m in s['members']])]
 storage.mutate(setup_room)
+conn=sqlite3.connect(storage.DB_PATH,timeout=10)
+try:
+    conn.execute("""CREATE TABLE IF NOT EXISTS frog_memories (
+        id TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL,
+        text TEXT NOT NULL, recipients TEXT NOT NULL, expires INTEGER, updated REAL NOT NULL)""")
+    conn.executemany("INSERT OR REPLACE INTO frog_memories VALUES (?,?,?,?,?,?,?)",[
+        ("room-memory-demo","m1","room","我们一起在窗边种了荷叶",'[]',None,time.time()),
+        ("personal-memory-demo","m1","personal","这是只属于我的私人小秘密",'[]',None,time.time()),
+        ("short-memory-demo","m2","short","这是只告诉一诺的短期安排",'["m1"]',int(time.time())+3600,time.time()),
+    ])
+    conn.commit()
+finally:
+    conn.close()
 with socket.socket() as sock:
     sock.bind(('127.0.0.1',0))
     desktop.URL='http://127.0.0.1:'+str(sock.getsockname()[1])
@@ -121,6 +134,41 @@ try:
     assert not button.toolTip() and not button.hitButton(QPoint(2,2))
     assert room.background.size()==room.size()*room.devicePixelRatioF()
     assert room.background.devicePixelRatioF()==room.devicePixelRatioF()
+    old_items=(room.bed,room.computer,room.dance_button,room.balcony)
+    new_items=(room.duty_note,room.memory_album)
+    fx=300*room.width()/600
+    fy=470*room.height()/600
+    fs=min(room.width(),room.height())/600
+    frog_default=QRectF(fx-135*fs,fy-265*fs,270*fs,290*fs).toAlignedRect()
+    for item in new_items:
+        assert item.isVisible() and item.geometry().width()>0 and item.geometry().height()>0
+        assert item.accessibleName()
+        assert not item.geometry().intersects(frog_default), (item.accessibleName(),item.geometry(),frog_default)
+        for old in old_items:
+            assert not item.geometry().intersects(old.geometry()), (item.accessibleName(),old.accessibleName(),item.geometry(),old.geometry())
+        assert item.hitButton(item.rect().center())
+    assert not room.duty_note.geometry().intersects(room.memory_album.geometry())
+    room_timers=[t for t in room.findChildren(QTimer) if t.parent() is room]
+    assert len(room_timers)==2 and any(t is room.timer for t in room_timers) and any(t is room.light_timer for t in room_timers), room_timers
+    from frog_room import duty_entries, filter_room_memories
+    mixed=[
+        dict(id="r1",owner="m1",kind="room",text="公共回忆"),
+        dict(id="p1",owner="m1",kind="personal",text="私人秘密"),
+        dict(id="s1",owner="m2",kind="short",text="短期秘密"),
+    ]
+    filtered=filter_room_memories(mixed)
+    assert filtered==[dict(id="r1",owner="m1",kind="room",text="公共回忆")], filtered
+    assert all(row["kind"]=="room" for row in filtered)
+    assert all(row["text"] not in ("私人秘密","短期秘密") for row in filtered)
+    tuple_rows=[("r2","m3","room","寝室团聚"),("p2","m3","personal","私人旧事"),("s2","m3","short","短期安排")]
+    assert [row["text"] for row in filter_room_memories(tuple_rows)]==["寝室团聚"]
+    sample_state={"members":[{"id":"m1","name":"小林"}],"tasks":[
+        {"id":"x","title":"倒垃圾","owner":"m1","due":"今天","done":False},
+        {"id":"y","title":"明天任务","owner":"m1","due":"明天","done":False},
+        {"id":"z","title":"扫地","owner":"m1","due":"2026-10-28","done":True}]}
+    assert duty_entries(sample_state,"2026-10-28")==[
+        {"title":"倒垃圾","owner":"小林","done":False},
+        {"title":"扫地","owner":"小林","done":True}]
     QTest.mouseMove(stack.windowHandle(),room.mapTo(stack,QPoint(12,12)))
     QTest.qWait(80)
     assert room.childAt(button.geometry().center()) is button
@@ -345,6 +393,50 @@ try:
     assert room.x<200
     bridge.chat.replied.emit('nod')
     assert room.action=='nod'
+    room.duty_note.click()
+    QTest.qWait(80)
+    duty=room.duty_dialog
+    assert duty is not None and duty.isVisible()
+    duty_text="\n".join(label.text() for label in duty.findChildren(QLabel))
+    assert "今日值日便签" in duty_text
+    assert "带走公共垃圾" in duty_text and "补充洗手液" in duty_text
+    assert "已完成" in duty_text and "待完成" in duty_text
+    assert "核对本周公共用品清单" not in duty_text
+    members={m["id"]:m["name"] for m in storage.read()["members"]}
+    assert members["m2"] in duty_text and members["m3"] in duty_text
+    go_buttons=[b for b in duty.findChildren(QPushButton) if b.text()=="去共同生活查看"]
+    assert len(go_buttons)==1
+    with patch.object(bridge,"leave_room") as leave_room:
+        go_buttons[0].click()
+        QTest.qWait(40)
+        leave_room.assert_called_once_with("affairs")
+    assert room.duty_dialog is None
+    with patch("frog_room.load_today_duty",side_effect=RuntimeError("test")):
+        room.duty_note.click()
+        QTest.qWait(60)
+        duty=room.duty_dialog
+        assert duty is not None
+        assert "暂时读不到今日轮值" in "\n".join(label.text() for label in duty.findChildren(QLabel))
+        duty.close()
+        QTest.qWait(30)
+    room.memory_album.click()
+    QTest.qWait(60)
+    album=room.album_dialog
+    assert album is not None and album.isVisible()
+    album_text="\n".join(label.text() for label in album.findChildren(QLabel))
+    assert "我们一起在窗边种了荷叶" in album_text
+    assert "这是只属于我的私人小秘密" not in album_text
+    assert "这是只告诉一诺的短期安排" not in album_text
+    album.close()
+    QTest.qWait(30)
+    with patch("frog_room.load_room_memories",return_value=[]):
+        room.memory_album.click()
+        QTest.qWait(60)
+        album=room.album_dialog
+        assert album is not None
+        assert "还没有共享的寝室回忆，去聊天里保存并公开给寝室吧" in "\n".join(label.text() for label in album.findChildren(QLabel))
+        album.close()
+        QTest.qWait(30)
     for width,height in [(800,650),(1650,940)]:
         stack.resize(width,height)
         QTest.qWait(450)

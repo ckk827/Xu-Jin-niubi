@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="豆奶">
+  <defs>
+    <linearGradient id="smCarton" x1="23" y1="19" x2="44" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fffef6"/>
+      <stop offset="1" stop-color="#ffedc2"/>
+    </linearGradient>
+    <linearGradient id="smCap" x1="24" y1="13" x2="40" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffe38e"/>
+      <stop offset="1" stop-color="#eab343"/>
+    </linearGradient>
+    <linearGradient id="smBand" x1="16" y1="42" x2="48" y2="51" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#b7debe"/>
+      <stop offset="1" stop-color="#6ea882"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="32" cy="55" rx="20" ry="3.3" fill="#356a53" opacity=".16"/>
+  <g transform="translate(7 6) scale(1.4)">
+    <path d="M13.3 8.8h9.4l1.1 4.2c1.5 1.4 2.4 3.4 2.4 5.9v9.5c0 2.7-2.2 4.7-4.9 4.7h-6.6c-2.7 0-4.9-2-4.9-4.7v-9.5c0-2.5.9-4.5 2.4-5.9l1.1-4.2Z" fill="url(#smCarton)" stroke="#21594c" stroke-width="2.1" stroke-linejoin="round"/>
+    <rect x="12.7" y="5.2" width="10.6" height="4.1" rx="2" fill="url(#smCap)" stroke="#21594c" stroke-width="1.8"/>
+    <path d="M10.5 26.3c2.4 1.1 12.6 1.1 15 0v2.4c-2.4 1.1-12.6 1.1-15 0v-2.4Z" fill="url(#smBand)" stroke="#21594c" stroke-width="1.5" stroke-linejoin="round"/>
+    <rect x="11.4" y="16.8" width="5.5" height="3.6" rx="1.8" fill="#21594c"/>
+    <rect x="19.1" y="16.8" width="5.5" height="3.6" rx="1.8" fill="#21594c"/>
+    <path d="M16.9 18.4h2.2" stroke="#21594c" stroke-width="1.6"/>
+    <path d="M12.8 17.6h1.4M20.5 17.6h1.4" stroke="#ffffff" stroke-width="1" stroke-linecap="round" opacity=".85"/>
+    <path d="M12.8 15.6l2.8-.6M23.2 15.6l-2.8-.6" stroke="#21594c" stroke-width="1.4" stroke-linecap="round"/>
+    <path d="M16.2 23.7c1.2 1.2 3.3 1.2 4.5-.1" stroke="#21594c" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M26.6 9.2l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6.6-1.4Z" fill="#ffdc7a" stroke="#21594c" stroke-width="1" stroke-linejoin="round"/>
+  </g>
+  <path d="M53 12q.35 2.4 2.7 2.8-2.35.4-2.7 2.8-.35-2.4-2.7-2.8 2.35-.4 2.7-2.8Z" fill="#fff2b8"/>
+  <path d="M9 48q.3 2 2.2 2.3Q9.3 50.6 9 52.6q-.3-2-2.2-2.3 1.9-.3 2.2-2.3Z" fill="#fff2b8"/>
+</svg>

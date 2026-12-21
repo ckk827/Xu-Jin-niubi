@@ -136,9 +136,9 @@ try:
             expect(tab).to_have_attribute('aria-pressed','true')
         for key,label in [('daily','每天 00:00 刷新'),('weekly','每周一 04:00 刷新')]:
             section(key)
-            if key=='weekly': expect(spread.locator('.manual-empty')).to_be_visible()
+            if key=='weekly': expect(spread).to_contain_text('本周和奶蛙聊天 5 次')
             expect(spread.locator('.manual-list')).to_contain_text(label)
-            expect(spread.locator('.manual-row')).to_have_count(2 if key=='daily' else 0)
+            expect(spread.locator('.manual-row')).to_have_count(2 if key=='daily' else 3)
             snap(key)
         section('starter')
         for width in (390,800,1366):
@@ -267,8 +267,8 @@ try:
         p.wait_for_timeout(350)
         snap('preferences')
         click('高级设置')
-        p.locator('#clock-tools summary').click()
-        expect(p.locator('#clock-form')).to_be_visible()
+        expect(p.locator('#clock-tools')).to_have_count(0)
+        expect(p.locator('#identity-select')).to_have_count(0)
         c.put('/api/clock',json={'mode':'simulation','date':'2026-10-28','time':'07:00'}).raise_for_status()
         p.reload()
         p.locator('.clock-alert').click()

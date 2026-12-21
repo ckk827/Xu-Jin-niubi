@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 import unittest
@@ -106,6 +107,14 @@ class RecallTests(unittest.TestCase):
                  dict(user="对哦", assistant="好", relation="肯定")]
             self.assertFalse(dialogue_state(h, context(h, "后来呢")))
 
+    def test_confirmation_suffix_forms(self):
+        self.assertEqual(confirmation_target("你玩的是饥荒，是吧？"), "你玩的是饥荒，是吧")
+        self.assertEqual(confirmation_target("你周三值日，对不对？"), "你周三值日，对不对")
+        self.assertEqual(confirmation_target("你周六去打球，对不对呀？"), "你周六去打球，对不对呀")
+        for question in ("你去哪里，是吧？", "你玩饥荒还是星露谷，对不对？", "你去吗？还是不去？",
+                         "你去吗？玩得好吗？", "你看什么，是吧？", "你几点睡，对不对？", "或者去打球，是吧？"):
+            self.assertFalse(confirmation_target(question), question)
+
     def test_other_owner(self):
         d = data("我的猫叫雪球", "我的猫叫橘子")
         d["items"][0]["owner"] = "m2"
@@ -127,6 +136,184 @@ class RecallTests(unittest.TestCase):
         self.assertFalse(context(h,"换个话题，聊聊音乐"))
         h.append(dict(user="你为什么一直重复？",assistant="考试加油"))
         self.assertEqual(context(h,"周末去哪里玩"),[])
+
+
+class DialogueTurnTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import frog_chat
+        cls.chat = frog_chat
+
+    def recent(self, assistant="今天玩的是饥荒吗？"):
+        return [dict(user="我今天和同学一起玩游戏了", assistant=assistant, grounded=True)]
+
+    def test_affirmative_short_replies(self):
+        for message in ("对对对", "是的是的", "就是这个", "就是它", "对哦", "是的"):
+            self.assertEqual(self.chat.turn_relation(self.recent(), message, "延续"), "肯定", message)
+        self.assertEqual(self.chat.turn_relation(self.recent("你玩的是饥荒，是吧？"), "对对对", "延续"), "肯定")
+        ambiguous = [dict(user="我今天和同学一起玩游戏了", assistant="看喜剧还是科幻片？", grounded=True)]
+        self.assertEqual(self.chat.turn_relation(ambiguous, "对哦", "延续"), "延续")
+
+    def test_negative_short_replies(self):
+        for message in ("不是的", "才不是", "不是这个", "不是那个", "没", "没有", "不是呀", "并不是"):
+            self.assertEqual(self.chat.turn_relation(self.recent(), message, "延续"), "否定", message)
+
+    def test_corrective_short_replies(self):
+        for message in ("不是，换了一个", "没玩那个，今天玩的是饥荒",
+                        "换别的了，今天玩星露谷", "其实玩的是星露谷"):
+            for predicted in ("延续", "否定", "纠正"):
+                self.assertEqual(self.chat.turn_relation(self.recent(), message, predicted),
+                                 "纠正", (message, predicted))
+
+
+class AnswerTraceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import frog_chat
+        cls.chat = frog_chat
+        cls.config = dict(mode="ollama", model="test", api_base_url="")
+
+    def test_short_recall_followups_enter_recall_mode(self):
+        chat = self.chat
+
+        def model_result(config, task, payload, schema, **kwargs):
+            self.assertIs(schema, chat.RecallReply)
+            return chat.RecallReply(evidence="饥荒", reaction="nod", reply="你刚才说玩的是饥荒。")
+
+        for message in ("那你还记得吗", "还记得吗", "刚才说玩了什么"):
+            history = [dict(user="我今天和同学一起玩的是饥荒", assistant="听起来很开心呀。", grounded=True)]
+            trace = {}
+            with patch("engine.ollama", side_effect=model_result):
+                reply, reaction, relation = asyncio.run(
+                    chat.answer(self.config, history, message, trace=trace))
+            self.assertEqual(reply, "你刚才说玩的是饥荒。", message)
+            self.assertTrue(trace["recall_mode"], message)
+            self.assertEqual(trace["raw_reply"], "你刚才说玩的是饥荒。")
+            self.assertEqual(trace["final_reply"], reply)
+            self.assertEqual(trace["relation"], "延续")
+            self.assertFalse(trace["intervened"], trace["intervention_reasons"])
+
+    def test_confirmed_suffix_fact_feeds_short_followup(self):
+        chat = self.chat
+        history = [
+            dict(user="我今天和同学一起玩游戏了", assistant="你玩的是饥荒，是吧？", grounded=True),
+            dict(user="对", assistant="真好呀。", grounded=True, relation="肯定"),
+        ]
+        trace = {}
+
+        def model_result(config, task, payload, schema, **kwargs):
+            self.assertIs(schema, chat.RecallReply)
+            self.assertIn("用户已确认", payload["message"])
+            return chat.RecallReply(evidence="饥荒", reaction="nod", reply="你确认过玩的是饥荒。")
+
+        with patch("engine.ollama", side_effect=model_result):
+            reply, reaction, relation = asyncio.run(
+                chat.answer(self.config, history, "那你还记得吗", trace=trace))
+        self.assertEqual(reply, "你确认过玩的是饥荒。")
+        self.assertTrue(trace["recall_mode"])
+        self.assertFalse(trace["intervened"], trace["intervention_reasons"])
+
+    def test_recall_followup_without_evidence_is_honest(self):
+        chat = self.chat
+        trace = {}
+
+        def model_result(config, task, payload, schema, **kwargs):
+            self.assertIs(schema, chat.ChatReply)
+            self.assertIn("没有可引用", task)
+            self.assertIn("坦白不知道", task)
+            return chat.ChatReply(relation="其他", reaction="nod", reply="你还没跟我说过呢，我不知道。")
+
+        with patch("engine.ollama", side_effect=model_result):
+            reply, reaction, relation = asyncio.run(
+                chat.answer(self.config, [], "还记得吗", trace=trace))
+        self.assertFalse(trace["recall_mode"])
+        self.assertEqual(trace["relation"], relation)
+        self.assertEqual(trace["final_reply"], reply)
+        self.assertIn("不知道", reply)
+
+    def test_topic_switch_clears_old_history_and_memories(self):
+        chat = self.chat
+        history = [dict(user="我今天和同学玩的是饥荒", assistant="听起来很开心呀。", grounded=True)]
+        memories = [dict(类别="个人", 提供者="本人", 内容="我玩的是饥荒")]
+        trace = {}
+        calls = []
+
+        def model_result(config, task, payload, schema, **kwargs):
+            calls.append((task, payload, kwargs))
+            return chat.ChatReply(relation="延续", reaction="nod", reply="好呀。")
+
+        with patch("engine.ollama", side_effect=model_result):
+            reply, reaction, relation = asyncio.run(
+                chat.answer(self.config, history, "换个话题，聊点别的", memories, trace))
+        task, payload, kwargs = calls[-1]
+        self.assertEqual(kwargs.get("dialogue"), [])
+        self.assertNotIn("饥荒", task)
+        self.assertNotIn("饥荒", str(payload))
+        self.assertFalse(trace["recall_mode"])
+        self.assertEqual(len(memories), 1)
+
+        from queue import SimpleQueue
+        queue = SimpleQueue()
+
+        def fetch():
+            raise AssertionError("换话题后不应读取无关记忆")
+
+        with patch.object(chat.frog_tools, "plan", return_value=None), patch("engine.ollama", side_effect=model_result):
+            chat.request(queue, self.config, history, "换个话题，聊点别的", fetch=fetch)
+        reply, reaction, grounded, relation = queue.get()
+        self.assertFalse(grounded)
+
+    def test_confirmation_is_not_persisted_to_long_term_memory(self):
+        chat = self.chat
+        history = [dict(user="我今天和同学玩游戏了", assistant="你玩的是饥荒，是吧？", grounded=True)]
+        original = [dict(turn) for turn in history]
+        memories = []
+        trace = {}
+
+        def model_result(config, task, payload, schema, **kwargs):
+            self.assertIs(schema, chat.ChatReply)
+            return chat.ChatReply(relation="延续", reaction="nod", reply="好呀。")
+
+        with patch("engine.ollama", side_effect=model_result), patch("frog_chat.storage.mutate") as mutate:
+            reply, reaction, relation = asyncio.run(
+                chat.answer(self.config, history, "对", memories, trace))
+        self.assertEqual(relation, "肯定")
+        self.assertEqual(history, original)
+        self.assertEqual(memories, [])
+        mutate.assert_not_called()
+        self.assertEqual(trace["raw_reply"], "好呀。")
+        self.assertTrue(trace["intervened"])
+        self.assertIn("postprocess:relation", trace["intervention_reasons"])
+
+    def test_trace_records_retry_and_postprocess(self):
+        chat = self.chat
+        history = [dict(user="我只想说说", assistant="我在听。", grounded=True)]
+        trace = {}
+        replies = [
+            chat.ChatReply(relation="延续", reaction="nod", reply="他怎么能这样？"),
+            chat.ChatReply(relation="延续", reaction="nod", reply="你的心意没被看见，一定很难受。"),
+        ]
+        with patch("engine.ollama", side_effect=replies) as model:
+            reply, reaction, relation = asyncio.run(
+                chat.answer(self.config, history, "我认真给他准备了礼物，他一句谢谢都没说。", trace=trace))
+        self.assertEqual(model.call_count, 2)
+        self.assertEqual(reply, "你的心意没被看见，一定很难受。")
+        self.assertEqual(trace["raw_reply"], "他怎么能这样？")
+        self.assertEqual(trace["final_reply"], reply)
+        self.assertTrue(trace["intervened"])
+        self.assertEqual(trace["intervention_reasons"], ["retry:unexpected_question"])
+        self.assertEqual(relation, trace["relation"])
+
+        trace = {}
+        with patch("engine.ollama", return_value=chat.ChatReply(
+                relation="延续", reaction="nod", reply="晚安，做个好梦。")):
+            reply, reaction, relation = asyncio.run(
+                chat.answer(self.config, [], "晚安奶蛙", trace=trace))
+        self.assertEqual(reaction, "nap")
+        self.assertEqual(relation, "其他")
+        self.assertTrue(trace["intervened"])
+        self.assertIn("postprocess:reaction", trace["intervention_reasons"])
+        self.assertIn("postprocess:relation", trace["intervention_reasons"])
 
 if __name__=="__main__" and "--live" in sys.argv:
     from qt_runtime import prepare_qt_runtime

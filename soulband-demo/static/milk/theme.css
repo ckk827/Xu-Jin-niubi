@@ -316,11 +316,8 @@ progress::-webkit-progress-value{background:#65ac8a}
 .settings-menu button{transition:none}
 .settings-body .wide{grid-column:1/-1}
 .settings-body .settings-caption,.profile-heading h2{margin:0;font-weight:600;font-size:18px}
-.profile-heading,.resident-list,.resident-list>span{display:flex;align-items:center;gap:12px}
-.profile-heading,.resident-list{margin-bottom:18px}
-.profile-heading .avatar,.resident-list .avatar{border-radius:50%}
-.resident-list{flex-wrap:wrap;gap:12px 20px}
-.resident-list>span{font-size:14px;gap:8px;overflow-wrap:anywhere;min-width:0}
+.profile-heading{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.profile-heading .avatar{border-radius:50%}
 .settings-body :is(#profile-form,#member-add-form){display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap}
 .settings-body :is(#profile-form,#member-add-form) .field{flex:1 1 210px;margin:0}
 .settings-body :is(#profile-form,#member-add-form) .btn{min-height:48px;margin:0;background:var(--brand);color:white}
@@ -520,3 +517,42 @@ body:has(.gift-scene) .room-banner .frog{visibility:hidden}
 body:has(#practice-shade){overflow-anchor:none}
 .home-award{display:flex;align-items:center;flex-wrap:wrap;gap:8px;background:#fff2c7;color:#654822;border-radius:14px;padding:10px 14px;margin-bottom:16px}
 .home-award small{color:#725a36}
+
+/* Editable room name on the home heading */
+.room-heading{display:flex;align-items:center;gap:9px;min-width:0}
+.room-heading h1{overflow-wrap:anywhere}
+.room-rename-btn{display:inline-flex;align-items:center;gap:4px;flex:none;padding:4px 10px;border:1px solid var(--brand-line);border-radius:999px;background:#fffef8;color:var(--brand);font:inherit;font-size:12px;font-weight:600;line-height:1.4;cursor:pointer}
+.room-rename-btn:hover:not(:disabled){background:var(--brand-soft)}
+.room-rename-btn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.room-rename-btn svg{flex:none}
+
+/* Members panel: two-column member cards with an aligned add-member row */
+@media(min-width:1061px){
+ .settings-body .member-overview{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
+}
+.settings-body .member-panel{padding:22px}
+.member-panel .resident-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.member-panel .resident-card{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding:10px 11px;border-radius:16px;background:#fffaf0;border:1px solid #ece3cf}
+.member-panel .resident-person{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
+.member-panel .resident-person .avatar{flex:none;width:34px;height:34px;border-radius:50%;font-size:14px}
+.member-panel .resident-meta{min-width:0;flex:1}
+.member-panel .resident-name{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;font-size:14px;line-height:1.4}
+.member-panel .resident-name strong{overflow-wrap:anywhere}
+.member-panel .resident-name .title-capsule{margin-left:0}
+.member-panel .resident-me{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;background:#eef5ee;border:1px solid #cfe0cf;color:#21594c;font-size:12px;font-weight:700;line-height:1.5;white-space:nowrap}
+.member-panel .resident-devices{flex:none;min-height:32px;padding:4px 10px;margin:0;font-size:13px;white-space:nowrap;border:1px solid var(--brand-line);background:#eef5ee;color:var(--brand-strong)}
+.member-panel .resident-reason{margin:0}
+.member-panel .resident-add{margin-top:2px;padding-top:16px;border-top:1px solid var(--line-soft)}
+.member-panel .resident-add .fineprint{margin:0 0 10px}
+.settings-body .member-panel #member-add-form{display:flex;align-items:flex-end;gap:10px;flex-wrap:nowrap;margin:0}
+.settings-body .member-panel #member-add-form .field{flex:1 1 auto;min-width:0;margin:0}
+.settings-body .member-panel #member-add-form .field label{margin-bottom:6px;font-size:13px;color:var(--ink-2)}
+.settings-body .member-panel #member-add-form input{width:100%;height:46px;min-height:46px;padding:0 14px;border-radius:14px}
+.settings-body .member-panel #member-add-form .btn{flex:none;height:46px;min-height:46px;margin:0;padding:0 18px;white-space:nowrap;background:var(--brand);color:#fff}
+.settings-body .member-panel #member-add-form .btn:hover:not(:disabled){background:var(--brand-strong)}
+@media(max-width:720px){
+ .settings-body .member-panel{padding:18px}
+}
+@media(max-width:620px){
+ .member-panel .resident-list{grid-template-columns:1fr}
+}

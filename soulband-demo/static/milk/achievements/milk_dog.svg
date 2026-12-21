@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="奶狗">
+  <defs>
+    <linearGradient id="mdHead" x1="20" y1="24" x2="44" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff3b4"/>
+      <stop offset="1" stop-color="#f4c24f"/>
+    </linearGradient>
+    <linearGradient id="mdEar" x1="10" y1="20" x2="22" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f8d385"/>
+      <stop offset="1" stop-color="#e2a443"/>
+    </linearGradient>
+    <linearGradient id="mdMuzzle" x1="32" y1="38" x2="32" y2="51" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fffef6"/>
+      <stop offset="1" stop-color="#ffe8b8"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="32" cy="55" rx="22" ry="3.4" fill="#7d5518" opacity=".15"/>
+  <g transform="translate(7 6) scale(1.4)">
+    <path d="M10.4 11.8C6.6 12.8 5 17.1 6.7 20.9c1 2.2 3.4 2.3 4.6.5 1-1.6.7-4.4.3-6.9-.2-1.3-.5-2.2-1.2-2.7Z" fill="url(#mdEar)" stroke="#21594c" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M25.6 11.8c3.8 1 5.4 5.3 3.7 9.1-1 2.2-3.4 2.3-4.6.5-1-1.6-.7-4.4-.3-6.9.2-1.3.5-2.2 1.2-2.7Z" fill="url(#mdEar)" stroke="#21594c" stroke-width="2" stroke-linejoin="round"/>
+    <ellipse cx="18" cy="19.4" rx="9.2" ry="8.8" fill="url(#mdHead)" stroke="#21594c" stroke-width="2.1"/>
+    <ellipse cx="18" cy="23.2" rx="5.6" ry="4" fill="url(#mdMuzzle)" stroke="#21594c" stroke-width="1.6"/>
+    <circle cx="14.4" cy="18.5" r="1.35" fill="#21594c"/>
+    <circle cx="21.6" cy="18.5" r="1.35" fill="#21594c"/>
+    <circle cx="13.9" cy="18" r=".5" fill="#ffffff"/>
+    <circle cx="21.1" cy="18" r=".5" fill="#ffffff"/>
+    <path d="M16.5 21.1c.6-.9 2.4-.9 3 0-.2 1.1-1 1.8-1.5 1.8s-1.3-.7-1.5-1.8Z" fill="#21594c"/>
+    <path d="M18 23.1v1.4m0 0c-.8 1.2-2.1 1.1-2.7.2m2.7-.2c.8 1.2 2.1 1.1 2.7.2" stroke="#21594c" stroke-width="1.5" stroke-linecap="round"/>
+    <ellipse cx="11.8" cy="22.3" rx="1.35" ry=".8" fill="#f3a68c" opacity=".68"/>
+    <ellipse cx="24.2" cy="22.3" rx="1.35" ry=".8" fill="#f3a68c" opacity=".68"/>
+    <path d="M13.4 11.2c1.2-.7 2.5-.7 3.6.1M22.6 11.2c-1.2-.7-2.5-.7-3.6.1" stroke="#dea23a" stroke-width="1.4" stroke-linecap="round"/>
+  </g>
+  <path d="M54 12q.35 2.4 2.7 2.8-2.35.4-2.7 2.8-.35-2.4-2.7-2.8 2.35-.4 2.7-2.8Z" fill="#fff1b4"/>
+  <path d="M9 48q.3 2 2.2 2.3Q9.3 50.6 9 52.6q-.3-2-2.2-2.3 1.9-.3 2.2-2.3Z" fill="#fff1b4"/>
+</svg>

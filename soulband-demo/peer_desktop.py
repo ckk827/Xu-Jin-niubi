@@ -1,4 +1,7 @@
 """Windows member client: pair, collect this session and show native notifications."""
+import ipaddress
+import os
+from urllib.parse import urlsplit
 import json
 import sys
 import time
@@ -9,9 +12,98 @@ import lan_trust
 from sensing import POLL_SECONDS, WindowsSampler, VERSION
 from qt_runtime import prepare_qt_runtime
 
-CA_FILE = Path(__file__).resolve().parent / "soulband-ca.crt"
-if not CA_FILE.exists():
-    CA_FILE = Path(__file__).resolve().parent / "data/tls/soulband-ca.crt"
+ROOT = Path(__file__).resolve().parent
+CA_FILE = ROOT / "ca.pem"
+if not getattr(sys, "frozen", False):
+    edition = os.getenv("SOULBAND_EDITION")
+    CA_FILE = (ROOT / "data/editions" / edition / "tls/ca.pem"
+               if edition in ("user", "developer") else ROOT / "data/tls/soulband-ca.crt")
+
+
+def _dev_http_available():
+    if getattr(sys, "frozen", False):
+        return False
+    if os.getenv("SOULBAND_EDITION", "").strip().lower() not in ("", "developer", "test"):
+        return False
+    database = os.getenv("SOULBAND_DB")
+    if database:
+        try:
+            return not Path(database).resolve().is_relative_to((ROOT / "data/editions/user").resolve())
+        except (OSError, ValueError):
+            return False
+    return True
+
+
+def _check_transport(base, opted_in):
+    url = urlsplit(base)
+    if (not url.hostname or url.username is not None or url.path or url.query or url.fragment
+            or url.port == 0 or "\\" in base or any(c.isspace() for c in base)):
+        raise ValueError("地址无效")
+    if url.scheme == "https":
+        return
+    if url.scheme == "http" and opted_in and _dev_http_available():
+        # Avoid resolving a DNS name again between validation and credential submission.
+        ip = ipaddress.ip_address(url.hostname)
+        if (ip.is_loopback or ip.is_link_local or any(ip in net for net in _LAN_NETWORKS)):
+            return
+    raise ValueError("请使用 HTTPS；仅开发测试可勾选 HTTP 并填写局域网 IP")
+
+
+_LAN_NETWORKS = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")))
+
+
+def _invitation_hint(exc):
+    if exc.args == ("加入邀请已过期，请宿主重新复制加入邀请",):
+        return "加入邀请已过期，请宿主重新复制加入邀请"
+    return "加入邀请不完整或证书无效，请让宿主重新复制"
+
+
+def _diagnostic_address(base):
+    try:
+        url = urlsplit(base)
+        if url.scheme in ("https", "http") and url.hostname and "%" not in url.hostname:
+            ip = ipaddress.ip_address(url.hostname)
+            host = f"[{ip}]" if ip.version == 6 else str(ip)
+            return f"{url.scheme}://{host}" + (f":{url.port}" if url.port else "")
+    except ValueError:
+        pass
+    return "地址已隐藏"
+
+
+_VERIFY_DETAILS = {
+    2: "unable to get issuer certificate", 9: "certificate is not yet valid",
+    10: "certificate has expired", 18: "self-signed certificate",
+    19: "self-signed certificate in certificate chain",
+    20: "unable to get local issuer certificate", 21: "unable to verify the first certificate",
+    62: "hostname mismatch", 64: "IP address mismatch",
+}
+
+
+def _safe_diagnostic_detail(exc):
+    try:
+        tls = lan_trust.tls_failure(exc)
+    except AttributeError:  # Some wrapped SSL errors lack verify_message.
+        tls = None
+    if tls:
+        code = tls["verify_code"]
+        if type(code) is not int or not 0 <= code <= 999:
+            code = None
+        # lan_trust maps reason to fixed Chinese messages. Never copy verify_message.
+        tls = dict(reason=tls["reason"], verify_code=code,
+                   verify_detail=_VERIFY_DETAILS.get(code, tls["reason"]))
+        message = tls["reason"]
+    elif isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        hint = {401: "登录码或会话无效，请重新配对", 403: "无权访问，请核对成员身份",
+                422: "请检查填写内容", 429: "请求过于频繁，请稍后重试"}.get(status, "宿主未接受请求，请检查登录码和宿主状态")
+        message = f"HTTP {status}，{hint}" if type(status) is int and 100 <= status <= 599 else hint
+    elif isinstance(exc, httpx.TimeoutException):
+        message = "连接超时，请检查网络并重试"
+    elif isinstance(exc, OSError):
+        message = "无法读取本机状态，请检查系统权限"
+    else:
+        message = "请确认设备在同一局域网、宿主已开启联机并允许防火墙访问"
+    return {"error": message, "tls": tls}
 
 
 def tls_context():
@@ -91,7 +183,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     code_label=QLabel('成员登录码');form_layout.addWidget(code_label)
     code = QLineEdit(pair_code); code.setMaxLength(10); code.setPlaceholderText("一次性 10 位成员登录码"); form_layout.addWidget(code)
     allow = QCheckBox("允许局域网 HTTP 样例测试；外部网络必须使用 HTTPS"); form_layout.addWidget(allow)
-    if embedded:allow.hide()
+    if embedded or not _dev_http_available():allow.hide()
     if embedded:code_label.hide();code.hide()
     else:manual.hide()
     def manual_changed(checked):
@@ -135,7 +227,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         value=app.clipboard().text().strip()
         try:invite=lan_trust.parse(value)
         except ValueError as exc:
-            status.setText(str(exc) if value.startswith(lan_trust.PREFIX) else '请让宿主点击“复制加入邀请”，不是“复制地址”。');return
+            status.setText(_invitation_hint(exc) if value.startswith(lan_trust.PREFIX) else '请让宿主点击“复制加入邀请”，不是“复制地址”。');return
         incoming['invite']=invite;host.setText(invite['address']);code.setFocus()
         if invite.get('code'):
             code.setText(invite['code']);pair()
@@ -146,6 +238,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     copy_error.clicked.connect(lambda:app.clipboard().setText(json.dumps(diagnostics,ensure_ascii=False,indent=2)))
 
     def connection_context(base):
+        _check_transport(base, active.get("http_opt_in", False))
         return lan_trust.context(trust["pem"]) if trust["base"]==base or base in trust['bases'] else tls_context()
 
     class Worker(QThread):
@@ -156,7 +249,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         def run(self):
             try: self.finished_data.emit(self.task())
             except Exception as exc:
-                self.failed.emit({'error':str(exc),'tls':lan_trust.tls_failure(exc)})
+                self.failed.emit(_safe_diagnostic_detail(exc))
 
     def run(task, done):
         if active["job"]:
@@ -166,11 +259,9 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         worker.finished_data.connect(done)
         def failed(value):
             diagnostics.clear()
-            diagnostics.update(revision=lan_trust.CONNECTION_REVISION,address=active['address'] or account.get('base') or host.text().strip(),
-                               **value)
-            if diagnostics['address'].startswith(lan_trust.PREFIX):
-                diagnostics['address']=incoming['invite']['address'] if incoming['invite'] else '连接信息尚未解析'
-            confirmed=bool(trust['pem']) and diagnostics['address'].rstrip('/') in [trust['base'],*trust['bases']]
+            base = active['address'] or account.get('base') or ''
+            diagnostics.update(revision=lan_trust.CONNECTION_REVISION, address=_diagnostic_address(base), **value)
+            confirmed=bool(trust['pem']) and base in [trust['base'],*trust['bases']]
             diagnostics['host_ca_confirmed']=confirmed
             if confirmed:diagnostics['confirmed_ca_sha256']=lan_trust.certificate(trust['pem'])['ca_sha256']
             if value['tls']:
@@ -190,8 +281,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     def request(path, body=None, method=None):
         with httpx.Client(timeout=10, trust_env=False, follow_redirects=False, verify=connection_context(account["base"])) as client:
             response = client.request(method or ("POST" if body is not None else "GET"), account["base"] + "/api" + path, headers={"Authorization": "Bearer " + account["token"]}, json=body)
-            if not response.is_success:
-                raise RuntimeError(response.json().get("detail", "连接失败"))
+            response.raise_for_status()
             return response.json()
 
     def paired(value, collect_on_join=False):
@@ -203,7 +293,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         if collect_on_join:
             collect.setChecked(True)
         script = QWebEngineScript(); script.setName("Soulband paired identity"); script.setInjectionPoint(QWebEngineScript.DocumentCreation); script.setWorldId(QWebEngineScript.MainWorld)
-        script.setSourceCode("sessionStorage.setItem('soulband-token'," + json.dumps(account["token"]) + ");localStorage.setItem('soulband-member'," + json.dumps(account["member_id"]) + ");")
+        script.setSourceCode("if (location.origin === new URL(" + json.dumps(account["base"]) + ").origin) { sessionStorage.setItem('soulband-token'," + json.dumps(account["token"]) + ");localStorage.setItem('soulband-member'," + json.dumps(account["member_id"]) + "); }")
         web.page().scripts().insert(script); web.setUrl(QUrl(account["base"].rstrip("/") + "/?theme=milk"))
         status.setText("已配对 · " + account["member_name"] + (" · 等待首次采样" if collect.isChecked() else " · 采集未开启"))
         form.hide()
@@ -241,14 +331,11 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
 
     def pair():
         if active['job'] or account:return
-        import ipaddress
-        import socket
-        from urllib.parse import urlparse
         value=host.text().strip();invite=None
         if value.startswith('soulband:'):
             try:invite=lan_trust.parse(value)
             except ValueError as exc:
-                status.setText(str(exc));return
+                status.setText(_invitation_hint(exc));return
             incoming['invite']=invite;host.setText(invite['address'])
         elif incoming['invite'] and value==incoming['invite']['address']:
             invite=incoming['invite']
@@ -256,17 +343,13 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
         if invite and invite.get('code'):
             if invite['expires_at']<=time.time():status.setText('加入邀请已过期，请宿主重新复制加入邀请');return
             code.setText(invite['code'])
-        base = (invite['address'] if invite else value).rstrip("/"); parsed = urlparse(base)
-        if parsed.scheme not in ("https", "http") or not parsed.hostname or parsed.path or parsed.query or parsed.fragment or parsed.username:
-            QMessageBox.warning(window, "地址无效", "请输入 http(s)://宿主地址:端口"); return
-        if parsed.scheme == "http":
-            try:
-                addresses = [ipaddress.ip_address(v[4][0]) for v in socket.getaddrinfo(parsed.hostname, parsed.port or 80)]
-                valid = all(a.is_private or a.is_loopback for a in addresses)
-            except OSError:
-                valid = False
-            if not allow.isChecked() or not valid:
-                QMessageBox.warning(window, "连接未授权", "HTTP 仅允许明确勾选后的局域网测试"); return
+        base = (invite['address'] if invite else value).rstrip("/")
+        active["http_opt_in"] = allow.isChecked()
+        try:
+            _check_transport(base, active["http_opt_in"])
+        except ValueError:
+            QMessageBox.warning(window, "连接未授权", "请填写有效的 HTTPS 宿主地址；仅开发测试可勾选 HTTP 并填写局域网 IP")
+            return
         entered = code.text().strip()
         if len(entered)!=10:
             status.setText('请粘贴宿主的加入邀请；手动连接时需填写 10 位成员登录码。');return
@@ -316,7 +399,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
             active['address']=selected
             with httpx.Client(timeout=10, trust_env=False, verify=connection_context(selected)) as client:
                 response = client.post(selected + "/api/access/redeem", json={"code": entered, "platform": "pc"})
-                if not response.is_success: raise RuntimeError(response.json().get("detail", "配对失败"))
+                response.raise_for_status()
                 return {**response.json(), "base": selected}
         status.setText('正在连接宿主…')
         copy_error.hide()
@@ -332,7 +415,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
                 try:
                     sample = WindowsSampler().sample()
                 except OSError as exc:
-                    raise RuntimeError(f"读取这台电脑状态失败：{exc}") from exc
+                    raise OSError("读取这台电脑状态失败") from exc
                 account["sequence"] += 1
                 account["was_collecting"] = True
                 result = request("/pc/heartbeat", {**sample, "sequence": account["sequence"], "sampled_at": time.time()})
@@ -377,7 +460,7 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
     timer = QTimer(window); timer.timeout.connect(tick); timer.start(POLL_SECONDS * 1000)
     tray.activated.connect(lambda _: window.window().showNormal())
     if args.smoke_test:
-        allow.setChecked(True); code.setText(args.code); collect.setChecked(True)
+        allow.setChecked(_dev_http_available()); code.setText(args.code); collect.setChecked(True)
         QTimer.singleShot(0, pair)
         def capture():
             def verify(value):
@@ -410,10 +493,10 @@ def create_member_widget(host_address="https://", pair_code="", *, smoke_test=Fa
 
 
 def main():
-    import argparse, os
+    import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--smoke-test", action="store_true")
-    parser.add_argument("--host", default="http://127.0.0.1:8765")
+    parser.add_argument("--host", default="http://127.0.0.1:8765" if _dev_http_available() else "https://")
     parser.add_argument("--code", default="")
     args = parser.parse_args()
     if args.smoke_test:

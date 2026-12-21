@@ -1,12 +1,15 @@
 """Reviewed business operations shared by native and web clients."""
+import base64
 import copy
+import hashlib
+import re
 import time
 import uuid
 from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response
-from pydantic import BaseModel, Field, SecretStr, model_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 import engine
 import frog_growth
 import local_login
@@ -22,8 +25,35 @@ class Profile(BaseModel):
     name: str = Field(min_length=1, max_length=20)
 
 
+AVATAR_PRESETS = {"initial", "big", "little", "milk_egg", "milk_dog", "milk_capy", "milk_mouse", "soy_milk"}
+AVATAR_NAME = re.compile(r"[a-zA-Z0-9_-]{8,64}\.(png|webp|jpg)")
+AVATAR_MIME = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
+AVATAR_LIMIT = 512 * 1024
+
+
+def avatar_path(filename: str):
+    if not AVATAR_NAME.fullmatch(filename):
+        return None
+    folder = db.DB_PATH.parent.resolve() / "avatars"
+    path = folder / filename
+    if folder.resolve() != folder or path.is_symlink():
+        return None
+    return path
+
+
 class PersonalProfile(Profile):
-    avatar: Literal["initial", "big", "little"] | None = None
+    avatar: str | None = None
+
+    @field_validator("avatar")
+    @classmethod
+    def validate_avatar(cls, value):
+        if value is None or value in AVATAR_PRESETS:
+            return value
+        if value.startswith("custom:"):
+            path = avatar_path(value.removeprefix("custom:"))
+            if path and path.is_file():
+                return value
+        raise HTTPException(400, "头像无效或文件不存在")
 
 
 class Registration(PersonalProfile):
@@ -70,14 +100,66 @@ def complete_starter(step: Literal["agreement","affairs","settings"], request: R
     return db.transact(save, bump=lambda: changed)
 
 
+def editable_profile(state, request: Request):
+    member_id = request.state.member_id
+    if state.get("profile_ready") and member_id == "m1" and not request.state.local_demo:
+        raise HTTPException(403, "房主的本机资料只能在本机修改")
+    return require_member(state, member_id)
+
+
+class AvatarUpload(BaseModel):
+    data_url: str
+
+
+@router.post("/profile/avatar")
+def upload_avatar(body: AvatarUpload, request: Request):
+    header, _, encoded = body.data_url.partition(",")
+    ext = next((key for key, mime in AVATAR_MIME.items() if header == f"data:{mime};base64"), None)
+    if not ext:
+        raise HTTPException(400, "仅支持 PNG、JPEG 和 WebP 头像")
+    if len(encoded) > 4 * ((AVATAR_LIMIT + 2) // 3):
+        raise HTTPException(400, "头像不能超过 512 KiB")
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        raise HTTPException(400, "头像 Base64 编码无效") from None
+    if len(data) > AVATAR_LIMIT:
+        raise HTTPException(400, "头像不能超过 512 KiB")
+    valid = {
+        "png": data.startswith(b"\x89PNG\r\n\x1a\n"),
+        "jpg": data.startswith(b"\xff\xd8\xff"),
+        "webp": data.startswith(b"RIFF") and data[8:12] == b"WEBP",
+    }
+    if not valid[ext]:
+        raise HTTPException(400, "头像文件头与格式不符")
+
+    filename = f"{request.state.member_id}_{hashlib.sha256(data).hexdigest()[:16]}.{ext}"
+    path = avatar_path(filename)
+    if path is None:
+        raise HTTPException(400, "头像路径无效")
+    avatar = f"custom:{filename}"
+
+    def save(state):
+        person = editable_profile(state, request)
+        path.parent.mkdir(exist_ok=True)
+        try:
+            with path.open("xb") as output:
+                output.write(data)
+        except FileExistsError:
+            if not path.is_file() or path.read_bytes() != data:
+                raise HTTPException(409, "头像文件冲突") from None
+        person["avatar"] = avatar
+
+    db.mutate(save)
+    return {"ok": True, "avatar": avatar, "url": f"/api/avatars/{filename}"}
+
+
 @router.put("/profile")
-def profile(body: PersonalProfile, request: Request, x_member_id: str = Header(default="m1")):
+def profile(body: PersonalProfile, request: Request):
     if not body.name.strip():
         raise HTTPException(400, "昵称不能为空")
     def save(state):
-        if state.get("profile_ready") and x_member_id == "m1" and not request.state.local_demo:
-            raise HTTPException(403, "房主的本机资料只能在本机修改")
-        person = require_member(state, x_member_id)
+        person = editable_profile(state, request)
         person["name"] = body.name.strip()
         if body.avatar is not None:
             person["avatar"] = body.avatar

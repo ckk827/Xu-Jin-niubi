@@ -1,6 +1,8 @@
 """Constrained desktop tools. Planning never receives the room database or credentials."""
 from datetime import date, timedelta
 from decimal import Decimal
+import hashlib
+import json
 import re
 from typing import Literal
 from pydantic import BaseModel, Field, PrivateAttr
@@ -32,10 +34,28 @@ CUES = re.compile(r'值日|值班|换班|互换|调班|轮到|轮值|排班|任�
 FOLLOWUP = re.compile(r'^(?:那|那么)?(?:明天|后天|昨天|今天|我|我的|他|她|谁|.{1,5}呢)[呢吗呀啊？?。]*$')
 
 
+PUBLIC_REQUEST = re.compile(
+    r"^(?:请)?(?:帮我|替我)?(?:(?:公开)?(?:提交|发布|新增|增加|提出|提|公开)"
+    r"(?:一?[个条份])?(?:公开)?(?:寝室|宿舍)?(?:诉求|需求|建议)|申请修订(?:公约)?)"
+    r"[，,:：\s]*(.*)$", re.S)
+PROPOSAL_REQUEST = re.compile(
+    r"(?:请)?(?:帮我|我)?(重新生成|生成|同意|确认|审核通过)(?:一?[个份])?(?:当前|最新)?"
+    r"(?:的)?(?:待审(?:核)?的?)?(?:寝室)?(?:公约)?草案[。！!]*")
+
+
 async def plan(config, history, message):
+    message = message.strip()
+    if LISTEN.search(message):
+        return None
+    public = PUBLIC_REQUEST.fullmatch(message)
+    if public and re.fullmatch(r"(?:(?:可以吗|吗|怎么操作)[。？！!?]*|[？?]+)", public[1]):
+        return None
+    if public or PROPOSAL_REQUEST.fullmatch(message):
+        return Plan(tool="demand" if public else "covenant", day="不限", mine=False,
+                    pending=False, person="", subject="")
     previous = history[-1] if history and history[-1].get("tool") in ("tasks","covenant","bills") else None
     follow = previous and FOLLOWUP.fullmatch(message)
-    if LISTEN.search(message) or not (follow or CUES.search(message)):
+    if not (follow or CUES.search(message)):
         return None
     question = previous["user"] if follow else ""
     result = await engine.ollama(config, GUIDE, {"上一问": question, "当前": message}, Plan,
@@ -57,7 +77,7 @@ async def plan(config, history, message):
     if result.tool in ("bill", "assign", "settle", "complete", "swap", "demand") and re.search(
             r"(?:不要|不想|别|不用|先不|暂不|取消|没有|还没).{0,5}(?:记账|记一|安排|结清|还清|提交|发布|完成|换班|添加|标记)", message):
         return None
-    if result.tool == "demand" and not re.search("提交|公开|发布|提.*诉求|申请修订",message):
+    if result.tool == "demand":
         return None
     if result.tool == "assign" and not re.search("安排|新增|添加|创建|加个|加一|派给|布置", message):
         return None
@@ -171,9 +191,10 @@ def amend(form, message, fetch):
 
 
 def public_preview(room, text):
-    if len(text) < 2:
-        return "想让大家看到什么内容呀？", None
-    return ("以你的名字向全寝室公开诉求\n"+text+"\n公约仍需另行审核。",
+    text = text.strip()
+    if not 2 <= len(text) <= 1500 or not re.search(r"\w", text):
+        return "请另写 2 至 1500 字的公开正文，例如“公开提个建议：晚上请戴耳机”。不会引用之前的私聊。", None
+    return ("公开范围 · 全体室友可见（署名提交）\n诉求正文\n"+text+"\n本人确认后才公开，公约仍需另行审核。",
             dict(tool="demand", stamp=room["stamp"], text=text))
 
 
@@ -188,7 +209,7 @@ def task_preview(room, title, owner, target):
 
 
 def covenant_rows(message, room):
-    if REVIEW.search(message):
+    if REVIEW.search(message) or PROPOSAL_REQUEST.fullmatch(message.strip()):
         return []
     clauses, names = room["clauses"], room["members"]
     quiet = [c for c in clauses if c["kind"] == "quiet"]
@@ -218,6 +239,39 @@ def covenant_text(rows):
         "\n".join([heading, text, *notes]) for heading, text, notes in rows)
 
 
+def proposal_room(fetch):
+    """Use an authenticated API transport bound to the current room and member."""
+    state = fetch("GET", "/api/state")
+    latest = state["proposals"][-1] if state["proposals"] else None
+    room = dict(owner=state["identity"]["member_id"], room_id=state.get("room_id"),
+                members={m["id"]: m["name"] for m in state["members"]},
+                review=latest, clauses=(engine.active_proposal(state) or {}).get("clauses", []),
+                public_demands=[d for d in state["demands"] if d.get("visibility", "public") == "public"])
+    room["stamp"] = hashlib.sha256(json.dumps(room, sort_keys=True).encode()).hexdigest()
+    return room
+
+
+def confirm_proposal(fetch, form):
+    """Called only by an explicit confirmation, with the same authenticated transport."""
+    room = proposal_room(fetch)
+    if form["stamp"] != room["stamp"]:
+        raise ValueError("寝室记录已变化，请重新核对草案。")
+    if form["tool"] == "generate" and room["public_demands"]:
+        return fetch("POST", "/api/proposals/generate")
+    review = room["review"]
+    if (form["tool"] == "approve" and review and review["status"] == "draft"
+            and review["id"] == form["proposal_id"] and not review["conflicts"]
+            and room["owner"] not in review["approvals"]):
+        return fetch("POST", f"/api/proposals/{review['id']}/approve")
+    raise ValueError("请重新核对待确认操作。")
+
+
+def revision_notice(review):
+    if (review.get("version") or 1) > 1:
+        return "草案已更新，旧确认已作废，需各成员重新确认。\n"
+    return ""
+
+
 def resolve(plan, message, room):
     """Return a verifiable reply and optional uncommitted form."""
     me, names = room["owner"], room["members"]
@@ -227,16 +281,37 @@ def resolve(plan, message, room):
         return label, dict(tool=tool, stamp=room["stamp"], **fields)
 
     if tool == "covenant":
-        if REVIEW.search(message):
+        action = PROPOSAL_REQUEST.fullmatch(message.strip())
+        if action and action[1].endswith("生成"):
+            if "public_demands" not in room:
+                return "请到寝室公约确认生成草案。只使用公开诉求，生成后仍需全员审核。", None
+            if not room["public_demands"]:
+                return "请先提交公开诉求，再生成公约草案。", None
+            return (f"确认后根据 {len(room['public_demands'])} 条公开诉求生成公约草案。"
+                    "新草案不沿用旧确认，需各成员分别审核。", dict(tool="generate", stamp=room["stamp"]))
+        if action or REVIEW.search(message):
             review = room.get("review")
             if not review:
                 return "还没有公约草案。", None
             if review["status"] != "draft":
                 return "当前公约已生效。" if room["clauses"] else "暂无待审核草案。", None
+            notice = revision_notice(review)
             if review["conflicts"]:
-                return "最新草案还有分歧，请先到寝室公约里协商。", None
+                return notice + "最新草案还有分歧，请先到寝室公约里协商。", None
+            if action:
+                if me in review["approvals"]:
+                    return notice + "你已经确认过这版草案。", None
+                if not review.get("id") or not review.get("clauses"):
+                    return notice + "请到寝室公约查看待审全文并确认。", None
+                rows = covenant_rows("", dict(room, clauses=review["clauses"]))
+                lines = [notice + f"待审草案 v{review['version']} · {review['title']}"]
+                if review.get("valid_until"):
+                    lines.append("有效期至 " + review["valid_until"])
+                lines.extend("\n".join([heading, text, *notes]) for heading, text, notes in rows)
+                lines.append(f"仅代表{names[me]}本人同意本版，全员确认后生效。")
+                return "\n".join(lines), dict(tool="approve", stamp=room["stamp"], proposal_id=review["id"])
             waiting = [name for k,name in names.items() if k not in review["approvals"]]
-            return (f"草案 v{review['version']} · 已确认 {len(names)-len(waiting)}/{len(names)}"
+            return (notice + f"草案 v{review['version']} · 已确认 {len(names)-len(waiting)}/{len(names)}"
                     + "\n待确认：" + "、".join(waiting)
                     + ("\n原公约仍在生效。" if room["clauses"] else "\n尚未生效。")), None
         rows = covenant_rows(message, room)
@@ -245,8 +320,9 @@ def resolve(plan, message, room):
         return covenant_text(rows), None
 
     if tool == "demand":
-        text = re.sub(r"^(?:请|帮我|请帮我)?(?:提交|发布|公开|增加|新增|提一条)(?:一条|一个)?(?:公开)?(?:诉求|需求|建议)?[，：: ]*", "", message)
-        return public_preview(room, text)
+        request = PUBLIC_REQUEST.fullmatch(message.strip())
+        text = request[1] if request else ""
+        return public_preview(room, "" if re.fullmatch(r"吧?[。！!]*", text) else text)
 
     if tool == "bill":
         amounts = AMOUNT.findall(message)

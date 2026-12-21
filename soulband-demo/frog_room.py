@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt, QTimer, QRectF, QPointF
 from PySide6.QtGui import QColor, QPainter, QPixmap, QPainterPath
 from math import hypot, sin, pi
 from PySide6.QtGui import QRadialGradient, QRegion, QPen, QFont, QTransform, QLinearGradient
-from PySide6.QtWidgets import QWidget, QAbstractButton
+from PySide6.QtWidgets import QWidget, QAbstractButton, QDialog, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QFrame
 from Milk_Frog_Qt.frog import clock, DURATION, curve, TouchSequence, Footsteps, STEP_MS
 
 
@@ -92,6 +92,112 @@ BED_PHASES = ("climb", "tuck", "sleep", "wake", "descend")
 FURNITURE = ("mount", "playing", "dismount", "watch") + BED_PHASES
 
 
+NOTE_RECT = QRectF(696, 30, 124, 102)
+ALBUM_RECT = QRectF(708, 190, 118, 132)
+
+POPUP_STYLE = """
+QDialog { background: #f8f7ef; }
+QLabel { color: #244b42; font: 14px "Microsoft YaHei UI"; }
+QLabel#popupTitle { font-size: 19px; font-weight: 600; color: #205a49; }
+QLabel#popupHint { color: #5d7468; font-size: 12px; }
+QLabel#emptyBox { background: #fff7d6; color: #5d7468; border: 1px solid #eddc9b; border-radius: 12px; padding: 12px; }
+QFrame#popupCard { background: #fffdf0; border: 1px solid #eadfbc; border-radius: 12px; }
+QLabel#taskTitle { font-weight: 600; color: #244b42; }
+QLabel#taskMeta { color: #5d7468; font-size: 12px; }
+QLabel#taskDone { background: #dff0d8; color: #2f6a4d; border-radius: 8px; padding: 2px 8px; font-size: 12px; }
+QLabel#taskPending { background: #ffe6b8; color: #855a14; border-radius: 8px; padding: 2px 8px; font-size: 12px; }
+QLabel#memoryText { color: #244b42; }
+QPushButton { background: #f9ebbd; border: 0; border-radius: 11px; padding: 8px 14px; color: #244b42; font: 14px "Microsoft YaHei UI"; }
+QPushButton:hover { background: #f8dc83; }
+QPushButton#primary { background: #246552; color: white; }
+QPushButton#primary:hover { background: #317963; }
+"""
+
+
+def duty_entries(state, today=None):
+    """Today's public duty/task entries, read-only from shared state."""
+    if not isinstance(state, dict):
+        return []
+    if today is None:
+        try:
+            import storage
+            today = storage.business_now(state).date().isoformat()
+        except Exception:
+            today = datetime.now().date().isoformat()
+    today = str(today)
+    members = {m.get("id"): m.get("name") for m in state.get("members", []) or [] if isinstance(m, dict)}
+    entries = []
+    for task in state.get("tasks", []) or []:
+        if not isinstance(task, dict):
+            continue
+        due = str(task.get("due", "")).strip()
+        if due not in ("今天", today):
+            continue
+        owner = task.get("owner")
+        name = members.get(owner) if owner is not None else None
+        entries.append({
+            "title": str(task.get("title") or "公共任务").strip() or "公共任务",
+            "owner": str(name).strip() if name else "未指定",
+            "done": bool(task.get("done")),
+        })
+    return entries
+
+
+def filter_room_memories(rows):
+    """Keep only explicitly room-public memories; never personal or short."""
+    result = []
+    for row in rows or ():
+        if isinstance(row, dict):
+            data = row
+        elif hasattr(row, "keys"):
+            data = {key: row[key] for key in row.keys()}
+        elif isinstance(row, (tuple, list)) and len(row) >= 4:
+            data = {"id": row[0], "owner": row[1], "kind": row[2], "text": row[3]}
+        else:
+            continue
+        if data.get("kind") != "room":
+            continue
+        text = data.get("text")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        result.append({"id": data.get("id"), "owner": data.get("owner"),
+                       "kind": "room", "text": text.strip()})
+    return result
+
+
+def load_today_duty():
+    import storage
+    state = storage.read()
+    try:
+        today = storage.business_now(state).date().isoformat()
+    except Exception:
+        today = datetime.now().date().isoformat()
+    return duty_entries(state, today)
+
+
+def load_room_memories():
+    """Read frog_memories without writes; only room-public rows can leave this function."""
+    import time
+    try:
+        import storage
+        with storage.LOCK, storage.connection() as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='frog_memories'"
+            ).fetchone()
+            if not exists:
+                return []
+            rows = conn.execute(
+                "SELECT id, owner, kind, text FROM frog_memories "
+                "WHERE kind = 'room' AND (expires IS NULL OR expires > ?) ORDER BY updated DESC",
+                (time.time(),),
+            ).fetchall()
+    except Exception:
+        return None
+    return filter_room_memories([
+        {"id": row[0], "owner": row[1], "kind": row[2], "text": row[3]} for row in rows
+    ])
+
+
 class FrogRoom(QWidget):
     def __init__(self, pet):
         super().__init__()
@@ -99,7 +205,7 @@ class FrogRoom(QWidget):
         self.touch = TouchSequence()
         self.steps = Footsteps()
         self.setMinimumSize(300, 310)
-        self.setAccessibleName("奶蛙的荷塘小屋，点奶蛙互动，点地毯走动，点篮球跳舞，点电脑看奶蛙玩游戏，点床铺打盹，点阳台看荷塘")
+        self.setAccessibleName("奶蛙的荷塘小屋，点奶蛙互动，点地毯走动，点篮球跳舞，点电脑看奶蛙玩游戏，点床铺打盹，点阳台看荷塘，点便签看今日值日，点相册看寝室回忆")
         self.setMouseTracking(True)
         self.scene = QPixmap(str(Path(__file__).parent / "static/milk/pond-room.png"))
         self.speaker = None
@@ -107,10 +213,14 @@ class FrogRoom(QWidget):
         self.computer = RoomItem(self, "奶蛙的电脑", "想看我跳荷叶吗？", self.visit_computer)
         self.bed = RoomItem(self, "奶蛙的床铺", "陪我打个盹？", self.visit_bed)
         self.balcony = RoomItem(self, "阳台", "陪我看看荷塘？", self.visit_balcony)
-        self.items = (self.bed, self.computer, self.dance_button, self.balcony)
+        self.duty_note = RoomItem(self, "今日值日便签", "看看今天谁值日？", self.open_duty_note)
+        self.memory_album = RoomItem(self, "寝室回忆相册", "翻翻我们的寝室回忆？", self.open_memory_album)
+        self.items = (self.bed, self.computer, self.dance_button, self.balcony, self.duty_note, self.memory_album)
         # Autonomous visits call the action directly and are not user interactions.
-        for item in self.items:
+        for item in (self.bed, self.computer, self.dance_button, self.balcony):
             item.clicked.connect(self.pet.record_play)
+        self.duty_dialog = None
+        self.album_dialog = None
         self.autonomous = False
         self.listened = False
         self.last_visit = None
@@ -145,6 +255,13 @@ class FrogRoom(QWidget):
         self.autonomous = False
         self.timer.stop()
         self.light_timer.stop()
+        for name in ("duty_dialog", "album_dialog"):
+            dialog = getattr(self, name, None)
+            if dialog is not None:
+                try:
+                    dialog.close()
+                except RuntimeError:
+                    pass
         self.touch = TouchSequence()
         if self.phase:
             self.phase = None
@@ -199,6 +316,158 @@ class FrogRoom(QWidget):
         pane.quadTo(882,682,882,607)
         pane.closeSubpath()
         self.balcony.set_shape(transform.map(pane))
+        note = QPainterPath()
+        note.addRoundedRect(NOTE_RECT, 10, 10)
+        self.duty_note.set_shape(transform.map(note))
+        album = QPainterPath()
+        album.addRoundedRect(ALBUM_RECT, 10, 10)
+        self.memory_album.set_shape(transform.map(album))
+
+    def _popup(self, title):
+        dialog = QDialog(self, Qt.Dialog | Qt.WindowCloseButtonHint)
+        dialog.setWindowTitle(title)
+        dialog.setStyleSheet(POPUP_STYLE)
+        dialog.setFixedWidth(400)
+        dialog.setWindowModality(Qt.WindowModal)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        return dialog
+
+    def _open_popup(self, attr, dialog):
+        old = getattr(self, attr, None)
+        if old is not None:
+            try:
+                old.close()
+            except RuntimeError:
+                pass
+        setattr(self, attr, dialog)
+        dialog.finished.connect(lambda _result=0, name=attr, shown=dialog: self._popup_closed(name, shown))
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _popup_closed(self, attr, dialog):
+        if getattr(self, attr, None) is dialog:
+            setattr(self, attr, None)
+
+    def open_affairs(self):
+        companion = getattr(self.pet, "companion", None)
+        leave = getattr(companion, "leave_room", None)
+        if callable(leave):
+            leave("affairs")
+
+    def open_duty_note(self):
+        dialog = self._popup("今日值日便签 · 宿伴")
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(10)
+        title = QLabel("今日值日便签")
+        title.setObjectName("popupTitle")
+        layout.addWidget(title)
+        hint = QLabel("只读查看当前寝室的今日值日与公共任务")
+        hint.setObjectName("popupHint")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        try:
+            entries = load_today_duty()
+        except Exception:
+            entries = None
+        if entries is None:
+            message = QLabel("暂时读不到今日轮值")
+            message.setObjectName("emptyBox")
+            message.setWordWrap(True)
+            layout.addWidget(message)
+        elif not entries:
+            message = QLabel("今天暂时没有值日或公共任务，轻松一下吧。")
+            message.setObjectName("emptyBox")
+            message.setWordWrap(True)
+            layout.addWidget(message)
+        else:
+            for entry in entries:
+                card = QFrame()
+                card.setObjectName("popupCard")
+                box = QVBoxLayout(card)
+                box.setContentsMargins(12, 9, 12, 9)
+                box.setSpacing(4)
+                top = QHBoxLayout()
+                top.setSpacing(8)
+                name = QLabel(entry["title"])
+                name.setObjectName("taskTitle")
+                name.setWordWrap(True)
+                status = QLabel("已完成" if entry["done"] else "待完成")
+                status.setObjectName("taskDone" if entry["done"] else "taskPending")
+                status.setAlignment(Qt.AlignCenter)
+                top.addWidget(name, 1)
+                top.addWidget(status)
+                box.addLayout(top)
+                meta = QLabel("负责人：" + entry["owner"])
+                meta.setObjectName("taskMeta")
+                box.addWidget(meta)
+                layout.addWidget(card)
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        close_button = QPushButton("关掉")
+        close_button.setAutoDefault(False)
+        close_button.clicked.connect(dialog.close)
+        go_button = QPushButton("去共同生活查看")
+        go_button.setObjectName("primary")
+        go_button.setAutoDefault(False)
+        def go_affairs():
+            self.open_affairs()
+            dialog.close()
+        go_button.clicked.connect(go_affairs)
+        footer.addWidget(close_button)
+        footer.addWidget(go_button)
+        layout.addLayout(footer)
+        dialog.adjustSize()
+        self._open_popup("duty_dialog", dialog)
+
+    def open_memory_album(self):
+        dialog = self._popup("寝室回忆相册 · 宿伴")
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(10)
+        title = QLabel("寝室回忆相册")
+        title.setObjectName("popupTitle")
+        layout.addWidget(title)
+        hint = QLabel("只展示已公开给全寝室的回忆，个人与短期记忆不会显示在这里。")
+        hint.setObjectName("popupHint")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        try:
+            memories = load_room_memories()
+        except Exception:
+            memories = None
+        if memories is None:
+            message = QLabel("暂时读不到寝室回忆，请稍后再试")
+            message.setObjectName("emptyBox")
+            message.setWordWrap(True)
+            layout.addWidget(message)
+        elif not memories:
+            message = QLabel("还没有共享的寝室回忆，去聊天里保存并公开给寝室吧")
+            message.setObjectName("emptyBox")
+            message.setWordWrap(True)
+            layout.addWidget(message)
+        else:
+            for memory in memories:
+                card = QFrame()
+                card.setObjectName("popupCard")
+                box = QVBoxLayout(card)
+                box.setContentsMargins(12, 10, 12, 10)
+                label = QLabel(memory["text"])
+                label.setObjectName("memoryText")
+                label.setWordWrap(True)
+                label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                box.addWidget(label)
+                layout.addWidget(card)
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        close_button = QPushButton("关掉")
+        close_button.setAutoDefault(False)
+        close_button.clicked.connect(dialog.close)
+        footer.addWidget(close_button)
+        layout.addLayout(footer)
+        dialog.adjustSize()
+        self._open_popup("album_dialog", dialog)
 
     def ball_home(self):
         return QPointF(.078*self.width(), .604*self.height()), min(self.width(),self.height())*.041
@@ -706,6 +975,139 @@ class FrogRoom(QWidget):
                 p.drawEllipse(QPointF(x,y),3,3)
         p.restore()
 
+    def draw_room_items(self, p):
+        p.save()
+        p.scale(self.width()/1254,self.height()/1254)
+        self.draw_duty_note(p)
+        self.draw_memory_album(p)
+        p.restore()
+
+    @staticmethod
+    def draw_duty_note(p):
+        r = NOTE_RECT
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(93, 62, 25, 46))
+        p.drawRoundedRect(r.translated(0, 5), 11, 11)
+        p.save()
+        p.translate(r.center().x(), r.top() + 1)
+        p.rotate(-3)
+        p.setBrush(QColor(246, 206, 120, 235))
+        p.drawRoundedRect(QRectF(-22, -10, 44, 18), 4, 4)
+        p.restore()
+        paper = QPainterPath()
+        paper.addRoundedRect(r, 10, 10)
+        p.setBrush(QColor("#fff7d1"))
+        p.setPen(QPen(QColor("#e5c15b"), 2))
+        p.drawPath(paper)
+        fold = QPainterPath()
+        fold.moveTo(r.right() - 22, r.bottom())
+        fold.lineTo(r.right(), r.bottom() - 22)
+        fold.lineTo(r.right(), r.bottom() - 4)
+        fold.quadTo(r.right() - 4, r.bottom(), r.right() - 22, r.bottom())
+        fold.closeSubpath()
+        p.setBrush(QColor("#efd894"))
+        p.setPen(QPen(QColor("#d9b34a"), 1.5))
+        p.drawPath(fold)
+        p.setPen(QColor("#2f6653"))
+        font = QFont("Microsoft YaHei UI")
+        font.setPixelSize(18)
+        font.setWeight(QFont.DemiBold)
+        p.setFont(font)
+        p.drawText(QRectF(r.left() + 8, r.top() + 8, r.width() - 16, 24), Qt.AlignCenter, "今日值日")
+        p.setPen(QPen(QColor("#e9c96a"), 2, Qt.DashLine))
+        p.drawLine(QPointF(r.left() + 12, r.top() + 34), QPointF(r.right() - 12, r.top() + 34))
+        for i in range(2):
+            x = r.left() + 13
+            y = r.top() + 43 + i * 18
+            p.setPen(QPen(QColor("#6f9b85"), 1.6))
+            p.setBrush(QColor("#fffdf0"))
+            p.drawRoundedRect(QRectF(x, y, 11, 11), 2.5, 2.5)
+            if i == 0:
+                p.setPen(QPen(QColor("#3f8168"), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                p.drawLine(QPointF(x + 2.5, y + 5.5), QPointF(x + 4.8, y + 8.2))
+                p.drawLine(QPointF(x + 4.8, y + 8.2), QPointF(x + 8.8, y + 2.8))
+            p.setPen(QPen(QColor("#d8c48c"), 2.2, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(x + 18, y + 5.5), QPointF(r.right() - 23 - i * 10, y + 5.5))
+        leaf = QPainterPath()
+        leaf.moveTo(r.left() + 24, r.bottom() - 10)
+        leaf.quadTo(r.left() + 31, r.bottom() - 21, r.left() + 43, r.bottom() - 18)
+        leaf.quadTo(r.left() + 39, r.bottom() - 7, r.left() + 24, r.bottom() - 10)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#96c17f"))
+        p.drawPath(leaf)
+
+    @staticmethod
+    def draw_memory_album(p):
+        r = ALBUM_RECT
+        cx = r.center().x()
+        p.setPen(QPen(QColor("#c8a66b"), 2))
+        p.drawLine(QPointF(cx, r.top() - 16), QPointF(r.left() + 10, r.top() + 4))
+        p.drawLine(QPointF(cx, r.top() - 16), QPointF(r.right() - 10, r.top() + 4))
+        p.setPen(QPen(QColor("#b88c4d"), 1.5))
+        p.setBrush(QColor("#f2c45f"))
+        p.drawEllipse(QPointF(cx, r.top() - 16), 4, 4)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(76, 55, 24, 45))
+        p.drawRoundedRect(r.translated(0, 5), 11, 11)
+        p.setBrush(QColor("#7fa878"))
+        p.setPen(QPen(QColor("#4e7759"), 2))
+        p.drawRoundedRect(r, 10, 10)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#678f63"))
+        p.drawRoundedRect(QRectF(r.left() + 3, r.top() + 3, 14, r.height() - 6), 5, 5)
+        for i in range(4):
+            p.setPen(QPen(QColor("#f7e6ac"), 2.4))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QPointF(r.left() + 10, r.top() + 18 + i * 30), 4, 6)
+        frame = QRectF(r.left() + 24, r.top() + 12, r.width() - 38, r.height() - 38)
+        p.setPen(QPen(QColor("#e2d3a3"), 1.5))
+        p.setBrush(QColor("#fffdf1"))
+        p.drawRoundedRect(frame, 5, 5)
+        photo = frame.adjusted(5, 5, -5, -25)
+        p.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(photo, 3, 3)
+        p.setClipPath(clip)
+        sky = QLinearGradient(photo.left(), photo.top(), photo.left(), photo.bottom())
+        sky.setColorAt(0, QColor("#aee0dd"))
+        sky.setColorAt(0.55, QColor("#f7f0c7"))
+        sky.setColorAt(1, QColor("#8fc3a4"))
+        p.setPen(Qt.NoPen)
+        p.setBrush(sky)
+        p.drawRect(photo)
+        p.setBrush(QColor("#ffe27a"))
+        p.drawEllipse(QPointF(photo.right() - 12, photo.top() + 12), 5, 5)
+        p.setBrush(QColor("#8fc9b0"))
+        p.drawEllipse(QPointF(photo.center().x(), photo.bottom() - 8), photo.width() * 0.46, 10)
+        pad = QPainterPath()
+        pad.addEllipse(QPointF(photo.center().x() - 8, photo.bottom() - 12), 19, 7)
+        p.setBrush(QColor("#9ccc78"))
+        p.drawPath(pad)
+        for fx, fy, s in ((photo.center().x() - 9, photo.bottom() - 16, 1.0),
+                          (photo.center().x() + 12, photo.bottom() - 14, .8)):
+            p.setBrush(QColor("#6c9560"))
+            p.drawEllipse(QPointF(fx, fy), 6 * s, 4 * s)
+            p.setBrush(QColor("#fff8cf"))
+            p.drawEllipse(QPointF(fx - 2 * s, fy - 4 * s), 1.6 * s, 1.6 * s)
+            p.drawEllipse(QPointF(fx + 2 * s, fy - 4 * s), 1.6 * s, 1.6 * s)
+        p.restore()
+        p.setPen(QColor("#4f6f5b"))
+        font = QFont("Microsoft YaHei UI")
+        font.setPixelSize(14)
+        font.setWeight(QFont.DemiBold)
+        p.setFont(font)
+        p.drawText(QRectF(frame.left(), frame.bottom() - 20, frame.width(), 18), Qt.AlignCenter, "寝室回忆")
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#f3b56d"))
+        ribbon = QPainterPath()
+        ribbon.moveTo(r.right() - 22, r.top() + 5)
+        ribbon.lineTo(r.right() - 12, r.top() + 5)
+        ribbon.lineTo(r.right() - 12, r.bottom() - 4)
+        ribbon.lineTo(r.right() - 17, r.bottom() - 10)
+        ribbon.lineTo(r.right() - 22, r.bottom() - 4)
+        ribbon.closeSubpath()
+        p.drawPath(ribbon)
+
     def paintEvent(self, event):
         # Render once at physical resolution, including after a monitor change.
         ratio = self.devicePixelRatioF()
@@ -722,12 +1124,14 @@ class FrogRoom(QWidget):
                 scaled = self.scene.scaled(pixels, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
                 scaled.setDevicePixelRatio(ratio)
                 p.drawPixmap(0, 0, scaled)
+                self.draw_room_items(p)
                 self.draw_light(p)
         now = clock()
         t = now-self.start
         x,y,scale = self.position()
         with QPainter(self) as p:
-            p.drawPixmap(0,0,self.background)
+            p.setClipRect(event.rect())
+            p.drawPixmap(0, 0, self.background)
             p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
             seat = self.seat_fraction(t)
             if self.phase == "watch":

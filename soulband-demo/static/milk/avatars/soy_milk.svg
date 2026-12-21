@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="豆奶">
+  <defs>
+    <linearGradient id="soyBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f0faf5"/>
+      <stop offset=".55" stop-color="#d6efe2"/>
+      <stop offset="1" stop-color="#acd7c2"/>
+    </linearGradient>
+    <radialGradient id="soyGlow" cx=".3" cy=".24" r=".72">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" fill="url(#soyBg)"/>
+  <circle cx="64" cy="62" r="58" fill="url(#soyGlow)"/>
+  <circle cx="101" cy="30" r="8" fill="#ffffff" opacity=".32"/>
+  <circle cx="25" cy="96" r="10" fill="#ffffff" opacity=".22"/>
+  <ellipse cx="64" cy="108" rx="31" ry="7" fill="#3f7c62" opacity=".16"/>
+  <g transform="translate(16 13) scale(2.6667)">
+    <path d="M13.3 8.8h9.4l1.1 4.2c1.5 1.4 2.4 3.4 2.4 5.9v9.5c0 2.7-2.2 4.7-4.9 4.7h-6.6c-2.7 0-4.9-2-4.9-4.7v-9.5c0-2.5.9-4.5 2.4-5.9l1.1-4.2Z" fill="#fff3cf" stroke="#21594c" stroke-width="2.1" stroke-linejoin="round"/>
+    <rect x="12.7" y="5.2" width="10.6" height="4.1" rx="2" fill="#f2c75a" stroke="#21594c" stroke-width="1.8"/>
+    <path d="M10.5 26.3c2.4 1.1 12.6 1.1 15 0v2.4c-2.4 1.1-12.6 1.1-15 0v-2.4Z" fill="#8fc49a" stroke="#21594c" stroke-width="1.5" stroke-linejoin="round"/>
+    <rect x="11.4" y="16.8" width="5.5" height="3.6" rx="1.8" fill="#21594c"/>
+    <rect x="19.1" y="16.8" width="5.5" height="3.6" rx="1.8" fill="#21594c"/>
+    <path d="M16.9 18.4h2.2" stroke="#21594c" stroke-width="1.6"/>
+    <path d="M12.8 17.6h1.4M20.5 17.6h1.4" stroke="#ffffff" stroke-width="1" stroke-linecap="round" opacity=".85"/>
+    <path d="M12.8 15.6l2.8-.6M23.2 15.6l-2.8-.6" stroke="#21594c" stroke-width="1.4" stroke-linecap="round"/>
+    <path d="M16.2 23.7c1.2 1.2 3.3 1.2 4.5-.1" stroke="#21594c" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M26.6 9.2l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6.6-1.4Z" fill="#f2c75a" stroke="#21594c" stroke-width="1" stroke-linejoin="round"/>
+  </g>
+</svg>

@@ -20,7 +20,6 @@ from typing import Literal
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, Response, JSONResponse
 from fastapi.exceptions import RequestValidationError
-from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -39,6 +38,7 @@ import model_connection
 import local_model_setup
 import room_messages
 import frog_memory
+import frog_tools
 import cache_settings
 import task_settings
 import demand_api
@@ -399,12 +399,26 @@ app.include_router(frog_memory.router)
 app.middleware("http")(access.protect)
 
 
+@app.get("/api/avatars/{filename}")
+def read_avatar(filename: str):
+    path = business.avatar_path(filename)
+    if path is None or not path.is_file():
+        raise HTTPException(404, "头像不存在")
+    return FileResponse(path, media_type=business.AVATAR_MIME[path.suffix[1:]],
+                        headers={"Cache-Control": "private, max-age=3600",
+                                 "X-Content-Type-Options": "nosniff"})
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError):
     # Default validation details include the offending input, potentially the password.
     if request.url.path.startswith("/api/local-account"):
         return JSONResponse({"detail": "请检查昵称和密码格式"}, status_code=422)
-    return await request_validation_exception_handler(request, exc)
+    if request.url.path in ("/api/settings", "/api/settings/test") and any(
+        tuple(error["loc"]) == ("body", "model") for error in exc.errors()
+    ):
+        return JSONResponse({"detail": "请填写有效的模型 ID，服务网址请填入 API 地址。"}, status_code=422)
+    return JSONResponse({"detail": "请求参数缺失或格式不正确，请检查后重试。"}, status_code=422)
 
 
 @app.get("/api/health")
@@ -443,6 +457,21 @@ def companion_status(state, owner):
             "due": [t["id"] for t in mine if not t["done"] and t["due"] in ("今天", day)]}
 
 
+class RoomNameInput(BaseModel):
+    name: str
+
+
+@app.put("/api/room/name")
+def rename_room(body: RoomNameInput, request: Request):
+    if not request.state.local_demo or request.state.member_id != "m1":
+        raise HTTPException(403, "仅限本机房主修改寝室名称")
+    name = body.name.strip()
+    if not 1 <= len(name) <= 24:
+        raise HTTPException(400, "寝室名称须为 1–24 个字符")
+    db.mutate(lambda state: state.update(room_name=name))
+    return {"ok": True, "room_name": name}
+
+
 @app.get("/api/state")
 def state_view(request: Request, x_member_id: str = Header(default="m1"), since: int | None = None):
     with db.read_snapshot() as (raw, conn):
@@ -450,8 +479,11 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
             x_member_id = raw["members"][0]["id"]
         password_set = local_login.credential(conn) is not None
         growth = None
-        if request.state.local_demo and x_member_id == "m1" and "starter_steps" in raw:
+        local_owner = request.state.local_demo and x_member_id == "m1"
+        key = frog_growth.equipped_key(conn)
+        if (local_owner or key) and "starter_steps" in raw:
             growth = frog_growth.progress(raw["starter_steps"], conn=conn, state=raw)
+        titles = frog_growth.achievement_view(raw, growth, key)
     identity = {"member_id": x_member_id, "local_demo": request.state.local_demo,
                 "seat": getattr(request.state, "seat", False),
                 "platform": getattr(request.state, "platform", None)}
@@ -461,26 +493,26 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
         identity["companion"]["setup_pending"] = bool(raw.get("room_setup_pending") or raw["mode"]=="unconfigured")
         identity["guided"] = bool(raw.get("guided_start"))
         identity["profile_ready"] = bool(raw.get("profile_ready"))
-        if x_member_id == "m1":
+        if local_owner:
             identity["starter"] = raw.get("starter_steps")
             identity["password_set"] = password_set
-            # Only the local account owns progress. A generated room ID distinguishes
-            # an actual creation from a seeded demo or an unfinished setup.
-            if raw.get("profile_ready"):
-                created = raw.get("room_id") and not raw.get("room_setup_pending")
-                identity["achievements"] = ["warm_home"] if created else []
+            identity.update(titles)
+            identity["achievements"] = [item["key"] for item in titles["achievement_items"]
+                                        if item["unlocked"]]
             if growth is not None:
                 identity["growth"] = growth
     analysis = raw.get("analysis")
     analysis_expired = analysis and analysis.get("context_key") != sensing.analysis_key(raw)
+    room_name = raw.get("room_name") or "我们的寝室"
     if since is not None and since == raw["revision"] and not analysis_expired:
         # Unchanged structure still carries live device freshness and busy state,
         # so the client can update labels without rebuilding the page.
-        return {"unchanged": True, "revision": raw["revision"], "server_time": time.time(),
+        return {"unchanged": True, "room_name": room_name, "revision": raw["revision"], "server_time": time.time(),
                 "runtime": {k: v for k, v in runtime.items() if k != "last_signature"},
                 "live": live_view(raw),
                 "identity": identity}
     state = sensing.prepare(raw)
+    state["room_name"] = room_name
     state.pop("starter_steps",None)
     state.pop("guided_start",None)
     state.pop("profile_ready",None)
@@ -525,13 +557,21 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
     for key in ("adjustments", "swaps"):
         state.setdefault(key, [])
     for person in state["members"]:
+        if person["id"] == "m1":
+            person["title"] = (titles["equipped_title"] or {}).get("title", "")
+        else:
+            person.setdefault("title", "")
         for device in person["devices"]:
             device.pop("peer_key", None)
+    _add_execution_scopes(state)
+    return state
+
+
+def _add_execution_scopes(state):
     for proposal in state["proposals"]:
         for clause in proposal["clauses"]:
             if clause["kind"] == "quiet":
                 clause["execution_scope"] = quiet_rules.scope(clause, [m["id"] for m in state["members"]])
-    return state
 
 
 class DemandInput(BaseModel):
@@ -556,9 +596,15 @@ def add_demand(body: DemandInput, x_member_id: str = Header(default="m1")):
 
 @app.post("/api/proposals/generate")
 async def generate_proposal():
+    return await _generate_proposal()
+
+
+async def _generate_proposal(check_preview=None):
     await acquire_inference()
     try:
         snapshot = db.read()
+        if check_preview:
+            check_preview(snapshot)
         if snapshot.get("room_setup_pending"):
             raise HTTPException(409, "请先选择寝室人数")
         if not any(d.get("visibility", "public") == "public" for d in snapshot["demands"]):
@@ -567,6 +613,8 @@ async def generate_proposal():
         try:
             output = await engine.generate(snapshot)
             def change(state):
+                if check_preview:
+                    check_preview(state)
                 roster = [(m["id"], m["name"]) for m in state["members"]]
                 previous_roster = [(m["id"], m["name"]) for m in snapshot["members"]]
                 if (roster != previous_roster or len(state["proposals"]) != len(snapshot["proposals"])
@@ -628,7 +676,13 @@ def revise(proposal_id: str, body: EditProposal):
 
 @app.post("/api/proposals/{proposal_id}/approve")
 async def approve(proposal_id: str, x_member_id: str = Header(default="m1")):
+    return await _approve(proposal_id, x_member_id)
+
+
+async def _approve(proposal_id, x_member_id, check_preview=None):
     snapshot = db.read()
+    if check_preview:
+        check_preview(snapshot)
     reviewed = next((p for p in snapshot["proposals"] if p["id"] == proposal_id), None)
     receipt = None
     receipt_source = None
@@ -652,6 +706,8 @@ async def approve(proposal_id: str, x_member_id: str = Header(default="m1")):
                 receipt = {"tool": "record_covenant", "proposal_id": proposal_id, "clauses": len(reviewed["clauses"])}
                 receipt_source = "程序受控记录"
     def change(state):
+        if check_preview:
+            check_preview(state)
         person = member(state, x_member_id)
         item = next((p for p in state["proposals"] if p["id"] == proposal_id), None)
         if not item or item["id"] != state["proposals"][-1]["id"]:
@@ -811,8 +867,8 @@ def settings(body: SettingsInput):
         raise HTTPException(403,"用户版请选择真实模型")
     try:
         model_connection.save(body)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from None
+    except ValueError:
+        raise HTTPException(422, "请检查模型 ID、服务地址和密钥设置") from None
     runtime["error"] = None
     return {"ok": True}
 
@@ -829,8 +885,8 @@ async def test_model_connection(body: SettingsInput):
         else:
             await engine.ollama(candidate, "连接测试，请返回 reply 字段，内容为连接成功", {}, engine.PrivateReply)
         return {"ok": True, "message": "连接成功，模型已通过 JSON 响应校验"}
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from None
+    except ValueError:
+        raise HTTPException(422, "请检查模型 ID、连接配置和响应格式") from None
     except RuntimeError as exc:
         raise HTTPException(502, str(exc)) from None
 
@@ -1014,11 +1070,10 @@ def frog_records(state, owner, tool):
         result["tasks"] = [{k: t[k] for k in ("id", "owner", "due", "title", "done")}
                            for t in state["tasks"]]
     elif tool == "covenant":
-        result["clauses"] = (engine.active_proposal(state) or {}).get("clauses", [])
-        latest = state["proposals"][-1] if state["proposals"] else {}
-        if latest:
-            result["review"] = dict(status=latest["status"], approvals=latest.get("approvals", []),
-                                    conflicts=bool(latest.get("conflicts")), version=latest.get("version"))
+        # Use the same projection and stamp as the authenticated /api/state preview.
+        view = {**state, "identity": {"member_id": owner}, "proposals": copy.deepcopy(state["proposals"])}
+        _add_execution_scopes(view)
+        return frog_tools.proposal_room(lambda method, path: view)
     elif tool in ("bills", "settle"):
         result["bills"] = [b for b in state["bills"] if not b.get("cancelled_at")]
     elif tool not in ("bill", "demand"):
@@ -1057,8 +1112,52 @@ class FrogCommit(BaseModel):
     fields: BillInput | DemandInput | business.SwapInput | FrogComplete | FrogSettlement | business.TaskInput
 
 
+class FrogGenerateFields(BaseModel, extra="forbid"):
+    pass
+
+
+class FrogApproveFields(BaseModel, extra="forbid"):
+    proposal_id: str = Field(min_length=1)
+
+
+class FrogProposalCommit(BaseModel, extra="forbid"):
+    tool: Literal["generate", "approve"]
+    stamp: str
+    fields: FrogGenerateFields | FrogApproveFields
+
+
 @app.post("/api/frog-memory/business/confirm")
-def frog_confirm(body: FrogCommit, request: Request):
+async def frog_confirm(body: FrogCommit | FrogProposalCommit, request: Request):
+    owner = request.state.member_id
+    if isinstance(body, FrogProposalCommit):
+        def check_preview(state):
+            if request.headers.get("x-frog-room") != (state.get("room_id") or "initial"):
+                raise HTTPException(409, "寝室已变化，请重新预览")
+            room = frog_records(state, owner, "covenant")
+            if room["stamp"] != body.stamp:
+                raise HTTPException(409, "寝室记录已变化，请重新预览")
+            review = room["review"]
+            if body.tool == "approve" and (
+                not review or review["status"] != "draft" or review["id"] != body.fields.proposal_id
+                or review["conflicts"] or owner in review["approvals"]
+            ):
+                raise HTTPException(409, "待审草案已变化，请重新核对")
+            return room
+
+        if body.tool == "generate" and isinstance(body.fields, FrogGenerateFields):
+            result = await _generate_proposal(check_preview)
+            return {"owner": owner, "ok": True, "version": result.get("version")}
+        if body.tool == "approve" and isinstance(body.fields, FrogApproveFields):
+            room = check_preview(db.read())
+            result = await _approve(body.fields.proposal_id, owner, check_preview)
+            return {"owner": owner, "ok": True, "version": result["version"],
+                    "confirmed": len(result["approvals"]), "total": len(room["members"]),
+                    "active": result["status"] == "active"}
+        raise HTTPException(422, "请核对公约操作内容")
+    return _frog_confirm_record(body, request)
+
+
+def _frog_confirm_record(body: FrogCommit, request: Request):
     owner = request.state.member_id
     # Same lock as the normal host routes. Revalidate before delegating to them.
     with db.LOCK:

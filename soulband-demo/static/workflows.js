@@ -115,6 +115,8 @@ document.addEventListener('click',event=>{
   const b=event.target.closest('[data-action]');if(!b||b.disabled)return;
   const action=b.dataset.action,id=b.dataset.id;
   if(action==='affairs-task-modal')return affairsTaskModal(b.dataset.form);
+  if(action==='avatar-upload'){document.getElementById('avatar-upload-input')?.click();return;}
+  if(action==='avatar-crop-confirm'){confirmAvatarCrop();return;}
   const operations={
     'complete-suggested':async()=>{await api('/tasks/'+ui.confirmTask+'/complete','POST');ui.confirmTask=null;},
     'adjust-vote':()=>api('/adjustments/'+id+'/vote','POST',{approve:b.dataset.approve==='true'}),
@@ -167,14 +169,215 @@ function nicknameForm(first=false){
   const draft=form?.dataset.owner===owner&&form.dataset.dirty==='true';
   const name=draft?form.querySelector('#profile-name').value:current.name;
   const selected=draft?form.elements.namedItem('avatar').value:saved;
+  const choices=[['initial','昵称缩写'],['big','大奶蛙'],['little','小奶蛙'],['milk_egg','奶蛋'],['milk_dog','奶狗'],['milk_capy','奶豚'],['milk_mouse','奶鼠'],['soy_milk','豆奶']];
+  if(saved.startsWith('custom:'))choices.push([saved,'自定义头像']);
   return `<form id="${id}" data-owner="${esc(owner)}" data-dirty="${!!draft}">
-    <div id="profile-preview">${avatar({...current,avatar:selected,name})}<strong>${esc(name.trim()||'你的昵称')}</strong><small>室友看到的样子</small></div>
+    <div id="profile-preview">${avatar({...current,avatar:selected,name})}<strong>${esc(name.trim()||'你的昵称')}</strong></div>
     <fieldset class="frog-avatars"><legend>我的头像</legend>
-    ${[['initial','昵称缩写'],['big','大奶蛙'],['little','小奶蛙']].map(([key,title])=>
-      `<label><input type="radio" name="avatar" value="${key}" ${key===selected?'checked':''}>${avatar({...current,name,avatar:key})}${title}</label>`).join('')}
-    </fieldset><div class="field"><label for="profile-name">我的昵称</label><input id="profile-name" value="${esc(name)}" placeholder="室友怎么称呼你？" maxlength="20" required></div>
+    ${choices.map(([key,title])=>
+      `<label><input type="radio" name="avatar" value="${esc(key)}" ${key===selected?'checked':''}>${avatar({...current,name,avatar:key})}${title}</label>`).join('')}
+    </fieldset><div class="avatar-upload-row">
+      <input type="file" id="avatar-upload-input" class="avatar-upload-input" accept="image/png,image/jpeg,image/webp" hidden>
+      <button type="button" class="btn secondary avatar-upload-btn" data-action="avatar-upload">上传头像</button>
+    </div><div class="field"><label for="profile-name">我的昵称</label><input id="profile-name" value="${esc(name)}" placeholder="室友怎么称呼你？" maxlength="20" required></div>
     ${first?localPasswordFields():`<button type="button" class="text-button" id="profile-revert" ${draft?'':'hidden'}>撤销修改</button>`}
     <button class="btn ${first?'':'secondary'}">${first?'创建本机账户':'保存个人资料'}</button></form>`;
+}
+
+const AVATAR_CROP_VIEW=240;
+const AVATAR_CROP_OUTPUT=256;
+let avatarCrop=null;
+
+function clampAvatarCrop(){
+  const state=avatarCrop;
+  if(!state)return;
+  const scale=state.baseScale*state.zoom;
+  const maxX=Math.max(0,(state.img.naturalWidth*scale-AVATAR_CROP_VIEW)/2);
+  const maxY=Math.max(0,(state.img.naturalHeight*scale-AVATAR_CROP_VIEW)/2);
+  state.offsetX=Math.max(-maxX,Math.min(maxX,state.offsetX));
+  state.offsetY=Math.max(-maxY,Math.min(maxY,state.offsetY));
+}
+
+function paintAvatarCrop(){
+  const state=avatarCrop;
+  if(!state)return;
+  clampAvatarCrop();
+  const scale=state.baseScale*state.zoom;
+  const width=state.img.naturalWidth*scale;
+  const height=state.img.naturalHeight*scale;
+  const left=(AVATAR_CROP_VIEW-width)/2+state.offsetX;
+  const top=(AVATAR_CROP_VIEW-height)/2+state.offsetY;
+  const image=document.getElementById('avatar-crop-image');
+  if(image){
+    image.style.width=width+'px';
+    image.style.height=height+'px';
+    image.style.transform=`translate(${left}px, ${top}px)`;
+  }
+  const range=document.getElementById('avatar-crop-range');
+  if(range&&Math.abs(Number(range.value)-state.zoom)>0.005)range.value=String(state.zoom);
+  const output=document.getElementById('avatar-crop-zoom-value');
+  if(output)output.textContent=state.zoom.toFixed(1)+'x';
+}
+
+function setAvatarCropZoom(value){
+  if(!avatarCrop)return;
+  const zoom=Number(value);
+  avatarCrop.zoom=Math.max(1,Math.min(3,Number.isFinite(zoom)?zoom:1));
+  paintAvatarCrop();
+}
+
+function startAvatarCropDrag(event){
+  const state=avatarCrop;
+  if(!state||state.busy)return;
+  if(event.pointerType==='mouse'&&event.button!==0)return;
+  state.dragging=true;
+  state.pointerId=event.pointerId;
+  state.startX=event.clientX;
+  state.startY=event.clientY;
+  state.startOffsetX=state.offsetX;
+  state.startOffsetY=state.offsetY;
+  const viewport=event.currentTarget;
+  try{viewport.setPointerCapture(event.pointerId);}catch{}
+  viewport.classList.add('dragging');
+  event.preventDefault();
+}
+
+function moveAvatarCropDrag(event){
+  const state=avatarCrop;
+  if(!state||!state.dragging||event.pointerId!==state.pointerId)return;
+  state.offsetX=state.startOffsetX+(event.clientX-state.startX);
+  state.offsetY=state.startOffsetY+(event.clientY-state.startY);
+  paintAvatarCrop();
+  event.preventDefault();
+}
+
+function endAvatarCropDrag(event){
+  const state=avatarCrop;
+  if(!state||!state.dragging)return;
+  if(event&&event.pointerId!==undefined&&event.pointerId!==state.pointerId)return;
+  state.dragging=false;
+  state.pointerId=null;
+  document.getElementById('avatar-crop-viewport')?.classList.remove('dragging');
+}
+
+function openAvatarCropModal(img,source){
+  avatarCrop={
+    img,
+    baseScale:Math.max(AVATAR_CROP_VIEW/img.naturalWidth,AVATAR_CROP_VIEW/img.naturalHeight),
+    zoom:1,
+    offsetX:0,
+    offsetY:0,
+    busy:false,
+    dragging:false,
+    pointerId:null,
+    startX:0,
+    startY:0,
+    startOffsetX:0,
+    startOffsetY:0
+  };
+  openModal(`<div class="avatar-crop-modal">
+    <div class="modal-header">
+      <div class="avatar-crop-heading"><span class="avatar-crop-kicker">个人头像</span><h2>裁剪头像</h2></div>
+      <button class="close" type="button" data-action="close-modal" aria-label="关闭">×</button>
+    </div>
+    <p class="avatar-crop-sub">拖动图片调整位置，滚轮或滑块缩放。圆形区域内的内容会成为你的新头像。</p>
+    <div class="avatar-crop-mask">
+      <div class="avatar-crop-viewport" id="avatar-crop-viewport" role="img" aria-label="头像圆形裁剪视口">
+        <img class="avatar-crop-image" id="avatar-crop-image" alt="" draggable="false">
+      </div>
+    </div>
+    <div class="avatar-crop-zoom">
+      <label for="avatar-crop-range">缩放</label>
+      <input id="avatar-crop-range" type="range" min="1" max="3" step="0.01" value="1">
+      <output id="avatar-crop-zoom-value" for="avatar-crop-range">1.0x</output>
+    </div>
+    <div class="avatar-crop-hint"><span>按住拖动平移</span><span>滚轮缩放 1x–3x</span></div>
+    <div class="modal-footer">
+      <button class="btn secondary" type="button" data-action="close-modal">取消</button>
+      <button class="btn" type="button" id="avatar-crop-confirm" data-action="avatar-crop-confirm">确认截取并保存</button>
+    </div>
+  </div>`);
+  const image=document.getElementById('avatar-crop-image');
+  if(image)image.src=source;
+  const viewport=document.getElementById('avatar-crop-viewport');
+  const range=document.getElementById('avatar-crop-range');
+  if(range)range.addEventListener('input',()=>setAvatarCropZoom(Number(range.value)));
+  if(viewport){
+    viewport.addEventListener('pointerdown',startAvatarCropDrag);
+    viewport.addEventListener('pointermove',moveAvatarCropDrag);
+    viewport.addEventListener('pointerup',endAvatarCropDrag);
+    viewport.addEventListener('pointercancel',endAvatarCropDrag);
+    viewport.addEventListener('lostpointercapture',endAvatarCropDrag);
+    viewport.addEventListener('wheel',event=>{
+      if(!avatarCrop)return;
+      event.preventDefault();
+      setAvatarCropZoom(avatarCrop.zoom+(event.deltaY<0?0.12:-0.12));
+    },{passive:false});
+  }
+  paintAvatarCrop();
+}
+
+function openAvatarCropFile(file){
+  const allowed=['image/png','image/jpeg','image/webp'];
+  if(!allowed.includes(String(file?.type||'').toLowerCase())){toast('请选择 PNG、JPG 或 WebP 图片');return;}
+  if(file.size>15*1024*1024){toast('图片过大，请选择 15MB 以内的图片');return;}
+  const reader=new FileReader();
+  reader.onload=()=>{
+    const source=String(reader.result||'');
+    const img=new Image();
+    img.onload=()=>{
+      if(!img.naturalWidth||!img.naturalHeight){toast('无法读取图片尺寸，请更换图片');return;}
+      openAvatarCropModal(img,source);
+    };
+    img.onerror=()=>toast('图片解析失败，请更换一张图片');
+    img.src=source;
+  };
+  reader.onerror=()=>toast('图片读取失败，请重试');
+  reader.readAsDataURL(file);
+}
+
+function avatarCropDataUrl(){
+  const state=avatarCrop;
+  if(!state)return null;
+  clampAvatarCrop();
+  const canvas=document.createElement('canvas');
+  canvas.width=AVATAR_CROP_OUTPUT;
+  canvas.height=AVATAR_CROP_OUTPUT;
+  const ctx=canvas.getContext('2d');
+  if(!ctx)return null;
+  ctx.imageSmoothingEnabled=true;
+  if('imageSmoothingQuality' in ctx)ctx.imageSmoothingQuality='high';
+  const ratio=AVATAR_CROP_OUTPUT/AVATAR_CROP_VIEW;
+  const scale=state.baseScale*state.zoom*ratio;
+  const width=state.img.naturalWidth*scale;
+  const height=state.img.naturalHeight*scale;
+  const x=(AVATAR_CROP_OUTPUT-width)/2+state.offsetX*ratio;
+  const y=(AVATAR_CROP_OUTPUT-height)/2+state.offsetY*ratio;
+  ctx.drawImage(state.img,x,y,width,height);
+  return canvas.toDataURL('image/png');
+}
+
+async function confirmAvatarCrop(){
+  const state=avatarCrop;
+  if(!state||state.busy)return;
+  const dataUrl=avatarCropDataUrl();
+  if(!dataUrl){toast('无法导出头像，请重新选择图片');return;}
+  state.busy=true;
+  const button=document.getElementById('avatar-crop-confirm');
+  if(button){button.disabled=true;button.textContent='正在保存…';}
+  try{
+    const result=await api('/profile/avatar','POST',{data_url:dataUrl});
+    const modal=document.getElementById('modal');
+    if(modal?.open)modal.close();
+    avatarCrop=null;
+    await refresh(true);
+    toast('头像已更新');
+    return result;
+  }catch(error){
+    state.busy=false;
+    if(button){button.disabled=false;button.textContent='确认截取并保存';}
+    toast(error.message);
+  }
 }
 
 function previewProfile(form){
@@ -186,7 +389,7 @@ function previewProfile(form){
   const revert=form.querySelector('#profile-revert');
   if(revert)revert.hidden=!dirty;
   const preview=form.querySelector('#profile-preview');
-  patchApplication(`${avatar({...me(),name,avatar:choice})}<strong>${esc(name||'你的昵称')}</strong><small>室友看到的样子</small>`,preview);
+  patchApplication(`${avatar({...me(),name,avatar:choice})}<strong>${esc(name||'你的昵称')}</strong>`,preview);
   form.querySelector('input[value="initial"] + .avatar').textContent=Array.from(name).at(-1)||'我';
 }
 document.addEventListener('input',event=>{
@@ -200,6 +403,13 @@ document.addEventListener('click',event=>{
   form.elements.namedItem('avatar').value=me().avatar||'initial';
   previewProfile(form);
 });
+document.addEventListener('change',event=>{
+  const input=event.target;
+  if(input.id!=='avatar-upload-input')return;
+  const file=input.files&&input.files[0];
+  input.value='';
+  if(file)openAvatarCropFile(file);
+});
 
 function participationForm(){
   return `<form id="participation-form"><div class="check-row">${me().devices.map(d=>`<label><input type="checkbox" name="participant-device" value="${d.id}" ${d.participating===false?'':'checked'}> ${esc(d.label)}</label>`).join('')}</div><button class="btn secondary mt-3">保存参与设备</button></form>`;
@@ -207,5 +417,5 @@ function participationForm(){
 
 function memberForm(){
   const s=ui.state;
-  return `<form id="member-add-form"><div class="field"><label for="new-member-name">${window.milkTheme?'新成员昵称':`添加成员昵称（当前 ${s.members.length} 人，最多 ${s.room_limits.max} 人；无生效公约时可添加）`}</label><input id="new-member-name" required maxlength="20"></div><button class="btn secondary">添加寝室成员</button></form>`;
+  return `<form id="member-add-form"><div class="field"><label for="new-member-name">${window.milkTheme?'新成员昵称':`添加成员昵称（当前 ${s.members.length} 人，最多 ${s.room_limits.max} 人；无生效公约时可添加）`}</label><input id="new-member-name" required maxlength="20" autocomplete="off" placeholder="${window.milkTheme?'输入新成员昵称':''}"></div><button class="btn secondary">添加寝室成员</button></form>`;
 }

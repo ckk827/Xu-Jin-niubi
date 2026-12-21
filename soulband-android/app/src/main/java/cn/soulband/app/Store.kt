@@ -1,6 +1,8 @@
 package cn.soulband.app
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.security.NetworkSecurityPolicy
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -8,7 +10,24 @@ import java.net.URI
 import java.util.UUID
 
 object Store {
-    fun prefs(c: Context) = c.applicationContext.getSharedPreferences("soulband", Context.MODE_PRIVATE)
+    // This module does not generate BuildConfig.DEBUG. Fail closed until a Context is available.
+    @Volatile private var app: Context? = null
+    fun prefs(c: Context): android.content.SharedPreferences {
+        val context = c.applicationContext
+        app = context
+        return context.getSharedPreferences("soulband", Context.MODE_PRIVATE)
+    }
+
+    fun debugHttpEnabled(): Boolean {
+        val context = app ?: return false
+        return (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+            NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted
+    }
+
+    fun savedHttpConsent(base: String): Boolean {
+        val settings = prefs(app ?: return false)
+        return settings.getBoolean("allow_http", false) && settings.getString("base", "") == base
+    }
     fun get(c: Context, key: String) = prefs(c).getString(key, "") ?: ""
     fun put(c: Context, key: String, value: String) { prefs(c).edit().putString(key, value).apply() }
     @Synchronized fun nextSequence(c: Context): Long {
@@ -28,13 +47,17 @@ object Api {
         val uri = URI(value.trim().trimEnd('/'))
         require(uri.scheme in listOf("http", "https") && !uri.host.isNullOrEmpty() && uri.userInfo == null && uri.query == null && uri.fragment == null && uri.path.orEmpty() in listOf("", "/")) { "请输入 http(s)://宿主机地址:端口，不要附带路径或凭据" }
         if (uri.scheme == "http") {
+            require(Store.debugHttpEnabled()) { "发行版仅支持 HTTPS" }
             require(allowHttp) { "局域网 HTTP 测试需要明确勾选同意" }
             require(InetAddress.getAllByName(uri.host).all { it.isSiteLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress }) { "HTTP 测试只允许局域网地址；外部服务请使用 HTTPS" }
         }
         return uri.toString().trimEnd('/')
     }
     fun request(base: String, path: String, token: String = "", body: JSONObject? = null, method: String = if (body == null) "GET" else "POST"): JSONObject {
-        val connection = URI(base + path).toURL().openConnection() as HttpURLConnection
+        // Pairing was just checked against the checkbox. Recheck stored consent for later requests.
+        val pairing = path == "/api/mobile/pair" && token.isEmpty()
+        val checkedBase = validateBase(base, pairing || Store.savedHttpConsent(base))
+        val connection = URI(checkedBase + path).toURL().openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 6000
             connection.readTimeout = 180000

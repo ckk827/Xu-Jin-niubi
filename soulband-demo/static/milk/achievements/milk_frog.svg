@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="奶蛙">
+  <defs>
+    <linearGradient id="mfBody" x1="16" y1="18" x2="48" y2="55" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff2ab"/>
+      <stop offset="1" stop-color="#f4c24a"/>
+    </linearGradient>
+    <linearGradient id="mfBelly" x1="32" y1="37" x2="32" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fffef5"/>
+      <stop offset="1" stop-color="#ffe8a6"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="32" cy="55" rx="22" ry="3.4" fill="#7d5a16" opacity=".15"/>
+  <g transform="translate(7 6) scale(1.4)">
+    <circle cx="12.5" cy="12.5" r="4.2" fill="url(#mfBody)" stroke="#21594c" stroke-width="2"/>
+    <circle cx="23.5" cy="12.5" r="4.2" fill="url(#mfBody)" stroke="#21594c" stroke-width="2"/>
+    <ellipse cx="18" cy="21" rx="11.2" ry="8.8" fill="url(#mfBody)" stroke="#21594c" stroke-width="2.1"/>
+    <ellipse cx="18" cy="24.2" rx="6.6" ry="4.2" fill="url(#mfBelly)"/>
+    <circle cx="12.5" cy="12.5" r="1.7" fill="#21594c"/>
+    <circle cx="23.5" cy="12.5" r="1.7" fill="#21594c"/>
+    <circle cx="11.8" cy="11.9" r=".6" fill="#ffffff"/>
+    <circle cx="22.8" cy="11.9" r=".6" fill="#ffffff"/>
+    <path d="M14.8 20.6c1.1 1.4 5.3 1.4 6.4 0" stroke="#21594c" stroke-width="1.9" stroke-linecap="round"/>
+    <ellipse cx="10.8" cy="20.4" rx="1.6" ry=".95" fill="#f3a68c" opacity=".72"/>
+    <ellipse cx="25.2" cy="20.4" rx="1.6" ry=".95" fill="#f3a68c" opacity=".72"/>
+    <circle cx="25.8" cy="15.9" r=".7" fill="#fff9d8" opacity=".85"/>
+  </g>
+  <path d="M54 12q.35 2.4 2.7 2.8-2.35.4-2.7 2.8-.35-2.4-2.7-2.8 2.35-.4 2.7-2.8Z" fill="#fff2b8"/>
+  <path d="M10 49q.3 2 2.2 2.3Q10.3 51.6 10 53.6q-.3-2-2.2-2.3 1.9-.3 2.2-2.3Z" fill="#fff2b8"/>
+</svg>

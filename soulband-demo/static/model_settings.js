@@ -36,8 +36,6 @@ function modelsPage(){
 function modelSetupPage(){
   if(!ui.state.identity?.local_demo)return `<main class="model-onboarding"><h1>等待宿主配置模型</h1><p class="panel-sub">请在宿主电脑选择本地模型或外部 API。</p></main>`;
   if(window.milkTheme)return `<main class="model-onboarding"><h1>为寝室选择 AI</h1>
-    ${ui.state.identity.guided?`<div class="guide-tip"><img src="/static/milk/brand.svg" alt="奶蛙">寝室建好啦！选好模型，我就能到桌面陪你了。想在这台电脑上聊天，可以选本地 Ollama。</div>`:''}
-    <p class="panel-sub">使用这台电脑运行模型，或连接已有的外部服务。之后可在设置中更改。</p>
     ${modelPanel(true)}${button('设备联机','to-connection','secondary')}</main>`;
   return `<main class="model-onboarding"><h1>选择你的大模型</h1>${modelPanel(true)}${button('设备联机','to-connection','secondary')}</main>`;
 }
