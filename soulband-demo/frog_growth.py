@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+import os
 import time
 from typing import Literal
 from uuid import UUID
@@ -104,6 +105,72 @@ def achievement_view(state, growth, key):
     return {"achievement_items": items, "equipped_title": equipped}
 
 
+class DevCheatRequest(BaseModel):
+    action: Literal["unlock", "max", "add_xp", "lock", "unlock_all_visible_max", "unlock_all_max", "reset_all"]
+    key: str | None = None
+    amount: int = 20
+
+
+@router.post("/dev/cheat")
+def dev_cheat(body: DevCheatRequest, request: Request):
+    if os.getenv("SOULBAND_EDITION") != "developer":
+        raise HTTPException(403, "仅限开发者版使用")
+    if not (request.state.local_demo and request.state.member_id == "m1"):
+        raise HTTPException(403, "仅限本机账户")
+
+    def save(state, conn):
+        if not state.get("profile_ready"):
+            state["profile_ready"] = True
+        state.setdefault("starter_steps", [])
+        action, key = body.action, body.key
+        if action in ("unlock", "max", "add_xp", "lock") and key not in CHARACTERS:
+            raise HTTPException(400, "请选择有效角色")
+        if action == "add_xp" and not 1 <= body.amount <= 500:
+            raise HTTPException(400, "经验值须在 1 到 500 之间")
+        ensure_characters(conn)
+
+        def unlock(character, maximize=False):
+            conn.execute("INSERT OR IGNORE INTO frog_characters(key,xp,active) VALUES(?,0,0)", (character,))
+            if maximize:
+                bonus = starter_xp(state.get("starter_steps", [])) if character == "milk_frog" else 0
+                conn.execute("UPDATE frog_characters SET xp=max(xp, ?) WHERE key=?",
+                             (max(0, LEVEL_XP[-1] - bonus), character))
+
+        if action == "reset_all":
+            for table in ("frog_desktop", "frog_rewards", "frog_events", "frog_titles"):
+                if has_table(conn, table):
+                    conn.execute(f"DELETE FROM {table}")
+            conn.execute("DELETE FROM frog_characters")
+            conn.execute("INSERT INTO frog_characters(key,xp,active) VALUES('milk_frog',0,1)")
+            if "starter_steps" in state:
+                state["starter_steps"] = []
+        elif action == "lock":
+            if key == "milk_frog":
+                conn.execute("UPDATE frog_characters SET xp=0 WHERE key=?", (key,))
+            else:
+                if has_table(conn, "frog_desktop"):
+                    conn.execute("DELETE FROM frog_desktop WHERE key=?", (key,))
+                conn.execute("DELETE FROM frog_characters WHERE key=?", (key,))
+                conn.execute("""UPDATE frog_characters SET active=1 WHERE key='milk_frog'
+                                AND NOT EXISTS (SELECT 1 FROM frog_characters WHERE active=1)""")
+        elif action in ("unlock_all_visible_max", "unlock_all_max"):
+            for character in VISIBLE_CHARACTERS if action == "unlock_all_visible_max" else CHARACTERS:
+                unlock(character, maximize=True)
+        else:
+            unlock(key, maximize=action == "max")
+            if action == "add_xp":
+                conn.execute("UPDATE frog_characters SET xp=xp+? WHERE key=?", (body.amount, key))
+
+        growth = progress(state.get("starter_steps", []), conn, state=state)
+        equipped = equipped_key(conn)
+        view = achievement_view(state, growth, equipped)
+        if equipped and not view["equipped_title"]:
+            conn.execute("DELETE FROM frog_titles")
+        return {"ok": True, "growth": growth, **view}
+
+    return db.transact(save, bump=True)
+
+
 class CharacterChoice(BaseModel):
     key: str
 
@@ -137,7 +204,7 @@ def change_character(request, action, key):
         current = progress(steps, conn, state=state)
         desktop = current["desktop_characters"]
         if action == "desktop" and not current["multi_pet_unlocked"]:
-            raise HTTPException(400, "请先解锁「the master of 奶」成就")
+            raise HTTPException(400, "请先完成隐藏挑战解锁豆奶，再使用多宠同屏")
         if not state.get("profile_ready") or "starter_steps" not in state:
             raise HTTPException(409, "请先完成本机账户配置")
         roster = {c["key"]: c for c in current["characters"]}
@@ -316,6 +383,10 @@ def record(conn, kind, event_id, now=None):
     return True
 
 
+def starter_xp(steps):
+    return sum(xp for key, xp in STARTER_XP.items() if key in steps)
+
+
 def progress(completed, conn=None, now=None, *, state=None):
     """Read progress without creating tables or modifying historical records."""
     earned = set(completed)
@@ -328,7 +399,7 @@ def progress(completed, conn=None, now=None, *, state=None):
                 active = key
     if "milk_frog" not in balances:
         balances["milk_frog"] = legacy_xp(conn)
-    balances["milk_frog"] += sum(xp for key, xp in STARTER_XP.items() if key in earned)
+    balances["milk_frog"] += starter_xp(earned)
     characters = []
     for key, (name, tag) in CHARACTERS.items():
         xp = balances.get(key, 0)
@@ -347,6 +418,8 @@ def progress(completed, conn=None, now=None, *, state=None):
             can_unlock=not character["unlocked"] and prerequisite is not None
                        and prerequisite["level"] >= prerequisite["max_level"],
         )
+    selected = next(c for c in characters if c["active"])
+    pet_name = selected["name"]
     current = periods(now)
     by_period = {"daily": [], "weekly": []}
     has_rewards = has_table(conn, "frog_rewards")
@@ -360,10 +433,10 @@ def progress(completed, conn=None, now=None, *, state=None):
                 is_duty(item, current["daily"]) for item in (state or {}).get("tasks", [])):
             continue
         count, target, xp = row or (0, task.target, task.xp)
-        by_period[task.period].append(dict(key=task.key, title=task.title, count=count,
-                                           target=target, xp=xp, done=count == target))
-    selected = next(c for c in characters if c["active"])
-    multi = master_unlocked(state, unlocked)
+        by_period[task.period].append(dict(key=task.key, title=task.title.replace("奶蛙", pet_name),
+                                           count=count, target=target, xp=xp, done=count == target))
+    master = master_unlocked(state, unlocked)
+    multi = bool((state or {}).get("profile_ready")) and "soy_milk" in unlocked
     desktop = []
     if multi and has_table(conn, "frog_desktop"):
         desktop = [k for k, in conn.execute("SELECT key FROM frog_desktop ORDER BY position")
@@ -377,7 +450,7 @@ def progress(completed, conn=None, now=None, *, state=None):
         "desktop_characters": desktop,
         "characters": characters,
         "unlocked_avatars": [*BASE_AVATARS, *(k for k in PET_AVATARS if k in unlocked)],
-        "boss_challenge": {"available": multi and "soy_milk" not in unlocked,
+        "boss_challenge": {"available": master and "soy_milk" not in unlocked,
                            "cleared": "soy_milk" in balances,
                            "opponents": ["DeepSeek 娘", "Claude 娘", "GPT 娘"]},
         "level": level,

@@ -1,10 +1,11 @@
 """The room uses the pet's original articulated artwork and its own motion clock."""
 from pathlib import Path
+from typing import NamedTuple
 import random
 from datetime import datetime
 from PySide6.QtCore import Qt, QTimer, QRectF, QPointF
 from PySide6.QtGui import QColor, QPainter, QPixmap, QPainterPath
-from math import hypot, sin, pi
+from math import hypot, sin, cos, pi
 from PySide6.QtGui import QRadialGradient, QRegion, QPen, QFont, QTransform, QLinearGradient
 from PySide6.QtWidgets import QWidget, QAbstractButton, QDialog, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QFrame
 from Milk_Frog_Qt.frog import clock, DURATION, curve, TouchSequence, Footsteps, STEP_MS
@@ -92,8 +93,34 @@ BED_PHASES = ("climb", "tuck", "sleep", "wake", "descend")
 FURNITURE = ("mount", "playing", "dismount", "watch") + BED_PHASES
 
 
-NOTE_RECT = QRectF(696, 30, 124, 102)
-ALBUM_RECT = QRectF(708, 190, 118, 132)
+class RoomLayout(NamedTuple):
+    image: str
+    note: QRectF
+    album: QRectF
+
+
+POND = RoomLayout("pond-room.png", QRectF(696, 30, 124, 102), QRectF(708, 190, 118, 132))
+BAKERY = RoomLayout("egg-room.png", QRectF(410, 120, 130, 108), QRectF(568, 112, 124, 136))
+CABIN = RoomLayout("dog-room.png", QRectF(418, 138, 130, 108), QRectF(582, 130, 124, 136))
+REEF = RoomLayout("capy-room.png", QRectF(452, 165, 130, 108), QRectF(614, 158, 124, 136))
+BURROW = RoomLayout("mouse-room.png", QRectF(475, 130, 130, 108), QRectF(642, 122, 124, 136))
+LOUNGE = RoomLayout("soy-room.png", QRectF(476, 155, 130, 108), QRectF(642, 147, 124, 136))
+ROOMS = {"soy_milk": LOUNGE, "milk_mouse": BURROW, "milk_capy": REEF, "milk_frog": POND, "milk_egg": BAKERY, "milk_dog": CABIN}
+ROOM_NAMES = {
+    "milk_frog": "奶蛙的荷塘小屋", "milk_egg": "奶蛋的烘焙蛋窝",
+    "milk_dog": "奶狗的阳光木屋", "milk_capy": "奶豚的蔚蓝贝壳屋",
+    "milk_mouse": "奶鼠的墙洞小窝", "soy_milk": "豆奶的黑胶酒廊",
+}
+
+
+def bay_window(bottom, sill=0):
+    path = QPainterPath(QPointF(1185, bottom))
+    path.lineTo(885, bottom - sill)
+    path.lineTo(885, 360)
+    path.cubicTo(885, 215, 1030, 95, 1185, 75)
+    path.closeSubpath()
+    return path
+
 
 POPUP_STYLE = """
 QDialog { background: #f8f7ef; }
@@ -214,7 +241,7 @@ class FrogRoom(QWidget):
         self.setMinimumSize(300, 310)
         self.update_room_description()
         self.setMouseTracking(True)
-        self.scene = QPixmap(str(Path(__file__).parent / "static/milk/pond-room.png"))
+        self.load_scene()
         self.speaker = None
         self.dance_button = RoomItem(self, "拿篮球跳舞", "陪我打球？", self.start_game)
         self.computer = RoomItem(self, "奶蛙的电脑", "想看我跳荷叶吗？", self.visit_computer)
@@ -222,9 +249,34 @@ class FrogRoom(QWidget):
         self.balcony = RoomItem(self, "阳台", "陪我看看荷塘？", self.visit_balcony)
         self.duty_note = RoomItem(self, "今日值日便签", "看看今天谁值日？", self.open_duty_note)
         self.memory_album = RoomItem(self, "寝室回忆相册", "翻翻我们的寝室回忆？", self.open_memory_album)
-        self.items = (self.bed, self.computer, self.dance_button, self.balcony, self.duty_note, self.memory_album)
-        # Autonomous visits call the action directly and are not user interactions.
-        for item in (self.bed, self.computer, self.dance_button, self.balcony):
+        self.egg_nest = RoomItem(self, "破壳奶油窝", "钻进蛋壳窝孵个盹？", self.visit_egg_nest)
+        self.egg_oven = RoomItem(self, "迷你烘焙烤箱", "等等香喷喷的小蛋挞？", self.visit_egg_oven)
+        self.egg_roly = RoomItem(self, "彩绘蛋壳不倒翁", "一起玩不倒翁摇摇乐？", self.visit_egg_roly)
+        self.egg_chime = RoomItem(self, "星星风铃飘窗", "顶一下星星风铃晒太阳？", self.visit_egg_chime)
+        self.pond_items = (self.bed, self.computer, self.dance_button, self.balcony)
+        self.egg_items = (self.egg_nest, self.egg_oven, self.egg_roly, self.egg_chime)
+        self.dog_house = RoomItem(self, "原木犬舍软窝", "钻进木屋软窝打个盹？", self.visit_dog_house)
+        self.dog_bowl = RoomItem(self, "狗粮碗与零食罐", "咔哧咔哧炫点小零食？", self.visit_dog_bowl)
+        self.dog_toy = RoomItem(self, "网球飞盘玩具篮", "陪我玩弹力网球？", self.visit_dog_toy)
+        self.dog_door = RoomItem(self, "阳光庭院宠物门", "去小门洞看看院子里的蝴蝶？", self.visit_dog_door)
+        self.dog_items = (self.dog_house, self.dog_bowl, self.dog_toy, self.dog_door)
+        self.capy_shell = RoomItem(self, "巨型珍珠大贝壳床", "滑进大贝壳里打个盹？", self.visit_capy_shell)
+        self.capy_jelly = RoomItem(self, "发光水母珊瑚吧台", "点亮小水母吹泡泡？", self.visit_capy_jelly)
+        self.capy_ball = RoomItem(self, "冲浪板与海滩球", "拍拍肚皮掀个小浪花？", self.visit_capy_ball)
+        self.capy_window = RoomItem(self, "海底全景穹顶窗", "去海底窗边看小鱼游过？", self.visit_capy_window)
+        self.capy_items = (self.capy_shell, self.capy_jelly, self.capy_ball, self.capy_window)
+        self.mouse_bed = RoomItem(self, "拼布小床与复古油灯", "钻进拼布被窝打个盹？", self.visit_mouse_bed)
+        self.mouse_cheese = RoomItem(self, "线轴芝士圆桌", "咔滋咔滋啃口大芝士？", self.visit_mouse_cheese)
+        self.mouse_wheel = RoomItem(self, "复古黄铜小跑轮", "上跑轮呼哧呼哧冲刺？", self.visit_mouse_wheel)
+        self.mouse_door = RoomItem(self, "杰瑞圆拱墙洞门口", "去墙洞口探头侦察一下客厅？", self.visit_mouse_door)
+        self.soy_sofa = RoomItem(self, "酒红真皮沙发与落地灯", "靠真皮沙发闭目养神？", self.visit_soy_sofa)
+        self.soy_vinyl = RoomItem(self, "复古黄铜黑胶留声机", "放张黑胶听首爵士乐？", self.visit_soy_vinyl)
+        self.soy_stage = RoomItem(self, "立麦聚光小圆台", "登台发表大姐头宣言？", self.visit_soy_stage)
+        self.soy_window = RoomItem(self, "不夜城摩天楼落地窗", "去落地窗前俯瞰城市夜景？", self.visit_soy_window)
+        self.soy_items = (self.soy_sofa, self.soy_vinyl, self.soy_stage, self.soy_window)
+        self.mouse_items = (self.mouse_bed, self.mouse_cheese, self.mouse_wheel, self.mouse_door)
+        self.shared_items = (self.duty_note, self.memory_album)
+        for item in self.pond_items + self.egg_items + self.dog_items + self.capy_items + self.mouse_items + self.soy_items:
             item.clicked.connect(self.pet.record_play)
         self.duty_dialog = None
         self.album_dialog = None
@@ -250,21 +302,54 @@ class FrogRoom(QWidget):
         self.timer.timeout.connect(self.step)
         self.react("wave")
 
+    def load_scene(self):
+        self.layout_spec = ROOMS.get(self.character, POND)
+        self.scene = QPixmap(str(Path(__file__).parent / "static/milk" / self.layout_spec.image))
+
+    def sync_items(self):
+        furniture = {"milk_egg": self.egg_items, "milk_dog": self.dog_items,
+                     "milk_capy": self.capy_items, "milk_mouse": self.mouse_items,
+                     "soy_milk": self.soy_items}.get(self.character, self.pond_items)
+        self.items = tuple(item for item in furniture + self.shared_items
+                           if item is not self.dance_button or self.character == "milk_frog")
+        for item in self.pond_items + self.egg_items + self.dog_items + self.capy_items + self.mouse_items + self.soy_items + self.shared_items:
+            active = self.phase is None and item in self.items
+            item.setEnabled(active)
+            item.setVisible(active)
+
     def update_room_description(self):
-        ball = "点篮球跳舞，" if self.character == "milk_frog" else ""
-        self.setAccessibleName(f"奶蛙的荷塘小屋，点奶蛙互动，点地毯走动，{ball}点电脑看奶蛙玩游戏，点床铺打盹，点阳台看荷塘，点便签看今日值日，点相册看寝室回忆")
+        name = ROOM_NAMES[self.character]
+        pet = name.split("的")[0]
+        if self.character == "milk_egg":
+            actions = "点蛋壳窝打盹，点烤箱等蛋挞，点不倒翁摇摇乐，点风铃晒太阳"
+        elif self.character == "soy_milk":
+            actions = "点沙发闭目养神，再点沙发或地毯醒来，点留声机听爵士，点立麦登台宣言，点落地窗看夜景"
+        elif self.character == "milk_mouse":
+            actions = "点拼布小床打盹，再点床或地毯醒来，点圆桌啃芝士，点跑轮冲刺，点墙洞门口探头侦察"
+        elif self.character == "milk_capy":
+            actions = "点贝壳床打盹，再点贝壳或地毯醒来，点水母吹泡泡，点海滩球拍肚皮玩水，点穹顶窗看小鱼"
+        elif self.character == "milk_dog":
+            actions = "点犬舍打盹，再点犬舍或地毯醒来，点狗粮碗吃零食，点玩具篮玩网球，点宠物门看蝴蝶"
+        else:
+            ball = "点篮球跳舞，" if self.character == "milk_frog" else ""
+            actions = f"{ball}点电脑看{pet}玩游戏，点床铺打盹，点阳台看荷塘"
+        self.setAccessibleName(f"{name}，点{pet}互动，点地毯走动，{actions}，点便签看今日值日，点相册看寝室回忆")
 
     def set_character(self, key):
         key = key if key in SIGNATURES else "milk_frog"
         if self.character == key:
             return
+        if isinstance(getattr(self.pet, "character", None), str) and self.pet.character != key:
+            self.pet.set_character(key)
         self.character = key
         self.update_room_description()
-        self.dance_button.setEnabled(key == "milk_frog")
-        self.dance_button.setVisible(key == "milk_frog" and self.phase is None)
+        self.load_scene()
+        self.phase = self.pending = self.last_visit = None
         self.pose = self.previous = None
-        if self.phase in ("approach", "pickup", "carry", "perform"):
-            self.react("idle")
+        self.x = self.target = 300
+        self.y = 470
+        self.layout_items()
+        self.react("idle")
         self.build_background()
         self.update()
 
@@ -294,6 +379,29 @@ class FrogRoom(QWidget):
             self.react("idle")
 
     def resizeEvent(self, event):
+        self.layout_items()
+
+    def layout_items(self):
+        transform = QTransform.fromScale(self.width()/1254, self.height()/1254)
+        for item, rect in zip(self.shared_items, (self.layout_spec.note, self.layout_spec.album)):
+            shape = QPainterPath()
+            shape.addRoundedRect(rect, 10, 10)
+            item.set_shape(transform.map(shape))
+        if self.layout_spec is LOUNGE:
+            self.layout_lounge(transform)
+            return
+        if self.layout_spec is BURROW:
+            self.layout_burrow(transform)
+            return
+        if self.layout_spec is REEF:
+            self.layout_reef(transform)
+            return
+        if self.layout_spec is BAKERY:
+            self.layout_bakery(transform)
+            return
+        if self.layout_spec is CABIN:
+            self.layout_cabin(transform)
+            return
         center, radius = self.ball_home()
         path = QPainterPath()
         path.addEllipse(center, radius+1, radius+1)
@@ -341,12 +449,152 @@ class FrogRoom(QWidget):
         pane.quadTo(882,682,882,607)
         pane.closeSubpath()
         self.balcony.set_shape(transform.map(pane))
-        note = QPainterPath()
-        note.addRoundedRect(NOTE_RECT, 10, 10)
-        self.duty_note.set_shape(transform.map(note))
-        album = QPainterPath()
-        album.addRoundedRect(ALBUM_RECT, 10, 10)
-        self.memory_album.set_shape(transform.map(album))
+
+    @staticmethod
+    def reef_arch(left, top, bottom):
+        path = QPainterPath(QPointF(left, bottom-61))
+        path.lineTo(left, 325)
+        path.cubicTo(left, 190, 1000, top, 1120, top)
+        path.quadTo(1195, top, 1254, top+46)
+        path.lineTo(1254, bottom)
+        path.lineTo(left+26, bottom-33)
+        path.quadTo(left, bottom-36, left, bottom-61)
+        path.closeSubpath()
+        return path
+
+    @staticmethod
+    def mouse_arch(left, top, right, bottom):
+        radius = (right-left)/2
+        arch = QPainterPath(QPointF(left, bottom))
+        arch.lineTo(left, top+radius)
+        arch.arcTo(QRectF(left, top, 2*radius, 2*radius), 180, -180)
+        arch.lineTo(right, bottom)
+        arch.closeSubpath()
+        return arch
+
+    def layout_lounge(self, transform):
+        sofa = QPainterPath(QPointF(16, 697))
+        sofa.cubicTo(16, 527, 72, 520, 221, 520)
+        sofa.cubicTo(426, 520, 468, 542, 468, 692)
+        sofa.quadTo(468, 780, 389, 780)
+        sofa.lineTo(72, 780)
+        sofa.quadTo(16, 780, 16, 697)
+        mic = QPainterPath()
+        mic.addRect(QRectF(146, 665, 96, 243))
+        self.soy_sofa.set_shape(transform.map(sofa.subtracted(mic)))
+        vinyl = QPainterPath()
+        vinyl.addRoundedRect(QRectF(492, 390, 336, 362), 26, 26)
+        self.soy_vinyl.set_shape(transform.map(vinyl))
+        stage = QPainterPath()
+        stage.addEllipse(QRectF(0, 815, 298, 250))
+        stage.addRect(QRectF(146, 668, 96, 240))
+        stage.setFillRule(Qt.WindingFill)
+        self.soy_stage.set_shape(transform.map(stage))
+        self.soy_window.set_shape(transform.map(self.mouse_arch(895, 108, 1205, 735)))
+
+    def layout_burrow(self, transform):
+        bed = QPainterPath(QPointF(48, 680))
+        bed.lineTo(48, 506)
+        bed.cubicTo(48, 425, 131, 388, 243, 388)
+        bed.cubicTo(321, 388, 337, 405, 395, 431)
+        bed.cubicTo(524, 466, 572, 512, 572, 603)
+        bed.lineTo(572, 710)
+        bed.quadTo(572, 755, 516, 755)
+        bed.lineTo(360, 755)
+        bed.cubicTo(320, 755, 335, 720, 310, 720)
+        bed.lineTo(86, 720)
+        bed.quadTo(48, 720, 48, 680)
+        self.mouse_bed.set_shape(transform.map(bed))
+        for item, rect, radius in (
+            (self.mouse_cheese, QRectF(598, 472, 182, 266), 24),
+            (self.mouse_wheel, QRectF(78, 725, 232, 282), 82),
+        ):
+            path = QPainterPath()
+            path.addRoundedRect(rect, radius, radius)
+            item.set_shape(transform.map(path))
+        self.mouse_door.set_shape(transform.map(self.mouse_arch(815, 296, 1195, 760)))
+        quilt = QPainterPath(QPointF(170, 580))
+        quilt.cubicTo(246, 612, 343, 556, 440, 579)
+        quilt.lineTo(440, 745)
+        quilt.lineTo(170, 745)
+        quilt.closeSubpath()
+        self.quilt_front = transform.map(quilt)
+
+    def layout_reef(self, transform):
+        shell = QPainterPath(QPointF(288, 365))
+        shell.cubicTo(326, 365, 340, 378, 353, 404)
+        shell.cubicTo(390, 380, 442, 401, 442, 453)
+        shell.cubicTo(505, 446, 532, 500, 506, 555)
+        shell.cubicTo(532, 584, 532, 645, 532, 671)
+        shell.cubicTo(532, 748, 432, 775, 323, 775)
+        shell.cubicTo(230, 775, 190, 750, 185, 710)
+        shell.cubicTo(111, 695, 98, 633, 98, 559)
+        shell.cubicTo(98, 505, 110, 460, 154, 461)
+        shell.cubicTo(145, 419, 185, 379, 228, 403)
+        shell.cubicTo(239, 375, 261, 365, 288, 365)
+        self.capy_shell.set_shape(transform.map(shell))
+        console = QPainterPath()
+        console.addRoundedRect(QRectF(528, 495, 275, 240), 28, 28)
+        self.capy_jelly.set_shape(transform.map(console))
+        board, ball = QPainterPath(), QPainterPath()
+        board.addRect(QRectF(20, 560, 82, 232))
+        ball.addRect(QRectF(84, 725, 102, 98))
+        self.capy_ball.set_shape(transform.map(board.united(ball)))
+        self.capy_window.set_shape(transform.map(self.reef_arch(835, 75, 735)))
+
+    def layout_cabin(self, transform):
+        house = QPainterPath(QPointF(310, 355))
+        house.cubicTo(370, 355, 455, 462, 492, 520)
+        for x, y in ((464, 539), (460, 760), (214, 785), (214, 690),
+                     (65, 690), (65, 537), (30, 505)):
+            house.lineTo(x, y)
+        house.cubicTo(170, 334, 192, 370, 310, 355)
+        house.closeSubpath()
+        self.dog_house.set_shape(transform.map(house))
+        bowl, shelf, basket = QPainterPath(), QPainterPath(), QPainterPath()
+        bowl.addRoundedRect(QRectF(476, 650, 148, 106), 36, 36)
+        shelf.addRoundedRect(QRectF(584, 582, 202, 140), 20, 20)
+        basket.addRoundedRect(QRectF(28, 690, 186, 146), 30, 30)
+        self.dog_bowl.set_shape(transform.map(bowl.united(shelf)))
+        self.dog_toy.set_shape(transform.map(basket))
+        door = QPainterPath(QPointF(875, 666))
+        door.lineTo(875, 370)
+        door.cubicTo(885, 185, 1020, 90, 1195, 90)
+        door.lineTo(1195, 740)
+        door.closeSubpath()
+        flap = QPainterPath(QPointF(968, 705))
+        flap.lineTo(968, 630)
+        flap.cubicTo(968, 550, 1078, 550, 1078, 630)
+        flap.lineTo(1078, 720)
+        flap.closeSubpath()
+        self.dog_door.set_shape(transform.map(door.united(flap)))
+
+    def layout_bakery(self, transform):
+        nest = QPainterPath(QPointF(238, 308))
+        nest.cubicTo(120, 308, 52, 463, 52, 562)
+        nest.quadTo(52, 635, 79, 672)
+        nest.cubicTo(125, 653, 170, 693, 173, 752)
+        nest.cubicTo(228, 787, 375, 778, 447, 738)
+        nest.quadTo(490, 670, 490, 555)
+        nest.cubicTo(489, 530, 471, 558, 461, 547)
+        nest.lineTo(401, 460)
+        nest.cubicTo(416, 407, 326, 308, 238, 308)
+        self.egg_nest.set_shape(transform.map(nest))
+        rim = QPainterPath(QPointF(100, 571))
+        rim.cubicTo(176, 545, 148, 647, 202, 626)
+        rim.cubicTo(254, 603, 254, 696, 329, 678)
+        rim.quadTo(354, 674, 427, 605)
+        rim.lineTo(427, 770)
+        rim.lineTo(100, 770)
+        rim.closeSubpath()
+        self.egg_nest_cover = transform.map(rim)
+        oven = QPainterPath()
+        oven.addRoundedRect(QRectF(500, 442, 246, 154), 26, 26)
+        self.egg_oven.set_shape(transform.map(oven))
+        toy = QPainterPath()
+        toy.addEllipse(QRectF(36, 672, 136, 158))
+        self.egg_roly.set_shape(transform.map(toy))
+        self.egg_chime.set_shape(transform.map(bay_window(730, 40)))
 
     def _popup(self, title):
         dialog = QDialog(self, Qt.Dialog | Qt.WindowCloseButtonHint)
@@ -548,6 +796,8 @@ class FrogRoom(QWidget):
 
     def react(self, action):
         self.autonomous = False
+        if self.character in ("milk_egg", "milk_dog", "milk_capy", "milk_mouse", "soy_milk"):
+            self.pending = None
         if self.phase in FURNITURE:
             self.leave_furniture(action)
             return
@@ -558,8 +808,7 @@ class FrogRoom(QWidget):
                 return
             action = SIGNATURES[self.character]
         self.phase = None
-        for item in self.items:
-            item.setVisible(item is not self.dance_button or self.character == "milk_frog")
+        self.sync_items()
         self.begin(action)
 
     def begin(self, action):
@@ -567,16 +816,30 @@ class FrogRoom(QWidget):
             self.pet.stop_dance()
         self.previous = self.pose
         self.timer.setInterval(16)
-        self.action = action if action in DURATION else "idle"
+        self.action = action if action in DURATION or action in ("doze", "yard") else "idle"
         self.start = clock()
-        self.pet.play_effect(self.action)
+        scene_sound = {"capy_bubbles": "capy_bubbles", "capy_splash": "capy_splash",
+                       "capy_reef": "capy_reef",
+                       "mouse_nibble": "mouse_nibble", "mouse_run": "mouse_wheel",
+                       "soy_jazz": "soy_jazz", "soy_skyline": "soy_skyline",
+                       "soy_declare": "boss_spin",
+                       "mouse_peek": "mouse_peek",
+                       "dog_eat": "dog_crunch", "dog_play": "dog_bounce",
+                       "dog_watch": "dog_yard"}.get(self.phase)
+        if scene_sound:
+            self.play_room_effect(scene_sound)
+        elif self.action == "wobble_hatch":
+            self.play_room_effect(self.action)
+        else:
+            self.pet.play_effect(self.action)
         self.duration = DURATION.get(self.action, 0)
         self.next_move = self.start + self.duration + random.randint(2400, 4800)
         self.update()
 
     def walk(self, target, depth=470):
         self.origin, self.from_y = self.x, self.y
-        self.target, self.to_y = max(100, min(target, 500)), max(392, min(depth, 540))
+        self.target = max(60 if self.phase == "soy_stage" else 100, min(target, 500))
+        self.to_y = max(385 if self.phase == "dog_door" else 392, min(depth, 540))
         self.direction = 1 if self.target > self.x else -1
         self.steps.last = -1
         self.begin("walk")
@@ -584,14 +847,186 @@ class FrogRoom(QWidget):
         self.duration = max(420, round(260 + distance * 6.4))
         self.next_move = self.start + self.duration + random.randint(2400, 4800)
 
-    def approach(self, phase, x):
-        if self.phase:
+    def approach(self, phase, x, depth=392):
+        layout = LOUNGE if phase.startswith("soy_") else ROOMS.get("milk_" + phase.partition("_")[0], POND)
+        if self.phase or self.layout_spec is not layout:
             return
         self.next_visit = clock() + random.randint(55000,85000)
-        for item in self.items:
-            item.hide()
         self.phase = phase
-        self.walk(x,392)
+        self.sync_items()
+        self.walk(x, depth)
+
+    def visit_soy_sofa(self):
+        if self.phase == "soy_sleep":
+            self.advance()
+            return
+        self.approach("soy_sofa", 175, 405)
+
+    def visit_soy_vinyl(self):
+        self.approach("soy_vinyl", 385, 396)
+
+    def visit_soy_stage(self):
+        self.approach("soy_stage", 60, 440)
+
+    def visit_soy_window(self):
+        self.approach("soy_window", 448, 395)
+
+    def visit_mouse_bed(self):
+        if self.phase == "mouse_sleep":
+            self.advance()
+            return
+        self.approach("mouse_bed", 195, 395)
+
+    def visit_mouse_cheese(self):
+        self.approach("mouse_cheese", 368, 396)
+
+    def visit_mouse_wheel(self):
+        self.approach("mouse_wheel", 174, 465)
+
+    def visit_mouse_door(self):
+        self.approach("mouse_door", 455, 392)
+
+    def visit_capy_shell(self):
+        if self.phase == "capy_sleep":
+            self.advance()
+        else:
+            self.approach("capy_shell", 195, 410)
+
+    def visit_capy_jelly(self):
+        self.approach("capy_jelly", 368, 396)
+
+    def visit_capy_ball(self):
+        self.approach("capy_ball", 145, 415)
+
+    def visit_capy_window(self):
+        self.approach("capy_window", 442, 392)
+
+    def visit_dog_house(self):
+        if self.phase == "dog_sleep":
+            self.advance()
+        else:
+            self.approach("dog_house", 190, 405)
+
+    def visit_dog_bowl(self):
+        self.approach("dog_bowl", 275, 392)
+
+    def visit_dog_toy(self):
+        self.approach("dog_toy", 145, 412)
+
+    def visit_dog_door(self):
+        self.approach("dog_door", 442, 385)
+
+
+    def visit_egg_nest(self):
+        if self.phase == "egg_sleep":
+            self.advance()
+        else:
+            self.approach("egg_nest", 215, 420)
+
+    def visit_egg_oven(self):
+        self.approach("egg_oven", 295, 405)
+
+    def visit_egg_roly(self):
+        self.approach("egg_roly", 132, 418)
+
+    def visit_egg_chime(self):
+        self.approach("egg_chime", 438, 402)
+
+    def play_room_effect(self, name):
+        if not self.pet.sound or self.pet.quiet:
+            return
+        if self.pet.isVisible():
+            self.pet.play_effect(name)
+        elif self.isVisible():
+            # Opening chat hides the desktop pet, whose play_effect checks visibility.
+            clip = self.pet.clips.get(name)
+            if clip is not None:
+                if name in self.pet.stale_effects:
+                    clip = self.pet.load_effect(name)
+                clip.play()
+
+    def advance_custom(self):
+        transitions = {
+            "soy_sofa": ("soy_settle", "idle", 780),
+            "soy_settle": ("soy_sleep", "doze", DURATION["nap"]),
+            "soy_sleep": ("soy_wake", "idle", 700),
+            "soy_vinyl": ("soy_jazz", "idle", 4800),
+            "soy_stage": ("soy_declare", "boss_spin", DURATION["boss_spin"]),
+            "soy_window": ("soy_skyline", "idle", 5200),
+            "mouse_bed": ("mouse_settle", "idle", 850),
+            "mouse_settle": ("mouse_sleep", "doze", DURATION["nap"]),
+            "mouse_sleep": ("mouse_wake", "idle", 780),
+            "mouse_cheese": ("mouse_nibble", "nibble_cheese", DURATION["nibble_cheese"]),
+            "mouse_wheel": ("mouse_mount", "idle", 580),
+            "mouse_mount": ("mouse_run", "idle", 3600),
+            "mouse_run": ("mouse_dismount", "idle", 620),
+            "mouse_door": ("mouse_peek", "glance", DURATION["glance"]),
+            "mouse_peek": ("mouse_scout", "tilt", DURATION["tilt"]),
+            "capy_shell": ("capy_settle", "idle", 1050),
+            "capy_settle": ("capy_sleep", "doze", DURATION["nap"]),
+            "capy_sleep": ("capy_wake", "idle", 850),
+            "capy_jelly": ("capy_bubbles", "idle", 4200),
+            "capy_ball": ("capy_splash", "splash_wave", DURATION["splash_wave"]),
+            "capy_window": ("capy_reef", "yard", 5100),
+            "dog_house": ("dog_settle", "idle", 1150),
+            "dog_settle": ("dog_sleep", "doze", DURATION["nap"]),
+            "dog_sleep": ("dog_wake", "idle", 730),
+            "dog_bowl": ("dog_eat", "nod", 2520),
+            "dog_eat": ("dog_happy", "wag_hop", DURATION["wag_hop"]),
+            "dog_toy": ("dog_play", "wag_hop", DURATION["wag_hop"]),
+            "dog_door": ("dog_watch", "yard", 4200),
+            "egg_nest": ("egg_roll", "idle", 1150),
+            "egg_roll": ("egg_sleep", "nap", DURATION["nap"]),
+            "egg_sleep": ("egg_wake", "idle", 1150),
+            "egg_oven": ("egg_wait", "tilt", DURATION["tilt"]),
+            "egg_wait": ("egg_baked", "idle", 2250),
+            "egg_roly": ("egg_wobble", "wobble_hatch", DURATION["wobble_hatch"]),
+            "egg_chime": ("egg_hop", "idle", 420),
+            "egg_hop": ("egg_bask", "idle", 3500),
+        }
+        if self.phase in transitions:
+            self.phase, action, duration = transitions[self.phase]
+            if self.phase in ("capy_bubbles", "capy_reef"):
+                self.direction = -1 if self.phase == "capy_bubbles" else 1
+            if self.phase in ("soy_jazz", "soy_skyline", "soy_declare"):
+                self.direction = -1 if self.phase == "soy_jazz" else 1
+            if self.phase in ("mouse_nibble", "mouse_scout"):
+                self.direction = -1
+            self.begin(action)
+            self.duration = duration
+            if self.phase == "egg_baked":
+                self.play_room_effect("egg_ding")
+            elif self.phase == "egg_bask":
+                self.play_room_effect("egg_chime")
+        else:
+            target = self.pending or (300, 470)
+            self.pending = None
+            self.phase = "return"
+            self.walk(*target)
+
+    def nest_fraction(self, t):
+        if self.phase == "egg_sleep":
+            return 1.
+        u = curve([0, 0, self.duration, 1], t)
+        return 1-u if self.phase == "egg_wake" else u
+
+    def egg_motion(self, t):
+        # Vertical displacement in room units and rotation about the body centre.
+        if self.phase in ("egg_roll", "egg_wake"):
+            u = self.nest_fraction(t)
+            return -58*sin(pi*u), -42*sin(pi*u)
+        if self.phase == "egg_sleep":
+            return 0, 3*sin(t/480)
+        if self.phase == "egg_wait":
+            return -7*abs(sin(3*pi*t/self.duration)), 0
+        if self.phase == "egg_baked":
+            u = min(1, max(0, (t-450)/1800))
+            return -45*abs(sin(3*pi*u)), 360*curve([0, 0, 1/3, 1], u)
+        if self.phase == "egg_hop":
+            return -114*sin(pi/2*min(1, t/420)), 0
+        if self.phase == "egg_bask":
+            return -114*max(0, 1-(t/420)**2), 5*sin(t/390)
+        return 0, 0
 
     def start_game(self):
         if self.character == "milk_frog":
@@ -626,7 +1061,9 @@ class FrogRoom(QWidget):
 
     def advance(self):
         self.x, self.y = (self.target, self.to_y) if self.action == "walk" else (self.x, self.y)
-        if self.phase == "door":
+        if self.phase and self.phase.startswith(("egg_", "dog_", "capy_", "mouse_", "soy_")):
+            self.advance_custom()
+        elif self.phase == "door":
             self.phase = "watch"
             self.begin("idle")
             self.duration = 6800
@@ -702,6 +1139,31 @@ class FrogRoom(QWidget):
         if chat is not None and (chat.entry.text() or chat.form):
             return
         if self.pet.play and now >= self.next_visit:
+            if self.character == "milk_egg":
+                random.choice((self.visit_egg_nest, self.visit_egg_oven,
+                               self.visit_egg_roly, self.visit_egg_chime))()
+                self.autonomous = True
+                return
+            if self.character == "soy_milk":
+                random.choice((self.visit_soy_sofa, self.visit_soy_vinyl,
+                               self.visit_soy_stage, self.visit_soy_window))()
+                self.autonomous = True
+                return
+            if self.character == "milk_mouse":
+                random.choice((self.visit_mouse_bed, self.visit_mouse_cheese,
+                               self.visit_mouse_wheel, self.visit_mouse_door))()
+                self.autonomous = True
+                return
+            if self.character == "milk_capy":
+                random.choice((self.visit_capy_shell, self.visit_capy_jelly,
+                               self.visit_capy_ball, self.visit_capy_window))()
+                self.autonomous = True
+                return
+            if self.character == "milk_dog":
+                random.choice((self.visit_dog_house, self.visit_dog_bowl,
+                               self.visit_dog_toy, self.visit_dog_door))()
+                self.autonomous = True
+                return
             visits = (self.visit_computer, self.visit_balcony, self.visit_bed)
             weights = self.visit_weights(datetime.now().hour)
             self.last_visit = random.choices(range(len(visits)), weights=weights)[0]
@@ -764,6 +1226,10 @@ class FrogRoom(QWidget):
             bounds = bounds.united(self.dance_button.geometry())
         if self.phase == "perform" and 10900 <= now-self.start <= 12650:
             bounds = bounds.united(self.rect())
+        if self.character in ("milk_egg", "milk_dog", "milk_capy", "milk_mouse", "soy_milk") and self.phase:
+            bounds = self.rect()
+        if self.layout_spec is BURROW and any(self.light or ()):
+            bounds = bounds.united(QRectF(0, self.height()*.4, self.width()*.21, self.height()*.29).toAlignedRect())
         self.update(bounds.united(getattr(self, "last_bounds", bounds)))
         self.last_bounds = bounds
 
@@ -788,11 +1254,74 @@ class FrogRoom(QWidget):
             size = curve([0,.45,.42,.36,1,.42],u)
         return x*self.width()/1254, y*self.height()/1254, size*min(self.width(),self.height())/600
 
+    def bowl_lean(self, t):
+        return curve([0, 0, 260, 1, self.duration-260, 1, self.duration, 0], t)
+
     def position(self):
         if self.phase in BED_PHASES:
             return self.bed_position(clock()-self.start)
         scale = min(self.width(), self.height())/600 * (1 + (self.y-470)*.0023)
         x,y = self.x*self.width()/600, self.y*self.height()/600
+        if self.layout_spec is LOUNGE:
+            unit = min(self.width(), self.height())/600
+            near_stage = curve([0, 1, 150, 0], hypot(self.x-60, self.y-440))
+            scale += (.66*unit-scale)*near_stage
+            if self.phase in ("soy_settle", "soy_sleep", "soy_wake"):
+                u = curve([0, 0, self.duration, 1], clock()-self.start)
+                if self.phase == "soy_sleep":
+                    u = 1
+                elif self.phase == "soy_wake":
+                    u = 1-u
+                x += (265*self.width()/1254-x)*u
+                y += (705*self.height()/1254-y)*u - 29*unit*sin(pi*u)
+                scale += (.62*unit-scale)*u
+        if self.layout_spec is BURROW:
+            # Keep the ears below the wedge as the mouse approaches and leaves.
+            distance = hypot(self.x-368, self.y-396)
+            scale *= curve([0, .73, 78, 1], distance)
+        if self.phase in ("mouse_settle", "mouse_sleep", "mouse_wake",
+                          "mouse_mount", "mouse_run", "mouse_dismount"):
+            unit = min(self.width(), self.height())/600
+            bed = self.phase in ("mouse_settle", "mouse_sleep", "mouse_wake")
+            cx, feet, size = (302, 646, .58) if bed else (195, 950, .55)
+            u = self.mouse_fraction(clock()-self.start)
+            x += (cx*self.width()/1254-x)*u
+            y += (feet*self.height()/1254-y)*u - 43*unit*sin(pi*u)
+            scale += (size*unit-scale)*u
+        if self.phase in ("capy_settle", "capy_sleep", "capy_wake"):
+            u = self.shell_fraction(clock()-self.start)
+            unit = min(self.width(), self.height())/600
+            x += (325*self.width()/1254-x)*u
+            y += (695*self.height()/1254-y)*u - 18*unit*sin(pi*u)
+            scale += (.62*unit-scale)*u
+        if self.phase == "capy_reef":
+            scale *= 1-.23*curve([0, 0, 540, 1, self.duration-540, 1, self.duration, 0], clock()-self.start)
+        if self.phase == "dog_eat":
+            # Move the shadow and the paws together as the dog steps beside the bowl.
+            x += 78*scale*self.bowl_lean(clock()-self.start)
+        if self.phase in ("dog_settle", "dog_sleep", "dog_wake"):
+            u = curve([0, 0, self.duration, 1], clock()-self.start)
+            if self.phase == "dog_sleep":
+                u = 1
+            elif self.phase == "dog_wake":
+                u = 1-u
+            unit = min(self.width(), self.height())/600
+            x += (302*self.width()/1254-x)*u
+            y += (738*self.height()/1254-y)*u
+            if self.phase == "dog_settle":
+                x += 30*unit*sin(2*pi*u)
+                y -= 26*unit*sin(pi*u)**2
+            scale += (.60*unit-scale)*u
+            return x, y, scale
+        if self.character == "milk_egg":
+            t = clock()-self.start
+            unit = min(self.width(), self.height())/600
+            if self.phase in ("egg_roll", "egg_sleep", "egg_wake"):
+                u = self.nest_fraction(t)
+                x += (265*self.width()/1254-x)*u
+                y += (668*self.height()/1254-y)*u
+                scale += (.68*unit-scale)*u
+            return x, y+self.egg_motion(t)[0]*unit, scale
         if self.phase == "watch":
             u = curve([0,0,730,1,self.duration-730,1,self.duration,0],clock()-self.start)
             x += (.735*self.width()-x)*u
@@ -807,6 +1336,16 @@ class FrogRoom(QWidget):
 
     def hit(self, pos):
         x, y, scale = self.position()
+        if self.phase == "soy_sleep" and self.soy_sofa.outline.contains(pos-self.soy_sofa.pos()):
+            return "wake"
+        if self.phase == "mouse_sleep" and self.mouse_bed.outline.contains(pos-self.mouse_bed.pos()):
+            return "wake"
+        if self.phase == "capy_sleep" and self.capy_shell.outline.contains(pos-self.capy_shell.pos()):
+            return "wake"
+        if self.phase == "dog_sleep" and self.dog_house.outline.contains(pos-self.dog_house.pos()):
+            return "wake"
+        if self.phase == "egg_sleep" and self.egg_nest.outline.contains(pos-self.egg_nest.pos()):
+            return "wake"
         if self.phase == "sleep":
             if self.bed.outline.contains(pos-self.bed.pos()):
                 return "wake"
@@ -830,6 +1369,11 @@ class FrogRoom(QWidget):
         if action:
             self.next_visit = clock() + 30000
             self.autonomous = False
+        if self.phase in ("egg_sleep", "dog_sleep", "capy_sleep", "mouse_sleep", "soy_sleep") and action:
+            if action == "walk":
+                self.pending = (pos.x()*600/self.width(), pos.y()*600/self.height())
+            self.advance()
+            return
         if self.phase == "sleep" and action not in (None,"walk"):
             self.advance()
             return
@@ -951,6 +1495,19 @@ class FrogRoom(QWidget):
 
     def draw_light(self, p):
         night, warm = self.light or (0,0)
+        if self.layout_spec is LOUNGE:
+            p.save()
+            p.scale(self.width()/1254, self.height()/1254)
+            area = QRectF(0, 0, 1254, 1254)
+            p.fillRect(area, QColor(255, 184, 70, round(9*(1-night)+17*warm)))
+            if night:
+                shade = QRadialGradient(620, 595, 856)
+                shade.setColorAt(0, Qt.transparent)
+                shade.setColorAt(1, QColor(18, 7, 37, round(112*night)))
+                p.fillRect(area, shade)
+                self.glow(p, 376, 405, 215, QColor(255, 172, 55, round(137*night)))
+            p.restore()
+            return
         if not night and not warm:
             return
         p.save()
@@ -958,6 +1515,29 @@ class FrogRoom(QWidget):
         area = QRectF(0,0,1254,1254)
         p.fillRect(area,QColor(247,106,38,round(54*warm)))
         p.fillRect(area,QColor(20,30,76,round(119*night)))
+        if self.layout_spec is BURROW:
+            tint = QLinearGradient(0, 355, 0, 705)
+            tint.setColorAt(0, QColor(46, 64, 153, round(195*night)) if night else QColor(255, 147, 61, round(124*warm)))
+            tint.setColorAt(1, QColor(139, 196, 255, round(105*night)))
+            p.fillPath(self.mouse_arch(875, 355, 1138, 705), tint)
+            p.restore()
+            return
+        if self.layout_spec is REEF:
+            self.draw_reef_light(p, night, warm)
+            p.restore()
+            return
+        if self.layout_spec is CABIN:
+            self.draw_cabin_light(p, night, warm)
+            p.restore()
+            return
+        if self.layout_spec is BAKERY:
+            tint = QLinearGradient(0, 75, 0, 520)
+            tint.setColorAt(0, QColor(32, 40, 105, round(178*night)) if night else QColor(255, 125, 78, round(148*warm)))
+            tint.setColorAt(1, QColor(255, 179, 90, round(85*warm)))
+            p.fillPath(bay_window(520), tint)
+            self.glow(p, 639, 527, 225, QColor(255, 158, 42, round(190*night)))
+            p.restore()
+            return
         # The outdoor light follows both panes, leaving the wood frame visible.
         sky = QPainterPath(QPointF(882,450))
         sky.lineTo(882,284)
@@ -1012,9 +1592,8 @@ class FrogRoom(QWidget):
         self.draw_memory_album(p)
         p.restore()
 
-    @staticmethod
-    def draw_duty_note(p):
-        r = NOTE_RECT
+    def draw_duty_note(self, p):
+        r = self.layout_spec.note
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(93, 62, 25, 46))
         p.drawRoundedRect(r.translated(0, 5), 11, 11)
@@ -1066,9 +1645,8 @@ class FrogRoom(QWidget):
         p.setBrush(QColor("#96c17f"))
         p.drawPath(leaf)
 
-    @staticmethod
-    def draw_memory_album(p):
-        r = ALBUM_RECT
+    def draw_memory_album(self, p):
+        r = self.layout_spec.album
         cx = r.center().x()
         p.setPen(QPen(QColor("#c8a66b"), 2))
         p.drawLine(QPointF(cx, r.top() - 16), QPointF(r.left() + 10, r.top() + 4))
@@ -1142,14 +1720,7 @@ class FrogRoom(QWidget):
         # Same 1254-square coordinates as the furniture and its hit regions.
         p.save()
         p.scale(self.width()/1254, self.height()/1254)
-        key = self.character
-        tint, floor = {
-            "milk_egg": ("#ffdf67", "#fff1aa"),
-            "milk_dog": ("#ff942f", "#ffab54"),
-            "milk_capy": ("#45cfff", "#85f1ef"),
-            "milk_mouse": ("#ffe8bc", "#ffc490"),
-            "soy_milk": ("#8556d9", "#c397ff"),
-        }[key]
+        tint, floor = "#8556d9", "#c397ff"
         wash = QLinearGradient(960, 0, 560, 1254)
         wash.setColorAt(0, QColor("#58" + tint[1:]))
         wash.setColorAt(1, QColor("#29" + floor[1:]))
@@ -1165,104 +1736,24 @@ class FrogRoom(QWidget):
             p.setPen(QPen(QColor(color), 4, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(QPointF(x, y), QPointF(end_x, end_y))
 
-        if key in ("milk_egg", "milk_dog", "soy_milk"):
-            for i in range(11):
-                x, y = 20 + i*62, 12 + 60*sin(pi*i/10)
-                if i:
-                    cord(px, py, x, y)
-                px, py = x, y
-                if key == "milk_dog":
-                    flag = QPainterPath(QPointF(x-23, y))
-                    flag.lineTo(x+23, y)
-                    flag.lineTo(x, y+57)
-                    flag.closeSubpath()
-                    p.fillPath(flag, QColor(("#ff9851", "#fff1bc", "#e57454")[i%3]))
-                else:
-                    color = "#ffe476" if key == "milk_egg" else ("#ffc1ea", "#ffdf75", "#c5dfff")[i%3]
-                    self.glow(p, x, y+14, 44, QColor(color))
-                    oval(x, y+14, 10, 14, "#fffbe0", color)
+        for i in range(11):
+            x, y = 20 + i*62, 12 + 60*sin(pi*i/10)
+            if i:
+                cord(px, py, x, y)
+            px, py = x, y
+            color = ("#ffc1ea", "#ffdf75", "#c5dfff")[i%3]
+            self.glow(p, x, y+14, 44, QColor(color))
+            oval(x, y+14, 10, 14, "#fffbe0", color)
 
-        if key == "milk_egg":
-            cord(330, 72, 330, 154)
-            self.glow(p, 330, 180, 138, QColor("#fff79e"))
-            for x in (302, 358, 330):
-                oval(x, 171 if x == 330 else 186, 23, 31, "#fffde3", "#dda354")
-            oval(330, 208, 71, 23, "#e5a455", "#ad723f")
-            for x in range(285, 380, 22):
-                cord(x, 211, x+14, 200, "#ffe19a")
-        elif key == "milk_dog":
-            p.save()
-            p.translate(995, 1090)
-            p.rotate(-16)
-            oval(0, 22, 102, 29, "#446f3521")
-            bone = QPainterPath()
-            bone.setFillRule(Qt.WindingFill)
-            bone.addRect(QRectF(-69, -21, 138, 42))
-            for x in (-69, 69):
-                for y in (-19, 19):
-                    bone.addEllipse(QPointF(x, y), 26, 26)
-            p.setPen(QPen(QColor("#c57746"), 5))
-            p.setBrush(QColor("#fff3ce"))
-            p.drawPath(bone.simplified())
-            for x in range(-42, 43, 15):
-                cord(x, 10, x+6, 10, "#e6ac73")
-            p.restore()
-            for x, y in ((164, 1170), (235, 1082), (333, 1060), (410, 977)):
-                oval(x, y, 20, 15, "#aaac5530")
-                for dx in (-20, 0, 20):
-                    oval(x+dx, y-29+abs(dx)*.4, 7, 10, "#aaac5530")
-        elif key == "milk_capy":
-            for x, y, r in ((70, 390, 28), (130, 302, 16), (1020, 400, 48),
-                            (1110, 300, 25), (1056, 252, 13), (1160, 520, 37)):
-                oval(x, y, r, r, "#408effff", "#c9ffff")
-                oval(x-r*.38, y-r*.5, r*.2, r*.12, "#ffffff")
-            for i in range(4):
-                oval(920+i*62, 630-i*25, 91, 6, "#80deffff")
-            cord(329, 0, 329, 148, "#508eaa")
-            p.save()
-            p.translate(329, 186)
-            for angle in (-60, -30, 0, 30, 60):
-                p.save()
-                p.rotate(angle)
-                oval(0, -35, 19, 44, "#ffe4d4", "#d89081")
-                p.restore()
-            oval(0, 0, 18, 10, "#fff3dc")
-            p.restore()
-        elif key == "milk_mouse":
-            cord(250, 108, 330, 44)
-            cord(330, 44, 410, 108)
-            p.setPen(QPen(QColor("#aa693d"), 10))
-            p.setBrush(QColor("#fffae6"))
-            p.drawRoundedRect(QRectF(227, 104, 206, 151), 16, 16)
-            cheese = QPainterPath(QPointF(261, 211))
-            cheese.lineTo(261, 173)
-            cheese.lineTo(359, 135)
-            cheese.lineTo(395, 173)
-            cheese.lineTo(395, 211)
-            cheese.closeSubpath()
-            p.fillPath(cheese, QColor("#ffcc50"))
-            cord(264, 173, 391, 173, "#ffed96")
-            for x, y, r in ((292, 192, 10), (344, 155, 7), (368, 190, 13)):
-                oval(x, y, r, r, "#e69232")
-            # Pinecone hideaway with overlapping scales and a soft threshold.
-            oval(1000, 1104, 109, 23, "#446f3521")
-            cord(1000, 953, 1012, 929)
-            oval(1000, 1026, 82, 88, "#ad673c", "#895232")
-            for row, count in enumerate((2, 3, 4, 3)):
-                for i in range(count):
-                    oval(1000+40*(i-(count-1)/2), 969+row*32, 25, 24, "#d6965b", "#a56136")
-            oval(1000, 1065, 44, 53, "#764536", "#ffdc9f")
-            oval(1000, 1101, 62, 15, "#ffedca", "#cd935e")
-        else:
-            oval(621, 1010, 331, 72, "#38ffe798", "#88ffebac")
-            for x, y, size in ((172, 183, 35), (406, 229, 51), (584, 151, 27),
-                               (953, 172, 41), (1120, 255, 52)):
-                cord(x, 0, x, y, "#ffdc93")
-                self.glow(p, x, y, size*2, QColor("#ffdc93"))
-                star = QPainterPath(QPointF(x, y-size))
-                for dx, dy in ((.2,-.2),(1,0),(.2,.2),(0,1),(-.2,.2),(-1,0),(-.2,-.2)):
-                    star.lineTo(x+dx*size, y+dy*size)
-                p.fillPath(star, QColor("#fffde0"))
+        oval(621, 1010, 331, 72, "#38ffe798", "#88ffebac")
+        for x, y, size in ((172, 183, 35), (406, 229, 51), (584, 151, 27),
+                           (953, 172, 41), (1120, 255, 52)):
+            cord(x, 0, x, y, "#ffdc93")
+            self.glow(p, x, y, size*2, QColor("#ffdc93"))
+            star = QPainterPath(QPointF(x, y-size))
+            for dx, dy in ((.2,-.2),(1,0),(.2,.2),(0,1),(-.2,.2),(-1,0),(-.2,-.2)):
+                star.lineTo(x+dx*size, y+dy*size)
+            p.fillPath(star, QColor("#fffde0"))
         p.restore()
 
     def build_background(self):
@@ -1279,10 +1770,472 @@ class FrogRoom(QWidget):
             scaled = self.scene.scaled(pixels, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
             scaled.setDevicePixelRatio(ratio)
             p.drawPixmap(0, 0, scaled)
-            if self.character != "milk_frog":
+            if self.layout_spec is POND and self.character != "milk_frog":
                 self.draw_theme(p)
             self.draw_room_items(p)
             self.draw_light(p)
+
+    @staticmethod
+    def sparkle(p, x, y, r, color):
+        star = QPainterPath(QPointF(x, y-r))
+        for dx, dy in ((.23,-.23),(1,0),(.23,.23),(0,1),(-.23,.23),(-1,0),(-.23,-.23)):
+            star.lineTo(x+dx*r, y+dy*r)
+        p.fillPath(star, color)
+
+    def draw_soy_effects(self, p, t):
+        p.save()
+        p.scale(self.width()/1254, self.height()/1254)
+        if self.phase == "soy_sleep":
+            self.glow(p, 376, 405, 195+14*sin(t/490), QColor(255, 186, 54, 154))
+            self.soy_symbols(p, t, "Zzz", 330, 526, 115)
+        elif self.phase == "soy_jazz":
+            p.setBrush(Qt.NoBrush)
+            for i in range(3):
+                u = (t/1800+i/3)%1
+                r = 52+109*u
+                p.setPen(QPen(QColor(255, 224, 121, round(190*sin(pi*u))), 4))
+                p.drawEllipse(QPointF(625, 455), r, r)
+            self.soy_symbols(p, t, "♪♫♪♫", 624, 438, 109)
+        elif self.phase == "soy_declare":
+            cone = QPainterPath(QPointF(352, 0))
+            cone.lineTo(-38, 935)
+            cone.quadTo(111, 1020, 306, 935)
+            cone.lineTo(414, 0)
+            light = QLinearGradient(365, 0, 135, 950)
+            light.setColorAt(0, QColor(255, 244, 153, 35))
+            light.setColorAt(.65, QColor(255, 160, 168, 88))
+            light.setColorAt(1, QColor(255, 218, 124, 118))
+            p.fillPath(cone, light)
+            self.glow(p, 127, 930, 180, QColor(255, 144, 147, 129))
+            self.draw_soy_speech(p)
+        elif self.phase == "soy_skyline":
+            self.draw_soy_skyline(p, t)
+        p.restore()
+
+    def soy_symbols(self, p, t, symbols, x, y, rise):
+        for i, symbol in enumerate(symbols):
+            u = (t/2400+i/len(symbols))%1
+            p.setOpacity(sin(pi*u)**.6)
+            pos = QPointF(x+110*u+23*sin(7*u+i), y-rise*u)
+            font = QFont("Segoe UI Symbol", -1, QFont.Bold)
+            font.setPixelSize(46 if self.phase == "soy_jazz" else 32)
+            p.setFont(font)
+            p.setPen(QColor("#672914"))
+            p.drawText(pos+QPointF(2, 3), symbol)
+            p.setPen(QColor("#fff097"))
+            p.drawText(pos, symbol)
+
+    def draw_soy_speech(self, p):
+        bubble = QPainterPath()
+        box = QRectF(24, 509, 410, 98)
+        bubble.addRoundedRect(box, 38, 38)
+        tail = QPainterPath(QPointF(160, 598))
+        tail.lineTo(124, 645)
+        tail.lineTo(222, 598)
+        tail.closeSubpath()
+        green = QColor("#123f33")
+        p.setPen(QPen(green, 7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(QColor("#fff2ae"))
+        p.drawPath(bubble.united(tail))
+        font = QFont("Microsoft YaHei UI", -1, QFont.Bold)
+        font.setPixelSize(44)
+        p.setFont(font)
+        p.drawText(box, Qt.AlignCenter, "本小姐就是豆奶啦")
+
+    def draw_soy_skyline(self, p, t):
+        p.setClipPath(self.mouse_arch(895, 108, 1205, 735), Qt.IntersectClip)
+        for i, x in enumerate((948, 1158)):
+            tip = x+155*sin(t/1450+i*pi)
+            beam = QPainterPath(QPointF(x, 554))
+            beam.lineTo(tip-63, 137)
+            beam.lineTo(tip+63, 137)
+            light = QLinearGradient(x, 554, tip, 137)
+            light.setColorAt(0, QColor(255, 216, 112, 125))
+            light.setColorAt(1, QColor(255, 232, 161, 0))
+            p.fillPath(beam, light)
+            u = (t/2450+i*.5)%1
+            if u < .45:
+                x, y = 1240-856*u, 178+i*76+343*u
+                trail = QLinearGradient(x, y, x+75, y-30)
+                trail.setColorAt(0, QColor("#fff9cb"))
+                trail.setColorAt(1, Qt.transparent)
+                p.setPen(QPen(trail, 3))
+                p.drawLine(QPointF(x, y), QPointF(x+75, y-30))
+                self.sparkle(p, x, y, 9, QColor("#fffde0"))
+        windows = ((977, 428), (982, 451), (964, 479), (990, 488), (1002, 533),
+                   (1031, 511), (1042, 553), (1076, 485), (1084, 556), (1107, 495),
+                   (1127, 454), (1143, 500), (1153, 537), (1129, 626), (1091, 610))
+        for i, (x, y) in enumerate(windows):
+            strength = max(0, sin(t/350+i*7))
+            self.glow(p, x, y, 12, QColor(255, 200, 76, round(160*strength)))
+            p.fillRect(QRectF(x-2, y-4, 5, 8), QColor(255, 244, 158, round(235*strength)))
+
+    def mouse_fraction(self, t):
+        if self.phase in ("mouse_sleep", "mouse_run"):
+            return 1
+        u = curve([0, 0, self.duration, 1], t)
+        return 1-u if self.phase in ("mouse_wake", "mouse_dismount") else u
+
+    def draw_mouse_effects(self, p, t, now):
+        p.save()
+        p.scale(self.width()/1254, self.height()/1254)
+        gold = QColor("#ffdf79")
+        sun = QColor("#fff8ca")
+        power = max(*(self.light or (0, 0)), float(self.phase == "mouse_sleep"))
+        if power:
+            flicker = sin(now/123) + .55*sin(now/57)
+            self.glow(p, 86, 682, 151+8*flicker, QColor(255, 151, 31, round(172*power)))
+            self.glow(p, 86, 682, 62+5*flicker, QColor(255, 244, 142, round(212*power)))
+        if self.phase == "mouse_sleep":
+            p.setPen(gold)
+            for i in range(3):
+                u = (t/2550+i/3)%1
+                p.setOpacity(sin(pi*u)**.6)
+                font = QFont("Georgia", 24, QFont.Bold)
+                font.setPixelSize(round(30+24*u))
+                p.setFont(font)
+                p.drawText(QPointF(393+53*u+12*sin(u*7), 501-148*u), "Z" if i == 0 else "z")
+        elif self.phase == "mouse_nibble":
+            p.setPen(Qt.NoPen)
+            p.setBrush(gold)
+            for i in range(12):
+                u = (t/690+i*.31)%1
+                p.setOpacity(sin(pi*u))
+                x, y = 685+sin(i*4)*96*u, 502-(72+i*6)*u
+                if i%3:
+                    p.drawEllipse(QPointF(x, y), 5, 4)
+                else:
+                    self.sparkle(p, x, y, 14, sun)
+        elif self.phase == "mouse_run":
+            p.setBrush(Qt.NoBrush)
+            for i in range(3):
+                p.setPen(QPen(gold, 5, Qt.SolidLine, Qt.RoundCap))
+                p.drawArc(QRectF(82, 731, 223, 235), round((i*120-t*.43)*16), 59*16)
+                x = 286+28*sin(t/85+i)
+                p.setPen(QPen(sun, 4, Qt.SolidLine, Qt.RoundCap))
+                p.drawLine(QPointF(x, 835+i*29), QPointF(x+45+i*8, 829+i*29))
+            for i in range(10):
+                angle = t/195+i*2*pi/10
+                self.sparkle(p, 195+127*cos(angle), 849+133*sin(angle), 7+4*sin(i+t/87), sun)
+        elif self.phase in ("mouse_peek", "mouse_scout"):
+            p.setPen(Qt.NoPen)
+            p.setBrush(sun)
+            for i in range(30):
+                u = (t/3100+i*.137)%1
+                p.setOpacity(sin(pi*u))
+                p.drawEllipse(QPointF(890+i*83%222+12*sin(u*6), 688-242*u), 3, 3)
+            p.setOpacity(1)
+            p.translate(1080, 573+9*sin(t/168))
+            size = curve([0, .1, 230, 1.12, 350, 1, self.duration-220, 1, self.duration, .1], t)
+            p.scale(size, size)
+            p.drawEllipse(QPointF(-31, 45), 9, 9)
+            p.drawEllipse(QPointF(), 41, 41)
+            p.setPen(QColor("#a45125"))
+            font = QFont("Georgia", 30, QFont.Bold)
+            font.setPixelSize(61)
+            p.setFont(font)
+            p.drawText(QRectF(-41, -44, 82, 82), Qt.AlignCenter, "?" if self.phase == "mouse_peek" else "!")
+            self.sparkle(p, 43, -37, 15, gold)
+        p.restore()
+
+    def shell_fraction(self, t):
+        if self.phase == "capy_sleep":
+            return 1
+        u = curve([0, 0, self.duration, 1], t)
+        return 1-u if self.phase == "capy_wake" else u
+
+    def draw_reef_light(self, p, night, warm):
+        p.save()
+        p.setClipPath(self.reef_arch(885, 105, 695), Qt.IntersectClip)
+        tint = QLinearGradient(0, 105, 0, 695)
+        tint.setColorAt(0, QColor(27, 90, 174, round(158*night+46*warm)))
+        tint.setColorAt(1, QColor(7, 22, 105, round(193*night+76*warm)))
+        p.fillRect(QRectF(885, 105, 369, 590), tint)
+        for i in range(55):
+            x, y = 885+i*i*137%369, 105+i*83%590
+            self.glow(p, x, y, 9, QColor(68, 247, 255, round(130*night)))
+            p.setBrush(QColor(191, 255, 252, round(230*night)))
+            p.drawEllipse(QPointF(x, y), 2, 2)
+        p.restore()
+        self.glow(p, 596, 540, 182, QColor(22, 192, 255, round(125*night+65*warm)))
+        self.glow(p, 596, 540, 78, QColor(149, 255, 255, round(132*night+88*warm)))
+
+    @staticmethod
+    def bubbles(p, t, x, y, height, count):
+        for i in range(count):
+            u = (t/2900+i/count)%1
+            cx = x+33*sin(i*17+u*5)+16*sin(i*11)
+            cy = y-height*u
+            r = (7+i*7%15)*sin(pi*u)**.5
+            sheen = QLinearGradient(cx-r, cy-r, cx+r, cy+r)
+            sheen.setColorAt(0, QColor(255, 255, 255, 210))
+            sheen.setColorAt(.5, QColor(84, 240, 255, 45))
+            sheen.setColorAt(1, QColor(252, 179, 255, 180))
+            p.setBrush(sheen)
+            p.setPen(QPen(QColor(217, 255, 255, 210), 2))
+            p.drawEllipse(QPointF(cx, cy), r, r)
+            p.setBrush(Qt.white)
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(QPointF(cx-r*.36, cy-r*.42), r*.22, r*.16)
+
+    def draw_reef_effects(self, p, t):
+        p.save()
+        p.scale(self.width()/1254, self.height()/1254)
+        if self.phase in ("capy_settle", "capy_sleep", "capy_wake"):
+            p.setOpacity(self.shell_fraction(t))
+            self.glow(p, 325, 626, 224, QColor(255, 222, 251, round(155+34*sin(t/630))))
+            self.bubbles(p, t, 394, 620, 225, 6)
+            if self.phase == "capy_sleep":
+                p.setPen(QColor(222, 251, 255, 225))
+                font = QFont("Segoe UI", 22, QFont.Bold)
+                font.setPixelSize(35)
+                p.setFont(font)
+                p.drawText(QPointF(207, 514+8*sin(t/510)), "Zzz")
+        elif self.phase == "capy_bubbles":
+            self.glow(p, 596, 540, 134+24*sin(t/300), QColor(0, 231, 255, 180))
+            self.glow(p, 596, 540, 58, QColor(194, 255, 255, 215))
+            self.bubbles(p, t, 596, 516, 216, 11)
+        elif self.phase == "capy_splash":
+            u = (t%710)/710
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(224, 255, 255, round(240*(1-u))), 5))
+            p.drawEllipse(QPointF(136, 820), 40+67*u, 9+15*u)
+            p.setPen(QPen(Qt.white, 3))
+            p.setBrush(QColor(53, 223, 245, 205))
+            for i in range(12):
+                v = (u+i*.31)%1
+                x = 182+(i-6)*24*v
+                y = 840-4*v*(1-v)*(66+i*43%132)
+                p.drawEllipse(QPointF(x, y), 6, 11)
+        elif self.phase == "capy_reef":
+            p.setClipPath(self.reef_arch(885, 105, 695), Qt.IntersectClip)
+            p.setPen(Qt.NoPen)
+            for i in range(4):
+                x = 1050+i*74+14*sin(t/880+i)
+                ray = QPainterPath(QPointF(x, 105))
+                ray.lineTo(x+22, 105)
+                ray.lineTo(x-160, 650)
+                ray.lineTo(x-278, 650)
+                p.fillPath(ray, QColor(255, 255, 214, round(34+15*sin(t/560+i))))
+            self.bubbles(p, t, 1170, 668, 474, 9)
+            for i in range(5):
+                p.save()
+                p.translate(845+(t*.105+i*103)%467, 256+i*53+16*sin(t/360+i))
+                p.scale(.74+.12*(i%3), 1)
+                p.setBrush(QColor("#267ba4" if i%2 else "#3879a1"))
+                tail = QPainterPath(QPointF(-13, 0))
+                tail.lineTo(-34, -13)
+                tail.lineTo(-34, 13)
+                p.drawPath(tail)
+                p.drawEllipse(QPointF(), 22, 13)
+                p.setBrush(Qt.white)
+                p.drawEllipse(QPointF(11, -3), 3, 3)
+                p.restore()
+        p.restore()
+
+    def draw_cabin_light(self, p, night, warm):
+        glass = QPainterPath(QPointF(886, 662))
+        glass.lineTo(886, 372)
+        glass.cubicTo(890, 194, 1008, 98, 1168, 79)
+        glass.lineTo(1168, 706)
+        glass.closeSubpath()
+        bars = QPainterPath()
+        bars.setFillRule(Qt.WindingFill)
+        bars.addRect(QRectF(1012, 90, 20, 490))
+        for y, end in ((301, 282), (450, 456)):
+            rail = QPainterPath(QPointF(878, y))
+            rail.lineTo(1195, end)
+            rail.lineTo(1195, end+17)
+            rail.lineTo(878, y+17)
+            rail.closeSubpath()
+            bars.addPath(rail)
+        bars.addRoundedRect(QRectF(967, 572, 112, 190), 56, 56)
+        glass = glass.subtracted(bars)
+        glass.addRoundedRect(QRectF(993, 596, 60, 95), 30, 30)
+        tint = QLinearGradient(0, 75, 0, 720)
+        tint.setColorAt(0, QColor(255, 107, 68, round(184*warm)))
+        tint.setColorAt(1, QColor(255, 204, 80, round(62*warm)))
+        p.fillPath(glass, tint)
+        if night:
+            tint.setColorAt(0, QColor(25, 36, 94, round(224*night)))
+            tint.setColorAt(1, QColor(49, 56, 114, round(116*night)))
+            p.fillPath(glass, tint)
+            moon = QPainterPath()
+            moon.addEllipse(QPointF(1096, 187), 38, 38)
+            cut = QPainterPath()
+            cut.addEllipse(QPointF(1114, 172), 34, 34)
+            gold = QColor(255, 244, 183, round(255*night))
+            self.glow(p, 1096, 187, 86, QColor(255, 222, 149, round(100*night)))
+            p.fillPath(moon.subtracted(cut), gold)
+            for x, y, size in ((986,213,10),(948,267,6),(1136,127,7),(1057,251,8),(1131,239,11)):
+                self.sparkle(p, x, y, size, gold)
+            self.glow(p, 305, 650, 203, QColor(255, 169, 50, round(210*night)))
+
+    def draw_dog_effects(self, p, t):
+        p.save()
+        p.scale(self.width()/1254, self.height()/1254)
+        p.setPen(Qt.NoPen)
+        if self.phase == "dog_sleep":
+            self.glow(p, 302, 641, 146, QColor(255, 201, 84, 145))
+            p.setPen(QColor("#ffedb1"))
+            for i, letter in enumerate("Zzz"):
+                u = (t/2450+i/3)%1
+                p.setOpacity(sin(pi*u)**.5)
+                font = QFont("Segoe UI")
+                font.setBold(True)
+                font.setPixelSize(round(24+15*u))
+                p.setFont(font)
+                p.drawText(QPointF(352+32*u+8*sin(2*pi*u), 624-122*u), letter)
+        elif self.phase == "dog_eat":
+            for i in range(12):
+                u = (t/840+i/12)%1
+                x = 545+(-1 if i%2 else 1)*(28+85*u)
+                y = 684-(80+24*(i%4))*u
+                p.setOpacity(sin(pi*u)**.5)
+                p.setBrush(QColor("#e99127"))
+                p.drawEllipse(QPointF(x, y), 8, 7)
+                self.sparkle(p, x-9, y-9, 16 if i%3 else 23, QColor("#fff39a"))
+        elif self.phase == "dog_play":
+            self.draw_tennis_ball(p, t)
+        elif self.phase == "dog_watch":
+            self.draw_butterfly(p, t)
+        p.restore()
+
+    def draw_tennis_ball(self, p, t):
+        u = min(1, t/self.duration)
+        arc = (3*u)%1
+        height = 4*arc*(1-arc)*(320-170*u)
+        x = 476+207*sin(pi*u)
+        p.setBrush(QColor(94, 56, 18, round(98-height*.24)))
+        p.drawEllipse(QPointF(x, 892), 48-height*.065, 11)
+        stretch = 1+.14*abs(2*arc-1)-.42*max(0, 1-14*min(arc, 1-arc))
+        p.translate(x, 892-height-39*stretch)
+        p.scale(1/stretch, stretch)
+        p.rotate(720*u)
+        ball = QRadialGradient(-13, -16, 58)
+        ball.setColorAt(0, QColor("#fffca6"))
+        ball.setColorAt(.63, QColor("#d7e736"))
+        ball.setColorAt(1, QColor("#97ad22"))
+        p.setBrush(ball)
+        p.setPen(QPen(QColor("#9ca321"), 2))
+        p.drawEllipse(QPointF(), 39, 39)
+        p.setPen(QPen(QColor("#fffce3"), 5))
+        p.setBrush(Qt.NoBrush)
+        for side in (-1, 1):
+            seam = QPainterPath(QPointF(side*29, -24))
+            seam.cubicTo(side*8, -16, side*8, 16, side*29, 24)
+            p.drawPath(seam)
+
+    def draw_butterfly(self, p, t):
+        for x in (1005, 1090, 1150):
+            ray = QPainterPath(QPointF(x, 289))
+            ray.lineTo(x-203, 876)
+            ray.lineTo(x-314, 858)
+            p.fillPath(ray, QColor(255, 242, 165, 58))
+        p.translate(1086+49*sin(t/470), 509+102*sin(t/565)+16*sin(t/110))
+        self.glow(p, 0, 0, 103, QColor(255, 246, 153, 181))
+        p.rotate(17*sin(t/250))
+        p.scale(.42+.58*abs(sin(t/84)), 1)
+        for side in (-1, 1):
+            p.setPen(QPen(QColor("#a76731"), 3))
+            p.drawLine(QPointF(0, -12), QPointF(side*11, -30))
+            p.setBrush(QColor("#aff3ce"))
+            p.drawEllipse(QPointF(side*16, 12), 15, 15)
+            p.setBrush(QColor("#fff594"))
+            p.drawEllipse(QPointF(side*20, -12), 18, 22)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#fffdeb"))
+            p.drawEllipse(QPointF(side*24, -19), 6, 7)
+        p.setBrush(QColor("#905434"))
+        p.drawEllipse(QPointF(), 5, 19)
+
+    def draw_egg_effects(self, p, t):
+        p.save()
+        p.scale(self.width()/1254, self.height()/1254)
+        gold = QColor("#ffbe42")
+        if self.phase == "egg_sleep":
+            self.glow(p, 265, 561, 198, QColor(255, 239, 158, 160))
+            p.setPen(QColor("#fff5c7"))
+            for i, letter in enumerate("Zzz"):
+                u = (t/2600 + i/3) % 1
+                p.setOpacity(sin(pi*u))
+                font = QFont("Georgia", -1, QFont.Bold)
+                font.setPixelSize(round(21+24*u))
+                p.setFont(font)
+                p.drawText(QPointF(340+42*u+9*sin(7*u), 495-126*u), letter)
+        elif self.phase == "egg_baked":
+            self.glow(p, 639, 526, 155, QColor(255, 160, 22, 200))
+            p.setBrush(QColor(255, 192, 60, 120))
+            p.drawRoundedRect(QRectF(582, 488, 114, 78), 14, 14)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(255, 251, 231), 6, Qt.SolidLine, Qt.RoundCap))
+            for i in range(3):
+                u = (t/1550+i/3)%1
+                x, y = 601+38*i, 490-148*u
+                p.setOpacity(.85*sin(pi*u))
+                steam = QPainterPath(QPointF(x, y))
+                steam.cubicTo(x-36, y-35, x+38, y-42, x, y-79)
+                p.drawPath(steam)
+        elif self.phase == "egg_wobble":
+            p.translate(104, 751)
+            p.rotate(24*sin(t*pi/420))
+            p.setBrush(Qt.NoBrush)
+            for i in range(2):
+                u = (t/840+i/2)%1
+                r = 74+24*u
+                p.setOpacity(sin(pi*u))
+                p.setPen(QPen(gold, 6, Qt.SolidLine, Qt.RoundCap))
+                for a in (-27, 153):
+                    p.drawArc(QRectF(-r, -r-9, 2*r, 2*r+18), a*16, 54*16)
+                p.setPen(QPen(QColor("#fffbd0"), 4))
+                for side in (-1, 1):
+                    p.drawEllipse(QPointF(side*48, -r-8), 8*u, 8*u)
+        elif self.phase == "egg_bask":
+            self.glow(p, 1045, 295, 180, QColor(255, 230, 98, 205))
+            for i in range(3):
+                x = 835+i*88+30*sin(t/760+i)
+                beam = QPainterPath(QPointF(1045, 295))
+                beam.lineTo(x-72, 900)
+                beam.lineTo(x+72, 900)
+                beam.closeSubpath()
+                p.fillPath(beam, QColor(255, 244, 157, 43))
+            p.setPen(QPen(gold, 3))
+            p.setBrush(QColor("#fffac4"))
+            for i in range(12):
+                u = (t/2400+i*.37)%1
+                x, y = 1045+u*(190*sin(i*4)-83)+14*sin(8*u+i), 295+533*u
+                r = 18*sin(pi*u)
+                star = QPainterPath(QPointF(x, y-r))
+                for dx, dy in ((.23,-.23),(1,0),(.23,.23),(0,1),(-.23,.23),(-1,0),(-.23,-.23)):
+                    star.lineTo(x+dx*r, y+dy*r)
+                star.closeSubpath()
+                p.drawPath(star)
+        p.restore()
+
+    def render_pet(self, p, t, now):
+        look = (0, 0)
+        if self.phase in ("capy_bubbles", "capy_reef"):
+            look = (10*self.direction, -9+4*sin(t/420))
+        if self.phase == "dog_watch":
+            look = (10, -7+5*sin(t/565))
+        elif self.phase == "dog_eat":
+            look = (-5, 7)
+        action, walk_time = self.action, now-self.start
+        if self.phase == "soy_jazz":
+            look = (-12, -6)
+        elif self.phase == "soy_skyline":
+            look = (13, -10+3*sin(t/730))
+        if self.phase == "mouse_run":
+            # Loop the stride without invoking the room's walk-to-target logic.
+            action, walk_time = "walk", t*1.75
+            t = min(t, 1000)
+        elif self.phase == "mouse_nibble":
+            look = (-12, -5)
+        elif self.phase == "mouse_scout":
+            look = (-10, -8)
+        self.pose = self.pet.art.render(p, action, t, now, 0., look, self.direction,
+                                       curve([0,1,85,0,125,0,240,1], now%4400), self.previous,
+                                       walk_time=walk_time)
 
     def paintEvent(self, event):
         # Render once at physical resolution, including after a monitor change.
@@ -1302,7 +2255,25 @@ class FrogRoom(QWidget):
                 self.draw_pond(p,t)
             if self.phase == "playing":
                 self.draw_monitor(p,t)
+            if self.layout_spec is LOUNGE and self.phase:
+                self.draw_soy_effects(p, t)
+            if self.layout_spec is BURROW:
+                self.draw_mouse_effects(p, t, now)
+            if self.character == "milk_egg" and self.phase:
+                self.draw_egg_effects(p, t)
+            if self.character == "milk_capy" and self.phase:
+                self.draw_reef_effects(p, t)
+            if self.character == "milk_dog" and self.phase:
+                self.draw_dog_effects(p, t)
             p.save()
+            if self.phase in ("mouse_settle", "mouse_sleep", "mouse_wake") and self.mouse_fraction(t) > .78:
+                visible = QPainterPath()
+                visible.addRect(QRectF(self.rect()))
+                p.setClipPath(visible.subtracted(self.quilt_front), Qt.IntersectClip)
+            if self.phase in ("egg_roll", "egg_sleep", "egg_wake") and self.nest_fraction(t) > .7:
+                visible = QPainterPath()
+                visible.addRect(QRectF(self.rect()))
+                p.setClipPath(visible.subtracted(self.egg_nest_cover), Qt.IntersectClip)
             if self.phase in ("tuck","sleep","wake"):
                 visible = QPainterPath()
                 visible.addRect(QRectF(self.rect()))
@@ -1318,6 +2289,26 @@ class FrogRoom(QWidget):
             if self.phase not in BED_PHASES:
                 p.drawEllipse(QPointF(),93,93)
             p.scale(1,1/.19)
+            if self.character == "milk_egg":
+                p.translate(0, -80)
+                p.rotate(self.egg_motion(t)[1])
+                p.translate(0, 80)
+            if self.phase == "soy_jazz":
+                p.rotate(6*sin(2*pi*t/1200))
+                p.scale(1, 1-.035*sin(pi*t/600)**2)
+            if self.phase == "mouse_nibble":
+                p.rotate(-7*sin(pi*t/self.duration))
+            if self.phase == "capy_bubbles":
+                p.rotate(-3 + 4*sin(t/390))
+            if self.phase == "dog_eat":
+                bite = sin(pi*t/420)**2
+                # Plant the paws beside the bowl so the muzzle can dip over its rim.
+                lean = self.bowl_lean(t)
+                p.shear(lean*(.12+.28*bite), 0)
+                p.rotate(-6*lean*bite)
+                p.scale(1+.05*bite, 1-.33*bite)
+            elif self.phase == "dog_watch":
+                p.rotate(6+4*sin(t/330))
             if self.phase == "pickup":
                 dip = curve([0,0,300,1,760,0],t)
                 p.shear(.16*dip,0)
@@ -1327,7 +2318,9 @@ class FrogRoom(QWidget):
                 t = min(t,150) + max(0,min(t-150,self.duration-300))*1770/(self.duration-300) + max(0,t-self.duration+150)
             p.scale(.305, .305)
             p.translate(-290, -715)
-            if self.phase in ("climb","descend"):
+            if self.character != "milk_frog":
+                self.render_pet(p, t, now)
+            elif self.phase in ("climb","descend"):
                 progress = self.ladder_progress(t)
                 beat = sin(pi*progress)
                 reach = .68*min(1,progress*3)
@@ -1385,9 +2378,7 @@ class FrogRoom(QWidget):
                         p.drawImage(0,0,frame)
                         p.restore()
             else:
-                self.pose = self.pet.art.render(p,self.action,t,now,0.,(0,0),self.direction,
-                                                curve([0,1,85,0,125,0,240,1],now%4400),self.previous,
-                                                walk_time=now-self.start)
+                self.render_pet(p, t, now)
             p.restore()
             self.draw_ball(p,now-self.start,x,y,scale)
             # One common layer keeps the moving character and ball in the room light.

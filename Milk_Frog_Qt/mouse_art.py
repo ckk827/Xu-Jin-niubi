@@ -238,6 +238,11 @@ class MilkMouseArtwork:
         tail = now/300
         if action == 'sit':
             seat = max(seat,curve((0,0,440,1),t))
+        elif action == 'doze':
+            rest = seat = 1
+            lid = 0
+            angle = 5
+            press += .05+.016*sin(t/660)
         elif action == 'nap':
             rest = curve((0,0,1120,1,4750,1,5600,0),t)
             seat += (1-seat)*rest
@@ -311,7 +316,11 @@ class MilkMouseArtwork:
         elif action=='nibble_cheese':
             reach = curve((0,0,465,1,1830,1,2340,0),t)
             bite = max(curve((-95,0,0,1,73,.18,129,.55,220,0),t-at) for at in BITES)
-            dx *= 1-reach
+            if side < 0 and dx < 0:
+                lean = -36*reach
+                angle = -3*reach
+            else:
+                dx *= 1-reach
             dy += (17-dy)*reach
             lid = min(lid,curve((0,1,690,1,752,0,833,1,1680,1,1750,0,1850,1),t))
             twitch += 10*bite
@@ -394,7 +403,7 @@ class MilkMouseArtwork:
                         p.setBrush(QColor(('#f9ad2b','#fff193','#ffc239')[j]))
                         x = (-1)**(j+i)*(31+u*(58+j*20))
                         p.drawEllipse(QPointF(647+x,drop+453-125*u+191*u*u+j*7),5-j,4-j)
-        if rest:
+        if rest and action != 'doze':
             p.setPen(QColor('#b88c4e'))
             p.setFont(QFont('Segoe UI',32,QFont.Bold))
             for i in range(3):

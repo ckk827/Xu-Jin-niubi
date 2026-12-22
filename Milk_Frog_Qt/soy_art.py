@@ -366,6 +366,12 @@ class SoyMilkArtwork:
 
         if action=='sit':
             seat = max(seat,track(0,0,440,1))
+        elif action=='doze':
+            seat = 1
+            left = right = 0
+            angle += 6
+            nod = 31
+            press += 11+7*sin(t/630)
         elif action=='nap':
             rest = track(0,0,1050,1,4750,1,5600,0)
             seat += (1-seat)*rest

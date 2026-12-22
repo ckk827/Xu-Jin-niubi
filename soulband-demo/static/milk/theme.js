@@ -458,19 +458,63 @@ function bossHud(side,name,badge,hp,max){
     <b>HP ${hp} / ${max}</b></div>`;
 }
 
+function openGatherNotice(){
+  const lineup=[
+    ['little.jpg','奶蛙'],['milk_egg.jpg','奶蛋'],['milk_dog.jpg','奶狗'],
+    ['milk_capy.jpg','奶豚'],['milk_mouse.jpg','奶鼠'],['soy_milk.jpg','豆奶']
+  ];
+  openModal(`<section class="gather-alert" role="alertdialog" aria-label="奶家全集结">
+    <div class="gather-avatars">${lineup.map(([file,name])=>
+      `<figure><img src="/static/milk/avatars/${file}" alt="${name}"><figcaption>${name}</figcaption></figure>`
+    ).join('')}</div>
+    <h2>奶家全集结！</h2>
+    <p class="gather-lead">可以使用多宠物同屏了！</p>
+    <p class="gather-sub">前往「设置 → 个人与通知 → 奶家伙伴」，即可将多位奶家伙伴同时放到桌面陪伴。</p>
+    <div class="gather-actions">
+      <button type="button" class="btn" data-action="gather-go-pets">去放上桌面</button>
+      <button type="button" class="btn secondary" data-action="close-modal">太棒了</button>
+    </div>
+  </section>`);
+  battleSound('heal');
+}
+
+function stopBossBgm(s){
+  if(!s?.bgm)return;
+  try{s.bgm.pause();s.bgm.currentTime=0;}catch{}
+  s.bgm=null;
+}
+
 function openBossBattle(){
+  stopBossBgm(bossState);
   openModal(`<section class="boss-stage-modal">
     <header><strong>奶家守卫战</strong><button type="button" data-action="close-modal" aria-label="关闭">×</button></header>
     <div class="boss-arena-stage"></div>
     <div class="boss-command-deck" aria-live="polite"></div></section>`);
+  const modal=document.getElementById('modal');
   const stageEl=document.querySelector('#modal .boss-arena-stage');
-  bossState={stageEl,deck:stageEl.nextElementSibling,hp:100};
+  let bgm=null;
+  try{
+    bgm=new Audio('/static/milk/boss/boss_battle_bgm.wav');
+    bgm.loop=true;
+    bgm.volume=0.42;
+    bgm.play().catch(()=>{});
+  }catch{}
+  const state={stageEl,deck:stageEl.nextElementSibling,hp:100,showGatherNotice:false,bgm};
+  bossState=state;
+  modal?.addEventListener('close',()=>{
+    stopBossBgm(state);
+    if(state.showGatherNotice){
+      state.showGatherNotice=false;
+      setTimeout(()=>openGatherNotice(),90);
+    }
+  },{once:true});
   enterRound(bossState,0);
 }
 
 function enterRound(s,index){
   const round=BOSS_ROUNDS[index];
   Object.assign(s,{index,round,enemyHp:round.hp,line:0});
+  if(s.bgm)try{s.bgm.volume=index===2?0.52:0.42;}catch{}
   s.stageEl.classList.toggle('is-final',index===2);
   s.stageEl.innerHTML=`
     <img class="boss-sprite is-enemy entering" alt="${round.name}" src="/static/milk/boss/enemy_${round.id}.png">
@@ -837,6 +881,7 @@ async function runAllOutAttackCutscene({stageEl,bossState:s,onImpact,onComplete}
 function bossAllOut(){
   const s=bossState;
   if(!liveBattle(s)||s.phase!=='ready')return;
+  stopBossBgm(s);
   s.phase='charging';
   s.deck.textContent='奶家全员 · 总攻击！';
   window.milkTheme.runAllOutAttackCutscene({
@@ -860,10 +905,20 @@ async function finishBossBattle(){
   if(!liveBattle(s)||s.phase!=='won')return;
   s.phase='saving';
   s.deck.textContent='正在同步战果…';
+  const alreadyCleared=Boolean(ui.state?.identity?.growth?.boss_challenge?.cleared);
+  if(alreadyCleared){
+    s.phase='done';
+    s.showGatherNotice=true;
+    s.deck.innerHTML=`<div><strong>挑战胜利！</strong><p>豆奶与奶家全员守护了寝室，关闭窗口即可查看集结提示。</p></div>${button('关闭窗口','close-modal')}`;
+    return;
+  }
   await act(async()=>{
     const result=await api('/growth/boss/complete','POST',{});
     s.phase='done';
-    if(liveBattle(s))closeModal();
+    s.showGatherNotice=true;
+    if(liveBattle(s)){
+      s.deck.innerHTML=`<div><strong>三关全胜！</strong><p>已解锁豆奶与「最强VS最强」，点击关闭窗口解锁多宠同屏。</p></div>${button('关闭窗口','close-modal')}`;
+    }
     return result;
   },'三关全胜！已解锁豆奶与最强VS最强！');
   if(liveBattle(s)&&s.phase==='saving'){
@@ -871,6 +926,68 @@ async function finishBossBattle(){
     s.deck.innerHTML=button('重新同步战果','boss-complete');
   }
 }
+
+function devCheatPanel(characters){
+  function control(action,label,key='',disabled=false){
+    return `<button type="button" class="btn small secondary" data-action="dev-cheat"
+      data-cheat="${action}" data-key="${esc(key)}"${disabled?' disabled data-fixed-disabled="true"':''}>${label}</button>`;
+  }
+  const rows=characters.map(c=>{
+    const max=c.unlocked&&c.level>=c.max_level;
+    const frog=c.key==='milk_frog';
+    const status=c.unlocked?`Lv.${c.level} · ${c.xp} XP${max?' · 已满级':''}`:'未解锁';
+    return `<div class="dev-pet-row">
+      <div><strong>${esc(c.name)}</strong><small>${esc(status)}</small></div>
+      <div class="dev-controls">
+        ${control('unlock','解锁',c.key,c.unlocked)}
+        ${control('add_xp','+20经验',c.key)}
+        ${control('max','升满级',c.key,max)}
+        ${control('lock',frog?'清零经验':'锁定',c.key,!frog&&!c.unlocked)}
+      </div></div>`;
+  }).join('');
+  return `<section class="panel dev-cheat-panel">
+    <div class="panel-title">开发者作弊面板 <span>DEV</span></div>
+    <div class="dev-controls">
+      ${control('unlock_all_visible_max','五宠全满级（可打隐藏Boss）')}
+      ${control('unlock_all_max','全员满级（含豆奶 · 解锁多宠）')}
+      ${control('reset_all','重置全部成长进度')}
+    </div>
+    <h3>伙伴成长</h3>
+    ${rows}
+    <p class="fineprint">奶蛙清零经验会保留新手任务奖励。五宠满级不会改变豆奶的解锁状态。</p>
+    <h3>事件与过场</h3>
+    <div class="dev-controls">
+      ${control('alert','弹出「神秘AI入侵」')}
+      ${control('battle','直接进隐藏Boss战')}
+      ${control('clear_alerts','重置成就/入侵弹窗记录')}
+    </div></section>`;
+}
+
+document.addEventListener('click',event=>{
+  const goPets=event.target.closest('[data-action="gather-go-pets"]');
+  if(goPets){
+    closeModal();
+    ui.page='settings';
+    ui.settingsSection='personal';
+    render();
+    return;
+  }
+  const button=event.target.closest('.dev-cheat-panel [data-action="dev-cheat"]');
+  if(!button||button.disabled||ui.busy||ui.state.identity?.edition!=='developer')return;
+  const {cheat:action,key}=button.dataset;
+  if(action==='alert')return window.milkTheme.previewInvasionAlert();
+  if(action==='battle')return window.milkTheme.openBossBattle();
+  if(action==='clear_alerts'){
+    for(const name of Object.keys(localStorage)){
+      if(name.startsWith('soulband-seen-achievements:')||name.startsWith('soulband-invasion-alert:'))
+        localStorage.removeItem(name);
+    }
+    return toast('已重置成就和入侵弹窗记录');
+  }
+  if(action==='reset_all'&&!window.confirm('确认重置全部成长进度？将清除伙伴、经验、新手任务进度、奖励记录和已装备称号，操作无法撤销。'))return;
+  return act(()=>api('/growth/dev/cheat','POST',{action,key:key||null}),
+    action==='reset_all'?'已重置全部成长进度':'伙伴成长已更新');
+});
 
 function settings(){
   const s=ui.state,host=s.identity?.local_demo;
@@ -913,7 +1030,9 @@ function settings(){
         ${button('按公约检查提醒','analyze','secondary','bell')}
         <p class="fineprint">符合已生效公约的提醒条件时，相关成员可能收到通知。</p>
         ${s.analysis?`<p>${esc(s.analysis.source)} · ${esc(s.analysis.elapsed)} 秒</p><p>${esc(s.analysis.summary)}</p><p>${esc(s.analysis.blocked.join('；'))}</p>`:''}
-      </section></div>`
+      </section>
+      ${s.identity?.edition==='developer'&&host&&s.identity.member_id==='m1'
+        ?devCheatPanel(s.identity.growth?.characters||[]):''}</div>`
   };
   return heading('设置')+`<div class="settings-layout">
     <nav class="settings-menu" aria-label="设置分类">${tabs}</nav>
@@ -1022,18 +1141,20 @@ function starter(){
         ${growthSummary(growth)}
       </section>
       <section class="manual-sheet manual-list">
-        ${manualChecklist(tasks,steps,growth,finished)}
+        ${manualChecklist(tasks,steps,growth,finished,pet)}
         <button data-action="starter-close" class="manual-close">收起手册</button>
       </section>
     </div>
   </div>`;
 }
 
-function manualChecklist(tasks,steps,growth,finished){
+function manualChecklist(tasks,steps,growth,finished,pet){
+  const petName=pet?.name||'奶蛙';
   const sections=[['starter','新手'],['daily','每日'],['weekly','每周']];
   const active=ui.manualSection||'starter';
   const starter=active==='starter';
-  const items=starter?tasks.map(([key,title])=>({key,title,done:steps.includes(key),xp:growth?.available?.[key]})):growth?.[active]||[];
+  const items=starter?tasks.map(([key,title])=>({key,title,done:steps.includes(key),xp:growth?.available?.[key]})):
+    (growth?.[active]||[]).map(item=>({...item,title:String(item.title||'').replace(/奶蛙/g,petName)}));
   const next=tasks.find(([key])=>!steps.includes(key));
   const hint=starter?(finished?'全都打勾啦，辛苦了！':`点「${next[1]}」，我陪你一步步试。`):
     (active==='daily'?'每天 00:00 刷新 · 试行期只记进度':'每周一 04:00 刷新');
@@ -1314,6 +1435,7 @@ function presentManual(){
 window.milkTheme.checkAchievements=checkAchievements;
 window.milkTheme.playBookOpen=playBookOpenSound;
 window.milkTheme.openBossBattle=openBossBattle;
+window.milkTheme.openGatherNotice=openGatherNotice;
 window.milkTheme.bossMove=bossMove;
 window.milkTheme.previewInvasionAlert=previewInvasionAlert;
 window.milkTheme.bossNext=bossNext;

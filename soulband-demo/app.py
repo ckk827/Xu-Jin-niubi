@@ -481,8 +481,8 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
         growth = None
         local_owner = request.state.local_demo and x_member_id == "m1"
         key = frog_growth.equipped_key(conn)
-        if (local_owner or key) and "starter_steps" in raw:
-            growth = frog_growth.progress(raw["starter_steps"], conn=conn, state=raw)
+        if (local_owner or key) and ("starter_steps" in raw or os.getenv("SOULBAND_EDITION") == "developer"):
+            growth = frog_growth.progress(raw.get("starter_steps", []), conn=conn, state=raw)
         titles = frog_growth.achievement_view(raw, growth, key)
     identity = {"member_id": x_member_id, "local_demo": request.state.local_demo,
                 "seat": getattr(request.state, "seat", False),
@@ -1222,7 +1222,7 @@ def index(theme: str = ''):
     # stale index.html would hide static asset updates (scripts, styles).
     if theme == "milk" or os.environ.get("SOULBAND_MILK_UI") == "1":
         html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=life3"><script defer src="/static/milk/theme.js?v=life3"></script>'
+        theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=life6"><script defer src="/static/milk/theme.js?v=life6"></script>'
         return Response(html.replace("</head>", theme + "</head>"), media_type="text/html",
                         headers={"Cache-Control": "no-cache"})
     return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-cache"})

@@ -5,6 +5,7 @@ from uuid import uuid4
 from datetime import datetime, timedelta, timezone
 import base64
 import hashlib
+import os
 import sqlite3
 from tempfile import gettempdir
 import unittest
@@ -24,6 +25,105 @@ def isolated_account():
     with closing(sqlite3.connect(uri, uri=True)), patch.object(db, "sqlite3") as driver:
         driver.connect.side_effect = lambda path, **kw: sqlite3.connect(uri, uri=True, **kw)
         yield
+
+
+class DevCheatTest(unittest.TestCase):
+    def setUp(self):
+        from fastapi import FastAPI, Request
+        from fastapi.testclient import TestClient
+        import storage as db
+        self.enterContext(isolated_account())
+        self.enterContext(patch.dict(os.environ, SOULBAND_EDITION="developer"))
+        db.mutate(lambda state: state.update(profile_ready=True, starter_steps=["agreement"]))
+        app = FastAPI()
+        app.include_router(growth.router)
+
+        @app.middleware("http")
+        async def identity(request: Request, call_next):
+            request.state.local_demo = "remote" not in request.headers
+            request.state.member_id = request.headers.get("member", "m1")
+            return await call_next(request)
+
+        self.client = TestClient(app)
+
+    def cheat(self, action, key=None, *, status=200, headers=None, **kwargs):
+        response = self.client.post("/api/growth/dev/cheat", headers=headers or {},
+                                    json=dict(action=action, key=key, **kwargs))
+        self.assertEqual(response.status_code, status, response.text)
+        data = response.json()
+        if status == 200:
+            self.assertTrue(data["ok"])
+            self.roster = {c["key"]: c for c in data["growth"]["characters"] if c["unlocked"]}
+            self.titles = {a["key"] for a in data["achievement_items"] if a["unlocked"]}
+        return data
+
+    def test_edition_and_owner(self):
+        os.environ.pop("SOULBAND_EDITION")
+        self.assertEqual(self.cheat("reset_all", status=403)["detail"], "仅限开发者版使用")
+        os.environ["SOULBAND_EDITION"] = "user"
+        self.cheat("reset_all", status=403)
+        os.environ["SOULBAND_EDITION"] = "developer"
+        for headers in ({"remote": "1"}, {"member": "m2"}):
+            self.assertEqual(self.cheat("reset_all", headers=headers, status=403)["detail"], "仅限本机账户")
+
+    def test_validation(self):
+        import storage as db
+        for amount in (0, 501):
+            self.cheat("add_xp", "milk_dog", amount=amount, status=400)
+        self.cheat("max", "unknown", status=400)
+        self.cheat("unlock", status=400)
+        db.mutate(lambda state: (state.pop("starter_steps", None), state.update(profile_ready=False)))
+        self.cheat("unlock", "milk_dog")
+        self.assertIn("milk_dog", self.roster)
+        self.assertTrue(db.read().get("profile_ready"))
+        self.assertEqual(db.read().get("starter_steps"), [])
+
+    def test_individual_xp(self):
+        self.cheat("unlock", "milk_dog")
+        self.assertEqual(set(self.roster), {"milk_frog", "milk_dog"})
+        self.cheat("add_xp", "milk_dog")
+        self.cheat("add_xp", "milk_dog", amount=13)
+        self.assertEqual(self.roster["milk_dog"]["xp"], 33)
+        for key in ("milk_dog", "milk_frog"):
+            self.cheat("max", key)
+            self.assertEqual((self.roster[key]["level"], self.roster[key]["xp"]), (4, 90))
+        self.cheat("add_xp", "milk_frog")
+        self.cheat("max", "milk_frog")
+        self.assertEqual(self.roster["milk_frog"]["xp"], 110)
+        self.cheat("lock", "milk_frog")
+        self.assertEqual(self.roster["milk_frog"]["xp"], 30)
+
+    def test_presets(self):
+        result = self.cheat("unlock_all_visible_max")["growth"]
+        self.assertIn("master_of_milk", self.titles)
+        self.assertFalse(result["multi_pet_unlocked"])
+        self.assertTrue(result["boss_challenge"]["available"])
+        self.assertNotIn("soy_milk", self.roster)
+        self.cheat("add_xp", "soy_milk", amount=5)
+        self.cheat("unlock_all_visible_max")
+        self.assertEqual(self.roster["soy_milk"]["xp"], 5)
+        self.cheat("lock", "soy_milk")
+        full = self.cheat("unlock_all_max")["growth"]
+        self.assertTrue(full["multi_pet_unlocked"])
+        self.assertEqual(self.roster["soy_milk"]["level"], 4)
+        self.assertIn("strongest_vs_strongest", self.titles)
+
+    def test_lock_and_reset(self):
+        import storage as db
+        self.cheat("unlock_all_max")
+        for path, key in (("character/select", "milk_dog"), ("title", "master_of_milk")):
+            response = self.client.post("/api/growth/" + path, json={"key": key})
+            self.assertEqual(response.status_code, 200, response.text)
+        data = self.cheat("lock", "milk_dog")
+        self.assertNotIn("milk_dog", self.roster)
+        self.assertEqual(data["growth"]["active_character"], "milk_frog")
+        with db.read_snapshot() as (_, conn):
+            self.assertIsNone(growth.equipped_key(conn))
+            self.assertFalse(conn.execute("SELECT 1 FROM frog_desktop WHERE key='milk_dog'").fetchone())
+        result = self.cheat("reset_all")["growth"]
+        self.assertEqual(set(self.roster), {"milk_frog"})
+        self.assertEqual((result["level"], result["xp"]), (1, 0))
+        self.assertEqual(db.read()["starter_steps"], [])
 
 
 class GrowthTest(unittest.TestCase):
@@ -446,9 +546,11 @@ class TitleTest(unittest.TestCase):
         view = self.post_growth("character/select", "milk_dog")
         self.assertIs(view["multi_pet_unlocked"], False)
         self.assertEqual(view["desktop_characters"], ["milk_dog"])
+        self.assertIn("和奶狗聊一次", [t["title"] for t in view["daily"]])
+        self.assertIn("本周陪奶狗玩 10 次", [t["title"] for t in view["weekly"]])
         response = self.client.post("/api/growth/desktop/toggle", json={"key": "milk_capy"})
         self.assertEqual(response.status_code, 400)
-        self.assertIn("the master of 奶", response.text)
+        self.assertIn("豆奶", response.text)
 
     def test_master_without_boss(self):
         self.unlock_family()
@@ -460,9 +562,12 @@ class TitleTest(unittest.TestCase):
                     growth.record(conn, "duty", f"{key}-{day}", MONDAY+timedelta(days=index*6+day))
         identity = self.state()["identity"]
         self.assertFalse(identity["growth"]["boss_challenge"]["cleared"])
-        self.assertIs(identity["growth"]["multi_pet_unlocked"], True)
+        self.assertIs(identity["growth"]["multi_pet_unlocked"], False)
         route = "desktop/toggle"
-        for key in ("soy_milk", "unknown", "milk_mouse"):
+        self.post_growth(route, "milk_dog", 400)
+        self.post_growth("boss/complete")
+        self.assertIs(self.state()["identity"]["growth"]["multi_pet_unlocked"], True)
+        for key in ("unknown", "milk_mouse"):
             self.post_growth(route, key, 400)
         self.post_growth(route, "milk_dog")
         self.post_growth(route, "milk_capy")
@@ -471,9 +576,10 @@ class TitleTest(unittest.TestCase):
         view = self.post_growth(route, "milk_mouse")
         self.assertEqual(view["active_character"], "milk_dog")
         self.assertEqual(view["desktop_characters"], ["milk_dog", "milk_capy"])
-        self.post_growth("boss/complete")
         view = self.post_growth(route, "soy_milk")
         self.assertEqual(view["desktop_characters"], ["milk_dog", "milk_capy", "soy_milk"])
+        self.post_growth("character/select", "soy_milk")
+        self.assertIn("本周和豆奶聊天 5 次", [t["title"] for t in self.state()["identity"]["growth"]["weekly"]])
         self.post_growth("character/select", "milk_dog")
         view = self.post_growth("character/select", "milk_egg")
         self.assertEqual(view["desktop_characters"], ["milk_dog", "milk_capy", "soy_milk", "milk_egg"])

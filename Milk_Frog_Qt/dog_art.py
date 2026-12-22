@@ -533,6 +533,8 @@ class MilkDogArtwork:
         happy = special or action=='tickle'
         clock = t*1300/2200 if special else t
         base = 'tickle' if happy else ('pat' if action in ('nuzzle','protest') else action)
+        if action=='doze':
+            base = 'nap'  # Reuse eyelid timing, leaving the warm Zzz to the room.
         tracks = TRACKS.get(base,{})
         def val(key,default=0):
             return curve(tracks[key],clock) if key in tracks else default
@@ -545,7 +547,7 @@ class MilkDogArtwork:
         limbs = (0,0,0,0)
         angle = frown = 0
         rest = 0
-        if action=='nap':
+        if action in ('nap','doze'):
             rest = curve((0,0,1550,1,4840,1,5540,0),t)
             seat += (1-seat)*rest
             sx = 1+.008*pulse
@@ -601,7 +603,7 @@ class MilkDogArtwork:
             u = curve((0,0,125,1),t)
             pose = tuple(a+(b-a)*u for a,b in zip(previous,pose))
         sx,sy,lid,angle,jump,laugh,*_ = pose
-        wag = 5*sin(now/265)+laugh*34*sin(t/48)
+        wag = (26*sin(t/60) if action=='yard' else 5*sin(now/265))+laugh*34*sin(t/48)
         flap = 1.2*sin(now/410)+laugh*(14+12*sin(t/78))
         if action in ('pat','nuzzle'):
             flap -= (1-lid)*(7+3*sin(t/88))

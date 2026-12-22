@@ -556,3 +556,45 @@ body:has(#practice-shade){overflow-anchor:none}
 @media(max-width:620px){
  .member-panel .resident-list{grid-template-columns:1fr}
 }
+.dev-cheat-panel{grid-column:1/-1;min-width:0;color:#214d3e;container-type:inline-size}
+.dev-cheat-panel .panel-title span{
+  display:inline-block;padding:3px 8px;border-radius:12px;background:#ffdf79;
+  color:#184638;font-size:11px;letter-spacing:.08em;vertical-align:middle
+}
+.dev-cheat-panel h3{margin:20px 0 8px;font-size:15px}
+.dev-cheat-panel .dev-controls{display:flex;flex-wrap:wrap;gap:7px}
+.dev-cheat-panel .dev-pet-row{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
+  gap:10px;padding:12px 0;border-top:1px solid #e7e4cd
+}
+.dev-cheat-panel small{display:block;color:#536c60;margin-top:3px}
+.dev-cheat-panel .btn.small{min-height:34px;padding:6px 12px;white-space:normal}
+.dev-cheat-panel .btn[data-cheat^="unlock_all"]{background:#ffe393;color:#194637}
+.dev-cheat-panel .btn[data-cheat="reset_all"]{background:#fff0e6;color:#923c25}
+.dev-cheat-panel .btn:disabled{opacity:.45;cursor:default}
+@container (max-width:510px){
+  .dev-cheat-panel .dev-pet-row .dev-controls{display:grid;width:100%;grid-template-columns:repeat(2,1fr)}
+  .dev-cheat-panel .dev-controls>.btn{flex:1 1 100%}
+}
+.gather-alert{
+  text-align:center;padding:28px 26px 24px;max-width:520px;margin:0 auto;
+  background:linear-gradient(180deg,#fffef6 0%,#fff6d6 100%);
+  border:2px solid #ecd38c;border-radius:22px;color:#1b4739
+}
+.gather-avatars{
+  display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;
+  margin:0 0 18px
+}
+.gather-avatars figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:5px}
+.gather-avatars img{
+  width:56px;height:56px;border-radius:50%;object-fit:cover;
+  border:2px solid #f4cf6a;box-shadow:0 6px 14px rgba(173,132,37,.22);background:#fff
+}
+.gather-avatars figcaption{font-size:12px;font-weight:700;color:#275343}
+.gather-alert h2{margin:0 0 8px;font-size:24px;letter-spacing:.04em;color:#174536}
+.gather-alert .gather-lead{margin:0 0 8px;font-size:17px;font-weight:700;color:#9b5b10}
+.gather-alert .gather-sub{margin:0 0 20px;font-size:13.5px;line-height:1.6;color:#4a665a}
+.gather-actions{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}
+@media(max-width:540px){
+  .gather-avatars{grid-template-columns:repeat(3,minmax(0,1fr))}
+}

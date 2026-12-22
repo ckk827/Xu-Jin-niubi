@@ -411,13 +411,15 @@ class MilkCapyArtwork:
         fin = 3*sin(now/514)
         far = -2*sin(now/490)
         tail = 4*sin(now/620)
-        mirror = action=='walk' and side>0
+        mirror = action in ('walk', 'yard') and side>0
         if mirror:
             dx = -dx
         if action=='sit':
             seat = max(seat,curve((0,0,500,1),t))
-        elif action=='nap':
+        elif action in ('nap', 'doze'):
             rest = curve((0,0,1150,1,4750,1,5600,0),t)
+            if action == 'doze':
+                rest, lid = 1, 0
             seat += (1-seat)*rest
             lid *= curve((0,1,395,1,760,0,5000,0,5450,1),t)
             press += rest*(.12+.019*sin(t/610))
