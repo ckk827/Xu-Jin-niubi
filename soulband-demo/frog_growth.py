@@ -138,7 +138,7 @@ def dev_cheat(body: DevCheatRequest, request: Request):
             state.clear()
             state.update(fresh)
             for table in ("frog_desktop", "frog_rewards", "frog_events", "frog_titles",
-                          "frog_memories", "local_password", "local_credentials"):
+                          "frog_memories", "local_password", "local_sessions", "local_credentials"):
                 if has_table(conn, table):
                     conn.execute(f"DELETE FROM {table}")
             ensure_characters(conn)

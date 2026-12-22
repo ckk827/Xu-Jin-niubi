@@ -15,12 +15,14 @@ _sessions = {}
 _failures = {}
 _lock = threading.RLock()
 _LIFETIME = 24 * 3600
+_PERSISTENT_LIFETIME = 30 * 24 * 3600
 
 
 class Credentials(BaseModel):
     password: SecretStr
     current_password: SecretStr | None = None
     account: str | None = None
+    auto_login: bool = False
 
 
 class RegisterCredentials(BaseModel):
@@ -100,22 +102,42 @@ def _key(request):
     return db.DB_PATH, request.cookies.get(cookie_name(request))
 
 
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _ensure_sessions(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS local_sessions (
+        token_hash TEXT PRIMARY KEY, salt BLOB NOT NULL, expires REAL NOT NULL)""")
+
+
 def authorize(request):
-    # Sessions expire at process exit as well as on logout or password changes.
+    # Ephemeral sessions expire at process exit; persistent auto-login sessions survive restart.
     key = _key(request)
+    token = key[1]
     with _lock:
         salt, expiry = _sessions.get(key, (None, 0))
         with db.connection() as conn:
             record = credential(conn)
-        if record is None:
-            return True
-        if expiry > time.monotonic() and salt == record[0]:
-            return True
-        _sessions.pop(key, None)
+            if record is None:
+                return True
+            if expiry > time.monotonic() and salt == record[0]:
+                return True
+            _sessions.pop(key, None)
+            if token and conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='local_sessions' AND type='table'"
+            ).fetchone():
+                row = conn.execute(
+                    "SELECT salt, expires FROM local_sessions WHERE token_hash=?",
+                    (_token_hash(token),),
+                ).fetchone()
+                if row and row[1] > time.time() and row[0] == record[0]:
+                    _sessions[key] = record[0], time.monotonic() + min(_LIFETIME, row[1] - time.time())
+                    return True
         return False
 
 
-def issue(request, response, salt):
+def issue(request, response, salt, *, persistent=False):
     token = secrets.token_urlsafe(32)
     now = time.monotonic()
     with _lock:
@@ -123,8 +145,21 @@ def issue(request, response, salt):
             if expiry <= now or (key[0] == db.DB_PATH and old != salt):
                 del _sessions[key]
         _sessions[db.DB_PATH, token] = salt, now + _LIFETIME
-    response.set_cookie(cookie_name(request), token, httponly=True, samesite="strict",
-                        secure=request.url.scheme=="https", path="/api")
+        if persistent:
+            exp_wall = time.time() + _PERSISTENT_LIFETIME
+            def save_session(state, conn):
+                _ensure_sessions(conn)
+                conn.execute("DELETE FROM local_sessions WHERE expires<=? OR salt!=?", (time.time(), salt))
+                conn.execute(
+                    "INSERT OR REPLACE INTO local_sessions VALUES(?,?,?)",
+                    (_token_hash(token), salt, exp_wall),
+                )
+            db.transact(save_session, bump=False)
+    cookie_kwargs = dict(httponly=True, samesite="strict",
+                         secure=request.url.scheme == "https", path="/api")
+    if persistent:
+        cookie_kwargs["max_age"] = _PERSISTENT_LIFETIME
+    response.set_cookie(cookie_name(request), token, **cookie_kwargs)
     response.headers["Cache-Control"] = "no-store"
     return {"ok": True}
 
@@ -144,7 +179,7 @@ def login(body: Credentials, request: Request, response: Response):
             raise HTTPException(409, "尚未设置密码")
         account_ok = not record[2] or body.account is None or body.account.strip() == record[2]
         _verify(body.password, record, account_ok=account_ok, error="账号或密码不正确")
-        return issue(request, response, record[0])
+        return issue(request, response, record[0], persistent=body.auto_login)
 
 
 @router.post("/register")
@@ -199,7 +234,13 @@ def change_password(body: Credentials, request: Request, response: Response):
 @router.post("/logout")
 def logout(request: Request, response: Response):
     require_owner(request)
+    key = _key(request)
     with _lock:
-        _sessions.pop(_key(request), None)
+        _sessions.pop(key, None)
+        if key[1]:
+            def clear_session(state, conn):
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE name='local_sessions' AND type='table'").fetchone():
+                    conn.execute("DELETE FROM local_sessions WHERE token_hash=?", (_token_hash(key[1]),))
+            db.transact(clear_session, bump=False)
     response.delete_cookie(cookie_name(request), path="/api", httponly=True, samesite="strict")
     return {"ok": True}

@@ -163,6 +163,12 @@ progress::-webkit-progress-value{background:#65ac8a}
   color:#4c665a;font-size:14px;font-weight:600;cursor:pointer
 }
 .login-mode-switch button.active{background:#21594c;color:#fff;box-shadow:0 3px 10px rgba(33,89,76,.22)}
+.login-options{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  margin:2px 0 16px;font-size:13.5px;color:#466155
+}
+.login-options label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+.login-options input{width:16px;height:16px;margin:0;accent-color:var(--brand)}
 .login-card .btn{width:100%}
 .milk-review{margin:22px 0}
 .review-heading,.review-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}

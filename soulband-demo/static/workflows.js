@@ -16,10 +16,26 @@ function localAccountControls(){
     ${localPasswordFields()}<button class="btn">保存密码</button></form></details>
     ${identity.password_set?'<button class="text-button" type="button" id="local-logout">退出本机登录</button>':''}</div>`;
 }
+const SAVED_AUTH_KEY='soulband-saved-local-auth';
+function loadSavedAuth(){
+  try{
+    const raw=localStorage.getItem(SAVED_AUTH_KEY);
+    if(!raw)return null;
+    const data=JSON.parse(raw);
+    return data&&typeof data==='object'?{account:String(data.account||''),password:String(data.password||''),auto:Boolean(data.auto)}:null;
+  }catch{return null;}
+}
+function saveSavedAuth(remember,account,password,auto){
+  try{
+    if(!remember){localStorage.removeItem(SAVED_AUTH_KEY);return;}
+    localStorage.setItem(SAVED_AUTH_KEY,JSON.stringify({account,password,auto:Boolean(auto)}));
+  }catch{}
+}
 let authGeneration=0;
 function renderLocalAuth(mode='login'){
   authGeneration++;
   const isReg=mode==='register';
+  const saved=loadSavedAuth();
   patchApplication(`<main class="content"><section class="card panel login-card">
     <h1>${isReg?'注册宿伴账号':'欢迎回来'}</h1>
     <div class="login-mode-switch" role="tablist" aria-label="登录或注册">
@@ -38,12 +54,16 @@ function renderLocalAuth(mode='login'){
       <button class="btn">注册并登录</button></form>`:
       `<form id="login-form">
       <div class="field"><label for="login-account">登录账号</label>
-        <input id="login-account" autocomplete="username" required maxlength="20" placeholder="请输入登录账号"></div>
+        <input id="login-account" value="${esc(saved?.account||'')}" autocomplete="username" required maxlength="20" placeholder="请输入登录账号"></div>
       <div class="field"><label for="login-password">密码</label>
-        <input id="login-password" type="password" autocomplete="current-password" required maxlength="128" placeholder="请输入密码"></div>
+        <input id="login-password" type="password" value="${esc(saved?.password||'')}" autocomplete="current-password" required maxlength="128" placeholder="请输入密码"></div>
+      <div class="login-options">
+        <label><input id="login-remember" type="checkbox" ${saved?'checked':''}> 记住账号密码</label>
+        <label><input id="login-auto" type="checkbox" ${saved?.auto?'checked':''}> 自动登录</label>
+      </div>
       <button class="btn">登录宿伴</button></form>`}
     <p id="login-error" role="alert"></p></section></main>`);
-  document.getElementById(isReg?'reg-account':'login-account')?.focus();
+  document.getElementById(isReg?'reg-account':(saved?.account?'login-password':'login-account'))?.focus();
 }
 function showLocalLogin(){
   if(ui.localLocked)return;
@@ -56,6 +76,17 @@ function showLocalLogin(){
   document.getElementById('toast').textContent='';
   renderLocalAuth('login');
 }
+document.addEventListener('change',event=>{
+  if(event.target.id==='login-auto'&&event.target.checked){
+    const rem=document.getElementById('login-remember');
+    if(rem)rem.checked=true;
+  }
+  if(event.target.id==='login-remember'&&!event.target.checked){
+    const auto=document.getElementById('login-auto');
+    if(auto)auto.checked=false;
+    saveSavedAuth(false,'','',false);
+  }
+});
 document.addEventListener('click',async event=>{
   const tab=event.target.closest?.('.login-mode-switch [data-auth-mode]');
   if(tab&&!tab.disabled&&ui.localLocked){
@@ -104,12 +135,16 @@ document.addEventListener('submit',async event=>{
       return;
     }
     const payload={account,password};
+    const remember=Boolean(document.getElementById('login-remember')?.checked);
+    const autoLogin=Boolean(document.getElementById('login-auto')?.checked);
     if(register)payload.nickname=val('reg-nickname').trim()||null;
+    else payload.auto_login=autoLogin;
     const buttons=[submit,...document.querySelectorAll('.login-mode-switch button')];
     buttons.forEach(b=>b.disabled=true);
     errEl.textContent='';
     try{
       await api(register?'/local-account/register':'/local-account/login','POST',payload);
+      if(!register)saveSavedAuth(remember||autoLogin,account,password,autoLogin);
       if(current())location.reload();
     }catch(error){
       if(!current())return;

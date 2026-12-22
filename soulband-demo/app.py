@@ -1260,7 +1260,7 @@ def index(theme: str = ''):
     # stale index.html would hide static asset updates (scripts, styles).
     if theme == "milk" or os.environ.get("SOULBAND_MILK_UI") == "1":
         html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=life16"><script defer src="/static/milk/theme.js?v=life16"></script>'
+        theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=life17"><script defer src="/static/milk/theme.js?v=life17"></script>'
         return Response(html.replace("</head>", theme + "</head>"), media_type="text/html",
                         headers={"Cache-Control": "no-cache"})
     return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-cache"})

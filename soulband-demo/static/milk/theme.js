@@ -1031,7 +1031,7 @@ document.addEventListener('click',event=>{
     return act(async()=>{
       const res=await api('/growth/dev/cheat','POST',{action:'restart_first_run',key:null});
       for(const name of Object.keys(localStorage)){
-        if(name.startsWith('milk-gift:')||name.startsWith('soulband-seen-achievements:')||name.startsWith('soulband-invasion-alert:'))
+        if(name==='soulband-saved-local-auth'||name.startsWith('milk-gift:')||name.startsWith('soulband-seen-achievements:')||name.startsWith('soulband-invasion-alert:'))
           localStorage.removeItem(name);
       }
       seenInvasions.clear();
