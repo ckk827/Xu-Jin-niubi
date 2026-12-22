@@ -274,7 +274,7 @@ class TitleTest(unittest.TestCase):
 
     def test_avatar_paths_and_presets(self):
         self.isolate_avatars()
-        for key in ("initial", "big", "little", "milk_egg", "milk_dog", "milk_capy", "soy_milk"):
+        for key in ("initial", "big", "little", "milk_egg", "milk_dog", "milk_capy", "milk_mouse", "soy_milk"):
             self.save_avatar(key).raise_for_status()
             self.assertEqual(self.state()["members"][0]["avatar"], key)
         for name in ("../abcdefgh.png", r"..\abcdefgh.png", "<script>.png", "abcdefgh.png", "short.jpg"):
@@ -334,7 +334,7 @@ class TitleTest(unittest.TestCase):
 
     def unlock_family(self):
         self.db.mutate(lambda s: s.update(starter_steps=list(growth.STARTER_XP)))
-        for key in ("milk_egg", "milk_dog", "milk_capy"):
+        for key in ("milk_egg", "milk_dog", "milk_capy", "milk_mouse"):
             self.post_growth("boss/complete", status=400)
             self.post_growth("character/unlock", key)
             self.assertEqual(self.equip(key).json()["equipped_title"]["key"], key)
@@ -347,7 +347,7 @@ class TitleTest(unittest.TestCase):
             conn.execute("INSERT INTO frog_rewards VALUES('old','daily','2025-01-01',1,1,35)")
         initial = self.state()["identity"]["growth"]
         self.assertEqual((initial["active_character"], initial["xp"]), ("milk_frog", 95))
-        self.assertEqual([c["name"] for c in initial["characters"]], ["奶蛙","奶蛋","奶狗","奶豚","豆奶"])
+        self.assertEqual([c["name"] for c in initial["characters"]], ["奶蛙","奶蛋","奶狗","奶豚","奶鼠","豆奶"])
         self.assertEqual(set(initial["characters"][0]), set(
             "key name hidden unlocked level max_level xp next_level persona_tag active".split()))
         self.post_growth("character/unlock", "milk_egg")
@@ -361,7 +361,7 @@ class TitleTest(unittest.TestCase):
         self.post_growth("character/unlock", "milk_dog")
         result = self.state()["identity"]["growth"]
         self.assertEqual((result["active_character"], result["xp"], result["level"]), ("milk_egg",10,1))
-        self.assertEqual([c["xp"] for c in result["characters"]], [95,10,0,0,0])
+        self.assertEqual([c["xp"] for c in result["characters"]], [95,10,0,0,0,0])
         self.assertEqual(self.post_growth("character/select", "milk_frog")["xp"], 95)
 
     def test_boss_before_master(self):
@@ -379,9 +379,37 @@ class TitleTest(unittest.TestCase):
         self.assertEqual(self.equip("soy_milk").json()["equipped_title"]["title"], "豆奶")
         self.assertNotIn("master_of_milk", self.state()["identity"]["achievements"])
 
+    def test_mouse_growth_and_boss_threshold(self):
+        self.assertEqual(growth.VISIBLE_CHARACTERS,
+                         ("milk_frog", "milk_egg", "milk_dog", "milk_capy", "milk_mouse"))
+        self.post_growth("character/select", "milk_mouse", 400)
+        self.assertNotIn("milk_mouse", self.state()["identity"]["achievements"])
+        self.unlock_family()
+        selected = self.post_growth("character/select", "milk_mouse")
+        self.assertEqual((selected["active_character"], selected["level"]), ("milk_mouse", 1))
+        with self.db.connection() as conn:
+            growth.record(conn, "duty", "mouse-duty", MONDAY)
+            growth.record(conn, "chat", "mouse-chat", MONDAY)
+        identity = self.state()["identity"]
+        self.assertIn("milk_mouse", identity["achievements"])
+        self.assertNotIn("master_of_milk", identity["achievements"])
+        result = identity["growth"]
+        self.assertEqual((result["xp"], result["level"]), (20, 2))
+        self.assertTrue(result["boss_challenge"]["available"])
+        self.assertFalse(result["boss_challenge"]["cleared"])
+
+    def test_desktop_locked(self):
+        self.unlock_family()
+        view = self.post_growth("character/select", "milk_dog")
+        self.assertIs(view["multi_pet_unlocked"], False)
+        self.assertEqual(view["desktop_characters"], ["milk_dog"])
+        response = self.client.post("/api/growth/desktop/toggle", json={"key": "milk_capy"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("the master of 奶", response.text)
+
     def test_master_without_boss(self):
         self.unlock_family()
-        for index, key in enumerate(("milk_egg","milk_dog","milk_capy")):
+        for index, key in enumerate(("milk_egg","milk_dog","milk_capy","milk_mouse")):
             self.assertNotIn("master_of_milk", self.state()["identity"]["achievements"])
             self.post_growth("character/select", key)
             with self.db.connection() as conn:
@@ -389,6 +417,23 @@ class TitleTest(unittest.TestCase):
                     growth.record(conn, "duty", f"{key}-{day}", MONDAY+timedelta(days=index*6+day))
         identity = self.state()["identity"]
         self.assertFalse(identity["growth"]["boss_challenge"]["cleared"])
+        self.assertIs(identity["growth"]["multi_pet_unlocked"], True)
+        route = "desktop/toggle"
+        for key in ("soy_milk", "unknown", "milk_mouse"):
+            self.post_growth(route, key, 400)
+        self.post_growth(route, "milk_dog")
+        self.post_growth(route, "milk_capy")
+        self.assertEqual(self.state()["identity"]["growth"]["desktop_characters"],
+                         ["milk_mouse", "milk_dog", "milk_capy"])
+        view = self.post_growth(route, "milk_mouse")
+        self.assertEqual(view["active_character"], "milk_dog")
+        self.assertEqual(view["desktop_characters"], ["milk_dog", "milk_capy"])
+        self.post_growth("boss/complete")
+        view = self.post_growth(route, "soy_milk")
+        self.assertEqual(view["desktop_characters"], ["milk_dog", "milk_capy", "soy_milk"])
+        self.post_growth("character/select", "milk_dog")
+        view = self.post_growth("character/select", "milk_egg")
+        self.assertEqual(view["desktop_characters"], ["milk_dog", "milk_capy", "soy_milk", "milk_egg"])
         self.assertIn("master_of_milk", identity["achievements"])
         self.assertEqual(self.equip("master_of_milk").json()["equipped_title"]["title"], "the master of 奶")
 
@@ -409,7 +454,7 @@ class TitleTest(unittest.TestCase):
         self.assertIn("not_alone", self.state()["identity"]["achievements"])
         self.assertEqual(peer.post("/api/growth/title", json={"key": None}).status_code, 403)
         self.assertEqual(peer.put("/api/growth/starter/settings").status_code, 403)
-        for route in ("character/unlock", "character/select", "boss/complete"):
+        for route in ("character/unlock", "character/select", "boss/complete", "desktop/toggle"):
             for client in (peer, self.client):
                 response = client.post("/api/growth/"+route, headers={"X-Member-Id":"m2"},
                                        json={} if route=="boss/complete" else {"key":"milk_egg"})
@@ -431,7 +476,9 @@ class TitleTest(unittest.TestCase):
         result = self.equip("milk_frog").raise_for_status().json()
         self.assertTrue(result["ok"])
         self.assertEqual(result["equipped_title"], {"key": "milk_frog", "title": "奶蛙"})
-        self.assertEqual(len(result["achievement_items"]), 8)
+        self.assertEqual([item["key"] for item in result["achievement_items"]], [
+            "warm_home", "not_alone", "milk_frog", "milk_egg", "milk_dog",
+            "milk_capy", "milk_mouse", "soy_milk", "master_of_milk"])
         for item in result["achievement_items"]:
             self.assertEqual(set(item), {"key", "title", "desc", "unlocked", "equipped"})
             self.assertEqual(item["equipped"], item["key"] == "milk_frog")

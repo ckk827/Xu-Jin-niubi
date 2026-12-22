@@ -35,6 +35,46 @@ def path(code):
 
 
 class Artwork:
+    character = 'milk_frog'
+
+    def set_character(self, key):
+        if __package__:
+            from .family_art import FAMILY, render_family
+        else:
+            from family_art import FAMILY, render_family
+        self.character = key if key in FAMILY else 'milk_frog'
+        if self.character == 'milk_dog' and not hasattr(self, '_dog'):
+            if __package__:
+                from .dog_art import MilkDogArtwork
+            else:
+                from dog_art import MilkDogArtwork
+            self._dog = MilkDogArtwork()
+        if self.character == 'milk_egg' and not hasattr(self, '_egg'):
+            if __package__:
+                from .egg_art import MilkEggArtwork
+            else:
+                from egg_art import MilkEggArtwork
+            self._egg = MilkEggArtwork()
+        if self.character == 'milk_mouse' and not hasattr(self, '_mouse'):
+            if __package__:
+                from .mouse_art import MilkMouseArtwork
+            else:
+                from mouse_art import MilkMouseArtwork
+            self._mouse = MilkMouseArtwork()
+        if self.character == 'milk_capy' and not hasattr(self, '_capy'):
+            if __package__:
+                from .capy_art import MilkCapyArtwork
+            else:
+                from capy_art import MilkCapyArtwork
+            self._capy = MilkCapyArtwork()
+        if self.character == 'soy_milk' and not hasattr(self, '_soy'):
+            if __package__:
+                from .soy_art import SoyMilkArtwork
+            else:
+                from soy_art import SoyMilkArtwork
+            self._soy = SoyMilkArtwork()
+        self._family = render_family
+
     def __init__(self):
         self.front, self.seat, self.foot, self.side = map(path, DATA['paths'])
         self.sheet = QImage(str(ASSETS/'milk-frog-turnaround-v2.png'))
@@ -443,6 +483,18 @@ class Artwork:
         return (1,sy,blink,0,jump,0,*gaze,*limbs)
 
     def render(self,p,action,t,now,seat,look,direction,blink,previous=None,walk_time=None):
+        if self.character == 'milk_dog':
+            return self._dog.render(p,action,t,now,seat,look,direction,blink,previous,walk_time)
+        if self.character == 'milk_egg':
+            return self._egg.render(p,action,t,now,seat,look,direction,blink,previous,walk_time)
+        if self.character == 'milk_mouse':
+            return self._mouse.render(p,action,t,now,seat,look,direction,blink,previous,walk_time)
+        if self.character == 'milk_capy':
+            return self._capy.render(p,action,t,now,seat,look,direction,blink,previous,walk_time)
+        if self.character == 'soy_milk':
+            return self._soy.render(p,action,t,now,seat,look,direction,blink,previous,walk_time)
+        if self.character != 'milk_frog':
+            return self._family(self,p,action,t,now,seat,look,direction,blink,previous,walk_time)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         p.translate(-89,0)
         if action=='dance' and not seat:

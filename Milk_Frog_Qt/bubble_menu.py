@@ -50,7 +50,7 @@ class BubbleMenu(QDialog):
                          Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_NoMouseReplay)
-        self.setAccessibleName('奶蛙互动菜单')
+        self.setAccessibleName(pet.profile[0]+'互动菜单')
         self.pet = pet
         self.area = (QApplication.screenAt(point) or pet.screen()).availableGeometry()
         self.left = pet.geometry().center().x() > self.area.center().x()
@@ -93,11 +93,11 @@ class BubbleMenu(QDialog):
         self.update_level()
 
     def update_level(self):
-        growth = self.pet.frog_growth
+        growth = self.pet.active_growth
         if not self.show_level or not growth or not self.isVisible():
             self.level.hide()
             return
-        label = f"奶蛙  Lv.{growth['level']}   ·   {growth['xp']} 经验"
+        label = f"{self.pet.profile[0]}  Lv.{growth.get('level', 1)}   ·   {growth.get('xp', 0)} 经验"
         if self.level.text() != label:
             self.level.setText(label)
             self.level.adjustSize()
@@ -118,7 +118,7 @@ class BubbleMenu(QDialog):
             self.pet.show_level = settings.value('showLevel', True, type=bool) if settings else True
         return self.pet.show_level
 
-    def add(self, label, symbol, target, *, state=None, primary=False):
+    def add(self, label, symbol, target, *, state=None, primary=False, cycle=False):
         item = QPushButton(glyph(symbol), ' '+label, self)
         item.setAccessibleName(label)
         item.setIconSize(QSize(22,22))
@@ -128,6 +128,7 @@ class BubbleMenu(QDialog):
         if state is not None:
             item.setChecked(state)
         item.setProperty('group', isinstance(target,str) and symbol!='back')
+        item.setProperty('cycle', cycle)
         item.setProperty('tone','sun' if primary else 'rose' if symbol=='exit' else 'milk')
         item.clicked.connect(lambda checked: self.select(item,target,checked))
         self.items.append(item)
@@ -135,6 +136,10 @@ class BubbleMenu(QDialog):
     def select(self, item, target, checked):
         if isinstance(target,str):
             self.show_page(target)
+        elif item.property('cycle'):
+            label = target()
+            item.setAccessibleName(label)
+            item.setText(' '+label)
         elif item.isCheckable() and self.page=='prefs':
             target(checked)
             self.decorate(item)
@@ -151,28 +156,26 @@ class BubbleMenu(QDialog):
         self.page = page
         self.pet.resume_play_menu = page == 'play'
         pet, host = self.pet, self.pet.companion
+        character = pet.profile[0]
         if page != 'main':
             self.add('返回','back','prefs' if page=='size' else 'main')
         if page=='main':
             if host:
-                self.add('和奶蛙聊聊','chat',host.open_chat,primary=True)
+                self.add(f'和{character}聊聊','chat',host.open_chat,primary=True)
                 self.add('打开宿伴','home',host.open_window)
                 self.add('寝室事务','list','dorm')
             self.add('陪我玩','play','play',primary=not host)
-            if pet.action=='bounce':
-                self.add('停止弹跳','play',lambda:pet.act('idle'))
-            elif pet.can_bounce:
-                self.add('弹跳模式','play',lambda:pet.act('bounce'))
-                self.items[-1].setEnabled(not pet.quiet)
-            self.add('奶蛙偏好','prefs','prefs')
+            self.add_bounce_toggle()
+            self.add(character+'偏好','prefs','prefs')
             if host:
-                self.add('隐藏奶蛙','hide',host.hide_pet)
+                self.add('隐藏'+character,'hide',host.hide_pet)
         elif page=='dorm':
             for label,symbol,key in [('我的提醒','bell','inbox'),('公共待办','list','affairs'),
                                      ('寝室公约','heart','agreement'),('室友留言','mail','private')]:
                 self.add(label,symbol,lambda k=key:host.navigate(k))
         elif page=='play':
-            self.add('跳支舞','play',lambda:pet.act('dance'),primary=True)
+            self.add(pet.profile[2],'play',lambda:pet.act(pet.profile[1]),primary=True)
+            self.add_bounce_toggle()
             self.add('起身' if pet.sitting else '坐下','face',pet.toggle_sitting)
             for label,symbol,name,d in [('打个盹','moon','nap',1),('歪头','heart','tilt',-1),
                     ('左右张望','eye','glance',1),('伸懒腰','play','stretch',1),
@@ -187,8 +190,10 @@ class BubbleMenu(QDialog):
             if host:
                 self.add('显示等级','play',self.set_level_visible,state=self.show_level)
                 self.add('主动陪伴','bell',host.set_care,state=host.care_enabled)
-            self.add('奶蛙大小','size','size')
-            self.add('退出宿伴和奶蛙' if host else '退出奶蛙','exit',host.quit if host else pet.close)
+            self.add(pet.bounce_power_label,'play',pet.cycle_bounce_power,cycle=True)
+            self.add('弹跳重力','right',pet.set_bounce_gravity,state=pet.bounce_gravity)
+            self.add(character+'大小','size','size')
+            self.add(('退出宿伴和' if host else '退出')+character,'exit',host.quit if host else pet.close)
         elif page=='size':
             for size in (50,75,100,125,150):
                 self.add(f'{size}%','size',lambda n=size:pet.zoom(n),state=pet.percent==size)
@@ -196,6 +201,12 @@ class BubbleMenu(QDialog):
         self.items[0].setFocus(Qt.OtherFocusReason)
         self.arrange(0)
         self.motion.start()
+
+    def add_bounce_toggle(self):
+        pet=self.pet
+        if pet.can_bounce:
+            self.add('退出弹跳' if pet.bounce_mode else '弹跳模式','play',pet.toggle_bounce)
+            self.items[-1].setEnabled(not pet.quiet)
 
     def decorate(self,item):
         tone = item.property('tone')
@@ -227,7 +238,8 @@ class BubbleMenu(QDialog):
         self.setGeometry(max(a.left(),min(x,a.right()+1-width)),
                          max(a.top(),min(y,a.bottom()+1-height)),width,height)
         for item in self.items:
-            item.resize(self.w if item.isCheckable() or item.property('tone')!='milk' else 142 if not item.property('group') else 162,self.h)
+            full = item.isCheckable() or item.property('cycle') or item.property('tone')!='milk'
+            item.resize(self.w if full else 142 if not item.property('group') else 162,self.h)
             self.decorate(item)
             item.show()
 

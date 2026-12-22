@@ -123,7 +123,7 @@
 /* Milk-family partner showcase in Settings -> Personal */
 .partner-panel{margin:0 0 22px}
 .partner-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;margin-bottom:14px}
-.partner-head-title{display:inline-flex;align-items:center;gap:8px}
+.partner-head-title{display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px}
 .partner-head strong{font-size:16px;color:#164638;letter-spacing:.02em}
 .partner-count{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;background:#eef5ee;border:1px solid #cfe0cf;color:#21594c;font-size:12px;font-weight:700}
 .partner-head small{color:#627368;font-size:13px;line-height:1.5}
@@ -207,6 +207,15 @@
 .partner-state.is-locked{color:#8a948e}
 .partner-card .btn{flex:none;white-space:nowrap;min-height:32px;padding:4px 13px;font-size:12.5px}
 .partner-lock{flex:none;font-size:12px;color:#8a938d;border:1px dashed #c8d0ca;border-radius:999px;padding:2px 10px;white-space:nowrap;background:rgba(255,255,255,.55)}
+
+.partner-desktop-count{
+  padding:4px 10px;border-radius:999px;background:#e2f3e9;color:#24624c;
+  font-size:12px;font-weight:700;white-space:nowrap
+}
+.partner-foot:has(.partner-toggle){flex-wrap:wrap;gap:6px}
+.partner-foot:has(.partner-toggle) .btn{padding-inline:9px}
+.partner-card .partner-toggle[aria-pressed="true"]{background:#def1e6;border-color:#a5d4bb;color:#18533f}
+.partner-card .partner-toggle:disabled{opacity:.55;cursor:default}
 
 /* Hidden partner challenge entry */
 .partner-challenge{

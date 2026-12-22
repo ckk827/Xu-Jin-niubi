@@ -156,7 +156,7 @@ function memberSettings(s){
 }
 
 function achievementIcon(key,size=32){
-  const known=['warm_home','not_alone','milk_frog','milk_egg','milk_dog','milk_capy','soy_milk','master_of_milk'];
+  const known=['warm_home','not_alone','milk_frog','milk_egg','milk_dog','milk_capy','milk_mouse','soy_milk','master_of_milk'];
   const value=String(key??'');
   const file=known.includes(value)?value:'warm_home';
   return `<img class="achievement-icon-img" src="/static/milk/achievements/${esc(file)}.svg" width="${size}" height="${size}" alt="">`;
@@ -308,7 +308,7 @@ function partnerProgress(character){
   return {maxed:false,value,max,label:`再得 ${Math.max(0,nextValue-xp)} 经验升级`,detail:`累计 ${xp} 经验`};
 }
 
-function partnerCard(c,frogMaxed,activeKey){
+function partnerCard(c,frogMaxed,activeKey,desktop){
   const key=String(c?.key||'');
   const name=String(c?.name||key||'伙伴');
   const unlocked=Boolean(c?.unlocked);
@@ -318,7 +318,17 @@ function partnerCard(c,frogMaxed,activeKey){
   const classes=['partner-card',unlocked?'unlocked':'locked',active?'active':''].filter(Boolean).join(' ');
   let action='';
   if(unlocked){
-    action=active?'':button('切换出战','character-select','small','',`data-key="${esc(key)}"`);
+    const attrs=`data-key="${esc(key)}"`;
+    if(desktop){
+      const placed=desktop.has(key);
+      const lock=placed&&desktop.size===1?'disabled data-fixed-disabled="true"':'';
+      action=active?'<span class="partner-state is-active">当前主伙伴</span>':
+        button('设为主伙伴','character-select','small','',attrs);
+      action+=button(placed?'已在桌面':'放上桌面','desktop-toggle','small partner-toggle','',
+        `${attrs} aria-pressed="${placed}" ${lock}`);
+    }else{
+      action=active?'':button('切换出战','character-select','small','',attrs);
+    }
   }else if(frogMaxed){
     action=button('解锁伙伴','character-unlock','small','',`data-key="${esc(key)}"`);
   }else{
@@ -338,7 +348,7 @@ function partnerCard(c,frogMaxed,activeKey){
       <small class="partner-xp-note">${progress.label}</small>
     </div>
     <div class="partner-foot">
-      <span class="partner-state ${active?'is-active':unlocked?'is-unlocked':'is-locked'}">${active?'出战中':unlocked?'已解锁':'未解锁'}</span>
+      ${desktop&&unlocked?'':`<span class="partner-state ${active?'is-active':unlocked?'is-unlocked':'is-locked'}">${active?'出战中':unlocked?'已解锁':'未解锁'}</span>`}
       ${action}
     </div>
   </article>`;
@@ -364,6 +374,13 @@ function partnerChallengeCard(c,challenge){
   </article>`;
 }
 
+document.addEventListener('click',event=>{
+  const toggle=event.target.closest('.partner-panel [data-action="desktop-toggle"]');
+  if(!toggle||toggle.disabled||ui.busy)return;
+  const key=toggle.dataset.key;
+  return act(()=>api('/growth/desktop/toggle','POST',{key}));
+});
+
 function characterPanel(identity){
   const growth=identity?.growth;
   const characters=Array.isArray(growth?.characters)?growth.characters.filter(c=>c&&c.key):null;
@@ -375,16 +392,19 @@ function characterPanel(identity){
     ?Number(frog.max_level)>0&&Number(frog.level)>=Number(frog.max_level)
     :Number(growth?.max_level)>0&&Number(growth?.level)>=Number(growth?.max_level);
   const unlockedCount=characters.filter(c=>c.unlocked).length;
-  const cards=characters.filter(c=>!c.hidden).map(c=>partnerCard(c,frogMaxed,activeKey)).join('');
-  const hiddenCards=characters.filter(c=>c.hidden).map(c=>{
-    if(c.unlocked)return partnerCard(c,frogMaxed,activeKey);
+  const desktop=growth.multi_pet_unlocked?new Set(growth.desktop_characters||[activeKey]):null;
+  const hidden=c=>c.key==='soy_milk'||c.hidden;
+  const cards=characters.filter(c=>!hidden(c)).map(c=>partnerCard(c,frogMaxed,activeKey,desktop)).join('');
+  const hiddenCards=characters.filter(hidden).map(c=>{
+    if(c.unlocked)return partnerCard(c,frogMaxed,activeKey,desktop);
     if(challenge?.available)return partnerChallengeCard(c,challenge);
     return '';
   }).join('');
   if(!cards&&!hiddenCards)return '';
   return `<section class="partner-panel" aria-label="奶家伙伴">
     <div class="partner-head">
-      <div class="partner-head-title"><strong>奶家伙伴</strong><span class="partner-count">已解锁 ${unlockedCount} / ${characters.length}</span></div>
+      <div class="partner-head-title"><strong>奶家伙伴</strong><span class="partner-count">已解锁 ${unlockedCount} / ${characters.length}</span>
+        ${desktop?`<span class="partner-desktop-count">多宠同屏 · ${desktop.size} 只在桌面</span>`:''}</div>
     </div>
     <div class="partner-list">${cards}${hiddenCards}</div>
   </section>`;

@@ -6,7 +6,7 @@ import os
 import sys
 import json
 from pathlib import Path
-from PySide6.QtCore import QObject, QEvent, Qt, QTimer, QSize, QRect
+from PySide6.QtCore import QObject, QEvent, Qt, QTimer, QSize, QRect, QPoint
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QPushButton
 
@@ -17,12 +17,25 @@ finally:
     sys.path.pop(0)
 
 
+class DesktopFrog(Frog):
+    # Sound can be toggled from any pet's own context menu.
+    @Frog.sound.setter
+    def sound(self, enabled):
+        Frog.sound.fset(self, enabled)
+        if self.companion:
+            for other in self.companion.pets():
+                if other is not self and other.sound != enabled:
+                    Frog.sound.fset(other, enabled)
+
+
 class Companion(QObject):
     def __init__(self, window, tray, trial=False):
         super().__init__(window)
         self.window, self.tray = window, tray
         self.stopping = False
-        self.pet = Frog(trial=trial, companion=self)
+        self.trial = trial
+        self.extra_pets: dict[str, Frog] = {}
+        self.pet = DesktopFrog(trial=trial, companion=self)
         self.menu = QMenu(window)
         self.menu.addAction("打开宿伴主窗口", self.open_window)
         self.chat = None
@@ -86,15 +99,12 @@ class Companion(QObject):
         if visible:
             self.restore_pet = self.restore_pet or self.pet.isVisible()
             self.bubble.hide()
-            self.pet.timer.stop()
-            self.pet.hide()
+            self.set_pets_visible(False)
             self.toggle.setEnabled(False)
         else:
             self.toggle.setEnabled(not self.waiting)
             if self.restore_pet and not self.stopping:
-                self.pet.act("idle")
-                self.pet.timer.start()
-                self.pet.show()
+                self.set_pets_visible(True, "idle")
             self.restore_pet = False
 
     def detach_room(self):
@@ -278,10 +288,87 @@ class Companion(QObject):
         })(""" + event + """).catch(()=>{ /* Task service unavailable, keep the pet responsive. */ });
         """)
 
+    def pets(self):
+        return (self.pet, *self.extra_pets.values())
+
+    def set_pets_visible(self, visible, action="idle"):
+        for pet in self.pets():
+            if visible:
+                pet.act(action)
+                pet.timer.start()
+                pet.show()
+            else:
+                pet.timer.stop()
+                pet.hide()
+
+    def remove_extra(self, key):
+        pet = self.extra_pets.pop(key)
+        pet.timer.stop()
+        pet.hide()
+        # A connected Frog interprets close as a request to hide the whole group.
+        pet.companion = None
+        pet.close()
+        pet.deleteLater()
+
+    def place_extra(self, pet):
+        screen = self.pet.screen()
+        occupied = [other.geometry() for other in self.pets()]
+        dx, dy = max(220, pet.width()), max(220, pet.height())
+        best, least = None, float("inf")
+        for row in (0, -1, -2, 1, 2):
+            for col in (0, -1, -2, -3, -4, -5, 1, 2, 3, 4, 5):
+                pos = pet.bounded(self.pet.pos() + QPoint(col * dx, row * dy), screen)
+                rect = QRect(pos, pet.size())
+                overlap = 0
+                for other in occupied:
+                    shared = rect.intersected(other)
+                    overlap += shared.width() * shared.height()
+                if not overlap:
+                    pet.move(pos)
+                    return
+                if overlap < least:
+                    best, least = pos, overlap
+        pet.move(best)
+
+    def sync_extras(self, growth):
+        active = growth.get("active_character", "milk_frog")
+        keys = growth.get("desktop_characters", []) if growth.get("multi_pet_unlocked") else []
+        for key in list(self.extra_pets):
+            if key == active or key not in keys:
+                self.remove_extra(key)
+        for key in keys:
+            if key == active:
+                continue
+            pet = self.extra_pets.get(key)
+            new = pet is None
+            if new:
+                pet = DesktopFrog(trial=self.trial, companion=self)
+            # Frog.growth selects its active character and checks bounce eligibility.
+            pet.growth = dict(growth, active_character=key)
+            if pet.character != key:
+                pet.set_character(key)
+            pet.quiet = self.pet.quiet
+            if pet.sound != self.pet.sound:
+                pet.sound = self.pet.sound
+            if new:
+                self.place_extra(pet)
+                self.extra_pets[key] = pet
+                if self.pet.isVisible():
+                    pet.show()
+                else:
+                    pet.timer.stop()
+
     def sync(self, owner, state):
-        self.pet.growth = state.get("growth") if state and owner else None
         if self.stopping:
             return
+        self.pet.growth = state.get("growth") if state and owner else None
+        self.sync_extras(self.pet.growth or {})
+        if self.pet.growth:
+            key = self.pet.growth.get("active_character", "milk_frog")
+            if getattr(self.pet, "character", None) != key and hasattr(self.pet, "set_character"):
+                self.pet.set_character(key)
+            if self.chat and self.chat.room.character != key:
+                self.chat.set_character(key)
         context = (bool(self.mode and self.mode.member),owner) if state and owner else None
         room = state.get("room", "initial") if state else "initial"
         if self.context != context or self.memory_room != room:
@@ -296,7 +383,8 @@ class Companion(QObject):
             self.previous_tasks = {}
             self.previous_bills = {}
             self.care_since = time.monotonic()
-            self.pet.quiet = False
+            for pet in self.pets():
+                pet.quiet = False
         if not context:
             return
         if self.guided or owner == "locked" or self.waiting:
@@ -306,13 +394,10 @@ class Companion(QObject):
                 self.chat_action.setEnabled(not pending)
                 self.toggle.setEnabled(not pending)
                 if pending:
-                    self.pet.timer.stop()
-                    self.pet.hide()
+                    self.set_pets_visible(False)
                     self.bubble.hide()
                 elif not self.chat or not self.chat.isVisible():
-                    self.pet.act("wave")
-                    self.pet.timer.start()
-                    self.pet.show()
+                    self.set_pets_visible(True, "wave")
                     self.toggle.setText("隐藏奶蛙")
             if pending:
                 return
@@ -337,7 +422,8 @@ class Companion(QObject):
                 self.bubble.hide()
             if self.pet.isVisible() and not self.pet.down and self.pet.action=="idle" and not self.pet.menu_open:
                 self.pet.act("nap")
-        self.pet.quiet = quiet
+        for pet in self.pets():
+            pet.quiet = quiet
         if self.bubble.isVisible() and self.destination == "inbox":
             return
         hour = state.get("hour", 12)
@@ -430,8 +516,7 @@ class Companion(QObject):
 
     def hide_pet(self):
         self.bubble.hide()
-        self.pet.timer.stop()
-        self.pet.hide()
+        self.set_pets_visible(False)
         self.toggle.setText("显示奶蛙")
         if not self.tray.isSystemTrayAvailable():
             self.open_window()
@@ -442,9 +527,7 @@ class Companion(QObject):
         if self.pet.isVisible():
             self.hide_pet()
         else:
-            self.pet.act("idle")
-            self.pet.timer.start()
-            self.pet.show()
+            self.set_pets_visible(True, "idle")
             self.toggle.setText("隐藏奶蛙")
 
     def eventFilter(self, obj, event):
@@ -472,5 +555,11 @@ class Companion(QObject):
         if self.chat:
             self.chat.close()
         self.bubble.hide()
+        self.timeout.stop()
+        for key in list(self.extra_pets):
+            self.remove_extra(key)
+        self.pet.timer.stop()
         self.pet.close()
         self.tray.hide()
+
+    stop = close = shutdown

@@ -46,6 +46,7 @@ CHARACTERS = {
     "milk_egg": ("奶蛋", "好奇俏皮"),
     "milk_dog": ("奶狗", "热情直率"),
     "milk_capy": ("奶豚", "松弛沉稳"),
+    "milk_mouse": ("奶鼠", "机灵可爱"),
     "soy_milk": ("豆奶", "机智幽默"),
 }
 VISIBLE_CHARACTERS = tuple(k for k in CHARACTERS if k != "soy_milk")
@@ -76,6 +77,12 @@ def equipped_key(conn):
     return row[0] if row else None
 
 
+def master_unlocked(state, unlocked):
+    return bool((state or {}).get("profile_ready")) and all(
+        k in unlocked and unlocked[k]["level"] >= unlocked[k]["max_level"]
+        for k in VISIBLE_CHARACTERS)
+
+
 def achievement_view(state, growth, key):
     ready = bool(state.get("profile_ready"))
     unlocked = {c["key"]: c for c in (growth or {}).get("characters", []) if c["unlocked"]}
@@ -83,9 +90,7 @@ def achievement_view(state, growth, key):
         "warm_home": ready and bool(state.get("room_id")) and not state.get("room_setup_pending"),
         "not_alone": ready and not state.get("room_setup_pending") and has_roommate(state),
         **{k: ready and (k == "milk_frog" or k in unlocked) for k in CHARACTERS},
-        "master_of_milk": ready and all(
-            k in unlocked and unlocked[k]["level"] >= unlocked[k]["max_level"]
-            for k in VISIBLE_CHARACTERS),
+        "master_of_milk": master_unlocked(state, unlocked),
     }
     items = [dict(key=k, title=title, desc=desc, unlocked=flags[k], equipped=flags[k] and k == key)
              for k, title, desc in ACHIEVEMENTS]
@@ -107,6 +112,11 @@ def select_character(body: CharacterChoice, request: Request):
     return change_character(request, "select", body.key)
 
 
+@router.post("/desktop/toggle")
+def toggle_desktop(body: CharacterChoice, request: Request):
+    return change_character(request, "desktop", body.key)
+
+
 @router.post("/boss/complete")
 def complete_boss(request: Request):
     return change_character(request, "complete", "soy_milk")
@@ -117,12 +127,15 @@ def change_character(request, action, key):
         raise HTTPException(403, "仅限本机账户")
 
     def save(state, conn):
+        steps = state.get("starter_steps", [])
+        current = progress(steps, conn, state=state)
+        desktop = current["desktop_characters"]
+        if action == "desktop" and not current["multi_pet_unlocked"]:
+            raise HTTPException(400, "请先解锁「the master of 奶」成就")
         if not state.get("profile_ready") or "starter_steps" not in state:
             raise HTTPException(409, "请先完成本机账户配置")
-        steps = state["starter_steps"]
-        current = progress(steps, conn, state=state)
         roster = {c["key"]: c for c in current["characters"]}
-        if action == "select":
+        if action in ("select", "desktop"):
             if key not in roster or not roster[key]["unlocked"]:
                 raise HTTPException(400, "角色尚未解锁")
         elif action == "complete":
@@ -133,8 +146,22 @@ def change_character(request, action, key):
         elif roster["milk_frog"]["level"] < len(LEVEL_XP):
             raise HTTPException(400, "奶蛙满级后才能解锁")
         ensure_characters(conn)
-        if action == "select":
-            conn.execute("UPDATE frog_characters SET active=(key=?)", (key,))
+        if action in ("select", "desktop"):
+            active = key if action == "select" else current["active_character"]
+            if key not in desktop:
+                desktop.append(key)
+            elif action == "desktop":
+                if len(desktop) == 1:
+                    raise HTTPException(400, "桌面至少要保留一只伙伴")
+                desktop.remove(key)
+                if active == key:
+                    active = desktop[0]
+            conn.execute("UPDATE frog_characters SET active=(key=?)", (active,))
+            if current["multi_pet_unlocked"]:
+                conn.execute("CREATE TABLE IF NOT EXISTS frog_desktop (key TEXT PRIMARY KEY, position INTEGER)")
+                conn.execute("DELETE FROM frog_desktop")
+                conn.executemany("INSERT INTO frog_desktop(key,position) VALUES(?,?)",
+                                 [(k, i) for i, k in enumerate(desktop)])
         else:
             conn.execute("INSERT OR IGNORE INTO frog_characters(key) VALUES(?)", (key,))
         return {"ok": True, "growth": progress(steps, conn, state=state)}
@@ -319,9 +346,19 @@ def progress(completed, conn=None, now=None, *, state=None):
         by_period[task.period].append(dict(key=task.key, title=task.title, count=count,
                                            target=target, xp=xp, done=count == target))
     selected = next(c for c in characters if c["active"])
+    unlocked = {c["key"]: c for c in characters if c["unlocked"]}
+    multi = master_unlocked(state, unlocked)
+    desktop = []
+    if multi and has_table(conn, "frog_desktop"):
+        desktop = [k for k, in conn.execute("SELECT key FROM frog_desktop ORDER BY position")
+                   if k in unlocked]
+    if active not in desktop:
+        desktop.append(active)
     level = selected["level"]
     return {
         "active_character": active,
+        "multi_pet_unlocked": multi,
+        "desktop_characters": desktop,
         "characters": characters,
         "boss_challenge": {"available": all(k in balances for k in VISIBLE_CHARACTERS),
                            "cleared": "soy_milk" in balances,

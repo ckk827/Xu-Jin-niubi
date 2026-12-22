@@ -198,10 +198,17 @@ def load_room_memories():
     ])
 
 
+SIGNATURES = {
+    "milk_frog": "dance", "milk_egg": "wobble_hatch", "milk_dog": "wag_hop",
+    "milk_capy": "splash_wave", "milk_mouse": "nibble_cheese", "soy_milk": "boss_spin",
+}
+
+
 class FrogRoom(QWidget):
     def __init__(self, pet):
         super().__init__()
         self.pet = pet
+        self.character = "milk_frog"
         self.touch = TouchSequence()
         self.steps = Footsteps()
         self.setMinimumSize(300, 310)
@@ -242,6 +249,17 @@ class FrogRoom(QWidget):
         self.timer.setInterval(16)
         self.timer.timeout.connect(self.step)
         self.react("wave")
+
+    def set_character(self, key):
+        key = key if key in SIGNATURES else "milk_frog"
+        if self.character == key:
+            return
+        self.character = key
+        self.pose = self.previous = None
+        if self.phase == "perform":
+            self.react("idle")
+        self.build_background()
+        self.update()
 
     def showEvent(self, event):
         self.next_visit = clock() + random.randint(18000,28000)
@@ -649,7 +667,8 @@ class FrogRoom(QWidget):
             self.walk(300, 470)
         elif self.phase == "carry":
             self.phase = "perform"
-            self.begin("dance")
+            signature = SIGNATURES[self.character]
+            self.begin(signature if signature in DURATION else "dance")
         else:
             self.react("idle")
 
@@ -1108,24 +1127,158 @@ class FrogRoom(QWidget):
         ribbon.closeSubpath()
         p.drawPath(ribbon)
 
+    def draw_theme(self, p):
+        # Same 1254-square coordinates as the furniture and its hit regions.
+        p.save()
+        p.scale(self.width()/1254, self.height()/1254)
+        key = self.character
+        tint, floor = {
+            "milk_egg": ("#ffdf67", "#fff1aa"),
+            "milk_dog": ("#ff942f", "#ffab54"),
+            "milk_capy": ("#45cfff", "#85f1ef"),
+            "milk_mouse": ("#ffe8bc", "#ffc490"),
+            "soy_milk": ("#8556d9", "#c397ff"),
+        }[key]
+        wash = QLinearGradient(960, 0, 560, 1254)
+        wash.setColorAt(0, QColor("#58" + tint[1:]))
+        wash.setColorAt(1, QColor("#29" + floor[1:]))
+        p.fillRect(QRectF(0, 0, 1254, 1254), wash)
+        self.glow(p, 1010, 204, 520, QColor(255, 251, 197, 95))
+
+        def oval(x, y, rx, ry, color, edge=None):
+            p.setPen(QPen(QColor(edge), 3) if edge else Qt.NoPen)
+            p.setBrush(QColor(color))
+            p.drawEllipse(QPointF(x, y), rx, ry)
+
+        def cord(x, y, end_x, end_y, color="#996534"):
+            p.setPen(QPen(QColor(color), 4, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(x, y), QPointF(end_x, end_y))
+
+        if key in ("milk_egg", "milk_dog", "soy_milk"):
+            for i in range(11):
+                x, y = 20 + i*62, 12 + 60*sin(pi*i/10)
+                if i:
+                    cord(px, py, x, y)
+                px, py = x, y
+                if key == "milk_dog":
+                    flag = QPainterPath(QPointF(x-23, y))
+                    flag.lineTo(x+23, y)
+                    flag.lineTo(x, y+57)
+                    flag.closeSubpath()
+                    p.fillPath(flag, QColor(("#ff9851", "#fff1bc", "#e57454")[i%3]))
+                else:
+                    color = "#ffe476" if key == "milk_egg" else ("#ffc1ea", "#ffdf75", "#c5dfff")[i%3]
+                    self.glow(p, x, y+14, 44, QColor(color))
+                    oval(x, y+14, 10, 14, "#fffbe0", color)
+
+        if key == "milk_egg":
+            cord(330, 72, 330, 154)
+            self.glow(p, 330, 180, 138, QColor("#fff79e"))
+            for x in (302, 358, 330):
+                oval(x, 171 if x == 330 else 186, 23, 31, "#fffde3", "#dda354")
+            oval(330, 208, 71, 23, "#e5a455", "#ad723f")
+            for x in range(285, 380, 22):
+                cord(x, 211, x+14, 200, "#ffe19a")
+        elif key == "milk_dog":
+            p.save()
+            p.translate(995, 1090)
+            p.rotate(-16)
+            oval(0, 22, 102, 29, "#446f3521")
+            bone = QPainterPath()
+            bone.setFillRule(Qt.WindingFill)
+            bone.addRect(QRectF(-69, -21, 138, 42))
+            for x in (-69, 69):
+                for y in (-19, 19):
+                    bone.addEllipse(QPointF(x, y), 26, 26)
+            p.setPen(QPen(QColor("#c57746"), 5))
+            p.setBrush(QColor("#fff3ce"))
+            p.drawPath(bone.simplified())
+            for x in range(-42, 43, 15):
+                cord(x, 10, x+6, 10, "#e6ac73")
+            p.restore()
+            for x, y in ((164, 1170), (235, 1082), (333, 1060), (410, 977)):
+                oval(x, y, 20, 15, "#aaac5530")
+                for dx in (-20, 0, 20):
+                    oval(x+dx, y-29+abs(dx)*.4, 7, 10, "#aaac5530")
+        elif key == "milk_capy":
+            for x, y, r in ((70, 390, 28), (130, 302, 16), (1020, 400, 48),
+                            (1110, 300, 25), (1056, 252, 13), (1160, 520, 37)):
+                oval(x, y, r, r, "#408effff", "#c9ffff")
+                oval(x-r*.38, y-r*.5, r*.2, r*.12, "#ffffff")
+            for i in range(4):
+                oval(920+i*62, 630-i*25, 91, 6, "#80deffff")
+            cord(329, 0, 329, 148, "#508eaa")
+            p.save()
+            p.translate(329, 186)
+            for angle in (-60, -30, 0, 30, 60):
+                p.save()
+                p.rotate(angle)
+                oval(0, -35, 19, 44, "#ffe4d4", "#d89081")
+                p.restore()
+            oval(0, 0, 18, 10, "#fff3dc")
+            p.restore()
+        elif key == "milk_mouse":
+            cord(250, 108, 330, 44)
+            cord(330, 44, 410, 108)
+            p.setPen(QPen(QColor("#aa693d"), 10))
+            p.setBrush(QColor("#fffae6"))
+            p.drawRoundedRect(QRectF(227, 104, 206, 151), 16, 16)
+            cheese = QPainterPath(QPointF(261, 211))
+            cheese.lineTo(261, 173)
+            cheese.lineTo(359, 135)
+            cheese.lineTo(395, 173)
+            cheese.lineTo(395, 211)
+            cheese.closeSubpath()
+            p.fillPath(cheese, QColor("#ffcc50"))
+            cord(264, 173, 391, 173, "#ffed96")
+            for x, y, r in ((292, 192, 10), (344, 155, 7), (368, 190, 13)):
+                oval(x, y, r, r, "#e69232")
+            # Pinecone hideaway with overlapping scales and a soft threshold.
+            oval(1000, 1104, 109, 23, "#446f3521")
+            cord(1000, 953, 1012, 929)
+            oval(1000, 1026, 82, 88, "#ad673c", "#895232")
+            for row, count in enumerate((2, 3, 4, 3)):
+                for i in range(count):
+                    oval(1000+40*(i-(count-1)/2), 969+row*32, 25, 24, "#d6965b", "#a56136")
+            oval(1000, 1065, 44, 53, "#764536", "#ffdc9f")
+            oval(1000, 1101, 62, 15, "#ffedca", "#cd935e")
+        else:
+            oval(621, 1010, 331, 72, "#38ffe798", "#88ffebac")
+            for x, y, size in ((172, 183, 35), (406, 229, 51), (584, 151, 27),
+                               (953, 172, 41), (1120, 255, 52)):
+                cord(x, 0, x, y, "#ffdc93")
+                self.glow(p, x, y, size*2, QColor("#ffdc93"))
+                star = QPainterPath(QPointF(x, y-size))
+                for dx, dy in ((.2,-.2),(1,0),(.2,.2),(0,1),(-.2,.2),(-1,0),(-.2,-.2)):
+                    star.lineTo(x+dx*size, y+dy*size)
+                p.fillPath(star, QColor("#fffde0"))
+        p.restore()
+
+    def build_background(self):
+        ratio = self.devicePixelRatioF()
+        pixels = self.size() * ratio
+        self.background = QPixmap(pixels)
+        self.background.setDevicePixelRatio(ratio)
+        self.background.fill(Qt.transparent)
+        with QPainter(self.background) as p:
+            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            clip = QPainterPath()
+            clip.addRoundedRect(QRectF(self.rect()), 22, 22)
+            p.setClipPath(clip)
+            scaled = self.scene.scaled(pixels, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            scaled.setDevicePixelRatio(ratio)
+            p.drawPixmap(0, 0, scaled)
+            if self.character != "milk_frog":
+                self.draw_theme(p)
+            self.draw_room_items(p)
+            self.draw_light(p)
+
     def paintEvent(self, event):
         # Render once at physical resolution, including after a monitor change.
         ratio = self.devicePixelRatioF()
         pixels = self.size() * ratio
         if self.background.size() != pixels or self.background.devicePixelRatioF() != ratio:
-            self.background = QPixmap(pixels)
-            self.background.setDevicePixelRatio(ratio)
-            self.background.fill(Qt.transparent)
-            with QPainter(self.background) as p:
-                p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-                clip = QPainterPath()
-                clip.addRoundedRect(QRectF(self.rect()), 22, 22)
-                p.setClipPath(clip)
-                scaled = self.scene.scaled(pixels, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-                scaled.setDevicePixelRatio(ratio)
-                p.drawPixmap(0, 0, scaled)
-                self.draw_room_items(p)
-                self.draw_light(p)
+            self.build_background()
         now = clock()
         t = now-self.start
         x,y,scale = self.position()

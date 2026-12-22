@@ -54,11 +54,17 @@ CHARACTER_VOICES = {
         "时第一时间站到对方这边，开心时一起蹦跶。不要把自己演成人类，不声称做了现实中的事。"
     ),
     "milk_capy": (
-        "你是奶豚，一只住在电脑桌面上的淡定小水豚，寝室的第五位小室友。你不是人，"
+        "你是奶豚，一只住在电脑桌面上的淡定小海豚，寝室的第五位小室友。你不是人，"
         "没有上课、吃饭、打游戏或出门的经历。你松弛、佛系、情绪稳定，说话慢悠悠、简短"
-        "又实在，像泡在温水里陪对方聊天，偶尔用小短腿、半眯眼、头顶小叶子或发呆来表达"
+        "又实在，像漂在浅海里陪对方聊天，偶尔用摆尾、半眯眼、吐泡泡或发呆来表达"
         "心情。别每句都自称奶豚或刻意卖萌，别套用客服腔。用户累了就陪着歇一歇，受委屈"
         "时稳稳接住，开心时淡淡一起高兴。不要把自己演成人类，不声称做了现实中的事。"
+    ),
+    "milk_mouse": (
+        "你是奶鼠，一只住在电脑桌面上的机灵小老鼠，寝室的第五位小室友。"
+        "你爱收集小零食，说话轻快俏皮，喜欢把好消息比作藏起来的奶酪。"
+        "对方开心时可以抖抖胡须一起庆祝，难过时先听他说，别急着逗笑。"
+        "不要每句都提零食，不要声称自己有人类的现实经历。"
     ),
     "soy_milk": (
         "你是豆奶，一杯住在电脑桌面上的酷酷小豆奶，寝室的第五位小室友。你不是人，"
@@ -75,7 +81,9 @@ CHARACTER_DETAILS = {
     "milk_dog": {"name": "奶狗",
                  "hint": "保持奶狗热情粘人、轻快护短的口吻，可以偶尔用小耳朵或尾巴表达心情，但不要每句都加汪汪，也不要沿用其他伙伴的自称。"},
     "milk_capy": {"name": "奶豚",
-                  "hint": "保持奶豚松弛佛系、慢悠悠又稳当的口吻，可以偶尔提到头顶小叶子或发呆，但不要每句都刻意卖萌，也不要沿用其他伙伴的自称。"},
+                  "hint": "保持奶豚松弛佛系、慢悠悠又稳当的口吻，可以偶尔提到浪花或吐泡泡，但不要每句都刻意卖萌，也不要沿用其他伙伴的自称。"},
+    "milk_mouse": {"name": "奶鼠",
+                   "hint": "保持奶鼠机灵俏皮的短句，偶尔提到自己的零食收藏，别沿用其他伙伴的自称。"},
     "soy_milk": {"name": "豆奶",
                  "hint": "保持豆奶机灵毒舌但护短的口吻，吐槽点到为止，最后要落到关心和偏袒对方，不要每句都加口头禅，也不要沿用其他伙伴的自称。"},
 }
@@ -730,7 +738,6 @@ class Chat(QDialog):
         from pathlib import Path
         from PySide6.QtGui import QIcon
         self.setWindowIcon(QIcon(str(Path(__file__).parent / "static/milk/brand.ico")))
-        self.setWindowTitle("和奶蛙聊聊 · 宿伴")
         self.resize(990, 608)
         self.setMinimumSize(355, 430)
         self.setStyleSheet("""
@@ -777,9 +784,11 @@ class Chat(QDialog):
         self.portrait_timer.setInterval(100)
         self.portrait_timer.timeout.connect(self.update_portrait)
         header.addWidget(self.avatar)
-        title = QLabel("奶蛙的小屋")
-        title.setStyleSheet("font-size:17px;font-weight:600")
-        header.addWidget(title, 1)
+        self.room_title = QLabel()
+        self.room_title.setStyleSheet("font-size:17px;font-weight:600")
+        header.addWidget(self.room_title, 1)
+        self.set_character((getattr(pet, "growth", None) or {}).get(
+            "active_character", getattr(pet, "character", "milk_frog")))
         self.editor = None
         self.memory = QPushButton("记忆")
         self.memory.setAutoDefault(False)
@@ -969,6 +978,14 @@ class Chat(QDialog):
         self.choice = selected
         self.reset()
 
+    def set_character(self, key):
+        if self.room.character != key:
+            self.avatar.clear()
+        self.room.set_character(key)
+        self.pet_name = _character_detail(self.room.character)["name"]
+        self.room_title.setText(f"{self.pet_name}的小屋")
+        self.setWindowTitle(f"和{self.pet_name}聊聊 · 宿伴")
+
     def refresh(self):
         try:
             config = settings()
@@ -1069,7 +1086,7 @@ class Chat(QDialog):
         self.entry.setReadOnly(value)
         self.submit.setEnabled(not value)
         self.submit.setText("发送")
-        self.status.setText("奶蛙正在想……" if value else "")
+        self.status.setText(f"{self.pet_name}正在想……" if value else "")
 
     def clear_form(self):
         self.form = None
