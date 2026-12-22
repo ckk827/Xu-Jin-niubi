@@ -25,7 +25,7 @@ class Profile(BaseModel):
     name: str = Field(min_length=1, max_length=20)
 
 
-AVATAR_PRESETS = {"initial", "big", "little", "milk_egg", "milk_dog", "milk_capy", "milk_mouse", "soy_milk"}
+AVATAR_PRESETS = {*frog_growth.BASE_AVATARS, *frog_growth.PET_AVATARS}
 AVATAR_NAME = re.compile(r"[a-zA-Z0-9_-]{8,64}\.(png|webp|jpg)")
 AVATAR_MIME = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
 AVATAR_LIMIT = 512 * 1024
@@ -158,12 +158,18 @@ def upload_avatar(body: AvatarUpload, request: Request):
 def profile(body: PersonalProfile, request: Request):
     if not body.name.strip():
         raise HTTPException(400, "昵称不能为空")
-    def save(state):
+    def save(state, conn):
         person = editable_profile(state, request)
+        if (request.state.local_demo and person["id"] == "m1"
+                and body.avatar in frog_growth.PET_AVATARS and body.avatar != person.get("avatar")):
+            growth = frog_growth.progress(state.get("starter_steps", []), conn, state=state)
+            if body.avatar not in growth["unlocked_avatars"]:
+                name = frog_growth.CHARACTERS[body.avatar][0]
+                raise HTTPException(400, f"需先解锁伙伴{name}才能使用该头像")
         person["name"] = body.name.strip()
         if body.avatar is not None:
             person["avatar"] = body.avatar
-    db.mutate(save)
+    db.transact(save)
     return {"ok": True}
 
 

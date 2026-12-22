@@ -274,7 +274,14 @@ class TitleTest(unittest.TestCase):
 
     def test_avatar_paths_and_presets(self):
         self.isolate_avatars()
-        for key in ("initial", "big", "little", "milk_egg", "milk_dog", "milk_capy", "milk_mouse", "soy_milk"):
+        self.assertEqual(self.state()["identity"]["growth"]["unlocked_avatars"], ["initial", "big", "little"])
+        for key in growth.PET_AVATARS:
+            denied = self.save_avatar(key)
+            self.assertEqual(denied.status_code, 400)
+            self.assertIn(f"需先解锁伙伴{growth.CHARACTERS[key][0]}才能使用该头像", denied.text)
+        self.db.mutate(lambda s: s["members"][0].update(avatar="milk_dog"))
+        self.save_avatar("milk_dog").raise_for_status()
+        for key in ("initial", "big", "little"):
             self.save_avatar(key).raise_for_status()
             self.assertEqual(self.state()["members"][0]["avatar"], key)
         for name in ("../abcdefgh.png", r"..\abcdefgh.png", "<script>.png", "abcdefgh.png", "short.jpg"):
@@ -282,7 +289,7 @@ class TitleTest(unittest.TestCase):
         for name in ("%2e%2e%2fabcdefgh.png", "..%5Cabcdefgh.png", "abcdefgh.png"):
             self.assertIn(self.client.get("/api/avatars/" + name).status_code, (400, 404))
         self.assertEqual(self.save_avatar("unknown").status_code, 400)
-        self.assertEqual(self.state()["members"][0]["avatar"], "soy_milk")
+        self.assertEqual(self.state()["members"][0]["avatar"], "little")
 
     def test_room_name(self):
         initial = self.state()
@@ -332,12 +339,39 @@ class TitleTest(unittest.TestCase):
             self.assertTrue(response.json()["ok"])
             return response.json()["growth"]
 
+    def max_pet(self, key):
+        with self.db.connection() as conn:
+            conn.execute("UPDATE frog_characters SET xp=? WHERE key=?", (growth.LEVEL_XP[-1], key))
+
+    def test_unlock_chain(self):
+        for index, key in enumerate(growth.VISIBLE_CHARACTERS[1:]):
+            prev = growth.VISIBLE_CHARACTERS[index]
+            denied = self.client.post("/api/growth/character/unlock", json={"key": key})
+            self.assertEqual(denied.status_code, 400)
+            self.assertIn(f"需要先将{growth.CHARACTERS[prev][0]}练至满级", denied.text)
+            if index:
+                self.max_pet(prev)
+            else:
+                self.db.mutate(lambda s: s.update(starter_steps=list(growth.STARTER_XP)))
+                self.post_growth("character/unlock", "milk_dog", 400)
+            chars = self.state()["identity"]["growth"]["characters"]
+            self.assertEqual([c["key"] for c in chars if c["can_unlock"]], [key])
+            self.assertEqual([c["prereq_key"] for c in chars], [None, *growth.VISIBLE_CHARACTERS[:-1], None])
+            self.assertEqual([c["prereq_name"] for c in chars], [None, "奶蛙", "奶蛋", "奶狗", "奶豚", None])
+            self.assertEqual(self.save_avatar(key).status_code, 400)
+            view = self.post_growth("character/unlock", key)
+            self.assertFalse(any(c["can_unlock"] for c in view["characters"]))
+            self.assertEqual(view["unlocked_avatars"], ["initial", "big", "little", *growth.VISIBLE_CHARACTERS[1:index+2]])
+            self.save_avatar(key).raise_for_status()
+
     def unlock_family(self):
         self.db.mutate(lambda s: s.update(starter_steps=list(growth.STARTER_XP)))
         for key in ("milk_egg", "milk_dog", "milk_capy", "milk_mouse"):
             self.post_growth("boss/complete", status=400)
             self.post_growth("character/unlock", key)
             self.assertEqual(self.equip(key).json()["equipped_title"]["key"], key)
+            if key != "milk_mouse":
+                self.max_pet(key)
 
     def test_legacy_and_active_reward(self):
         self.db.mutate(lambda s: s.update(starter_steps=["agreement", "settings"]))
@@ -349,7 +383,7 @@ class TitleTest(unittest.TestCase):
         self.assertEqual((initial["active_character"], initial["xp"]), ("milk_frog", 95))
         self.assertEqual([c["name"] for c in initial["characters"]], ["奶蛙","奶蛋","奶狗","奶豚","奶鼠","豆奶"])
         self.assertEqual(set(initial["characters"][0]), set(
-            "key name hidden unlocked level max_level xp next_level persona_tag active".split()))
+            "key name hidden unlocked level max_level xp next_level persona_tag active prereq_key prereq_name can_unlock".split()))
         self.post_growth("character/unlock", "milk_egg")
         with self.db.connection() as conn:
             for event in ("a","b"):
@@ -358,7 +392,7 @@ class TitleTest(unittest.TestCase):
         with self.db.connection() as conn:
             for event in ("c","d"):
                 growth.record(conn, "play", event, MONDAY)
-        self.post_growth("character/unlock", "milk_dog")
+        self.post_growth("character/unlock", "milk_dog", 400)
         result = self.state()["identity"]["growth"]
         self.assertEqual((result["active_character"], result["xp"], result["level"]), ("milk_egg",10,1))
         self.assertEqual([c["xp"] for c in result["characters"]], [95,10,0,0,0,0])
@@ -371,13 +405,22 @@ class TitleTest(unittest.TestCase):
         self.post_growth("character/unlock", "soy_milk", 400)
         self.post_growth("character/select", "soy_milk", 400)
         self.assertEqual(self.equip("soy_milk").status_code, 400)
+        self.assertEqual(self.equip("strongest_vs_strongest").status_code, 400)
+        self.post_growth("boss/complete", status=400)
+        self.max_pet("milk_mouse")
         self.assertEqual(self.state()["identity"]["growth"]["boss_challenge"],
-                         dict(available=True, cleared=False, opponents=["GPT 龙娘","Claude","DeepSeek"]))
-        for _ in range(2):
-            self.assertTrue(self.post_growth("boss/complete")["boss_challenge"]["cleared"])
+                         dict(available=True, cleared=False, opponents=["DeepSeek 娘", "Claude 娘", "GPT 娘"]))
+        self.assertEqual(self.save_avatar("soy_milk").status_code, 400)
+        view = self.post_growth("boss/complete")
+        self.assertTrue(view["boss_challenge"]["cleared"])
+        self.assertFalse(view["boss_challenge"]["available"])
+        self.post_growth("boss/complete", status=400)
+        self.assertIn("soy_milk", view["unlocked_avatars"])
+        self.save_avatar("soy_milk").raise_for_status()
         self.post_growth("character/select", "soy_milk")
         self.assertEqual(self.equip("soy_milk").json()["equipped_title"]["title"], "豆奶")
-        self.assertNotIn("master_of_milk", self.state()["identity"]["achievements"])
+        self.assertEqual(self.equip("strongest_vs_strongest").json()["equipped_title"]["title"], "最强VS最强")
+        self.assertIn("master_of_milk", self.state()["identity"]["achievements"])
 
     def test_mouse_growth_and_boss_threshold(self):
         self.assertEqual(growth.VISIBLE_CHARACTERS,
@@ -395,7 +438,7 @@ class TitleTest(unittest.TestCase):
         self.assertNotIn("master_of_milk", identity["achievements"])
         result = identity["growth"]
         self.assertEqual((result["xp"], result["level"]), (20, 2))
-        self.assertTrue(result["boss_challenge"]["available"])
+        self.assertFalse(result["boss_challenge"]["available"])
         self.assertFalse(result["boss_challenge"]["cleared"])
 
     def test_desktop_locked(self):
@@ -478,9 +521,10 @@ class TitleTest(unittest.TestCase):
         self.assertEqual(result["equipped_title"], {"key": "milk_frog", "title": "奶蛙"})
         self.assertEqual([item["key"] for item in result["achievement_items"]], [
             "warm_home", "not_alone", "milk_frog", "milk_egg", "milk_dog",
-            "milk_capy", "milk_mouse", "soy_milk", "master_of_milk"])
+            "milk_capy", "milk_mouse", "soy_milk", "strongest_vs_strongest", "master_of_milk"])
         for item in result["achievement_items"]:
-            self.assertEqual(set(item), {"key", "title", "desc", "unlocked", "equipped"})
+            self.assertEqual(set(item), {"key", "title", "desc", "unlocked", "equipped", "hidden"})
+            self.assertEqual(item["hidden"], item["key"] in ("soy_milk", "strongest_vs_strongest"))
             self.assertEqual(item["equipped"], item["key"] == "milk_frog")
         for key in ("warm_home", "not_alone", "master_of_milk", "unknown"):
             response = self.equip(key)

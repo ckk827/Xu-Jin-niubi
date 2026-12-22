@@ -50,11 +50,15 @@ CHARACTERS = {
     "soy_milk": ("豆奶", "机智幽默"),
 }
 VISIBLE_CHARACTERS = tuple(k for k in CHARACTERS if k != "soy_milk")
+PREREQUISITES = dict(zip(VISIBLE_CHARACTERS[1:], VISIBLE_CHARACTERS))
+BASE_AVATARS = ("initial", "big", "little")
+PET_AVATARS = (*VISIBLE_CHARACTERS[1:], "soy_milk")
 ACHIEVEMENTS = (
     ("warm_home", "温暖的家", "注册本机账户并创建寝室"),
     ("not_alone", "并不孤单", "邀请其他成员加入寝室"),
     ("milk_frog", "奶蛙", "完成本机账户配置，解锁初始伙伴奶蛙"),
     *((k, name, "解锁伙伴" + name) for k, (name, _) in CHARACTERS.items() if k != "milk_frog"),
+    ("strongest_vs_strongest", "最强VS最强", "击败入侵的神秘AI并解锁隐藏伙伴豆奶"),
     ("master_of_milk", "the master of 奶", "解锁并练满全部非隐藏奶家角色"),
 )
 
@@ -92,7 +96,9 @@ def achievement_view(state, growth, key):
         **{k: ready and (k == "milk_frog" or k in unlocked) for k in CHARACTERS},
         "master_of_milk": master_unlocked(state, unlocked),
     }
-    items = [dict(key=k, title=title, desc=desc, unlocked=flags[k], equipped=flags[k] and k == key)
+    flags["strongest_vs_strongest"] = flags["soy_milk"]
+    items = [dict(key=k, title=title, desc=desc, unlocked=flags[k], equipped=flags[k] and k == key,
+                  hidden=k in ("soy_milk", "strongest_vs_strongest"))
              for k, title, desc in ACHIEVEMENTS]
     equipped = next((dict(key=i["key"], title=i["title"]) for i in items if i["equipped"]), None)
     return {"achievement_items": items, "equipped_title": equipped}
@@ -140,11 +146,12 @@ def change_character(request, action, key):
                 raise HTTPException(400, "角色尚未解锁")
         elif action == "complete":
             if not current["boss_challenge"]["available"]:
-                raise HTTPException(400, "请先解锁全部明面角色")
+                raise HTTPException(400, "豆奶已解锁" if current["boss_challenge"]["cleared"] else "请先将全部明面角色练至满级")
         elif key not in VISIBLE_CHARACTERS or key == "milk_frog":
             raise HTTPException(400, "该角色不能直接解锁")
-        elif roster["milk_frog"]["level"] < len(LEVEL_XP):
-            raise HTTPException(400, "奶蛙满级后才能解锁")
+        elif not roster[key]["unlocked"] and not roster[key]["can_unlock"]:
+            target = roster[key]
+            raise HTTPException(400, f"需要先将{target['prereq_name']}练至满级，才能解锁{target['name']}")
         ensure_characters(conn)
         if action in ("select", "desktop"):
             active = key if action == "select" else current["active_character"]
@@ -330,6 +337,16 @@ def progress(completed, conn=None, now=None, *, state=None):
                                unlocked=key in balances, level=level, max_level=len(LEVEL_XP),
                                xp=xp, next_level=LEVEL_XP[level] if level < len(LEVEL_XP) else None,
                                persona_tag=tag, active=key == active))
+    unlocked = {c["key"]: c for c in characters if c["unlocked"]}
+    for character in characters:
+        prev = PREREQUISITES.get(character["key"])
+        prerequisite = unlocked.get(prev)
+        character.update(
+            prereq_key=prev,
+            prereq_name=CHARACTERS[prev][0] if prev else None,
+            can_unlock=not character["unlocked"] and prerequisite is not None
+                       and prerequisite["level"] >= prerequisite["max_level"],
+        )
     current = periods(now)
     by_period = {"daily": [], "weekly": []}
     has_rewards = has_table(conn, "frog_rewards")
@@ -346,7 +363,6 @@ def progress(completed, conn=None, now=None, *, state=None):
         by_period[task.period].append(dict(key=task.key, title=task.title, count=count,
                                            target=target, xp=xp, done=count == target))
     selected = next(c for c in characters if c["active"])
-    unlocked = {c["key"]: c for c in characters if c["unlocked"]}
     multi = master_unlocked(state, unlocked)
     desktop = []
     if multi and has_table(conn, "frog_desktop"):
@@ -360,9 +376,10 @@ def progress(completed, conn=None, now=None, *, state=None):
         "multi_pet_unlocked": multi,
         "desktop_characters": desktop,
         "characters": characters,
-        "boss_challenge": {"available": all(k in balances for k in VISIBLE_CHARACTERS),
+        "unlocked_avatars": [*BASE_AVATARS, *(k for k in PET_AVATARS if k in unlocked)],
+        "boss_challenge": {"available": multi and "soy_milk" not in unlocked,
                            "cleared": "soy_milk" in balances,
-                           "opponents": ["GPT 龙娘", "Claude", "DeepSeek"]},
+                           "opponents": ["DeepSeek 娘", "Claude 娘", "GPT 娘"]},
         "level": level,
         "max_level": len(LEVEL_XP),
         "xp": selected["xp"],

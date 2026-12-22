@@ -14,6 +14,60 @@ import storage as db
 import frog_tools as ft
 
 
+class RoomBasketballTest(unittest.TestCase):
+    def test_only_frog_can_play(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        with patch.object(sys, "path", [str(Path(__file__).resolve().parents[2]), *sys.path]):
+            from frog_room import FrogRoom, SIGNATURES
+
+        qt = QApplication.instance() or QApplication([])
+        pet = Mock()
+        room = FrogRoom(pet)
+        self.addCleanup(room.close)
+        room.build_background = Mock()
+        room.refresh_light = Mock()
+        room.setAttribute(Qt.WA_DontShowOnScreen)
+        room.show()
+        button = room.dance_button
+        center = button.rect().center()
+        button.highlight_item(True)
+        button.invite()
+        self.assertIs(room.speaker, button)
+        self.assertEqual(room.speaker.invitation, "陪我打球？")
+        room.set_character("milk_egg")
+        self.assertIsNone(room.speaker)
+        self.assertFalse(button.delay.isActive())
+        painter = Mock()
+        for key in ("milk_egg", "milk_dog", "milk_capy", "milk_mouse", "soy_milk"):
+            room.set_character("milk_frog")
+            self.assertTrue(button.hitButton(center))
+            self.assertFalse(button.isHidden())
+            room.draw_ball(painter, 0, 0, 0, 1)
+            pet.art.basketball.assert_called_once()
+            button.click()
+            self.assertEqual(room.phase, "approach")
+            pet.reset_mock()
+            room.set_character(key)
+            self.assertIsNone(room.phase)
+            room.react("idle")
+            self.assertTrue(button.isHidden())
+            button.highlight_item(True)
+            button.invite()
+            self.assertIsNone(room.speaker)
+            button.highlight_item(False)
+            self.assertFalse(button.hitButton(center))
+            self.assertNotIn("篮球", room.accessibleName())
+            button.click()
+            room.start_game()
+            room.react("dance")
+            self.assertIsNone(room.phase)
+            self.assertEqual(room.action, SIGNATURES[key])
+            room.draw_ball(painter, 0, 0, 0, 1)
+            pet.art.basketball.assert_not_called()
+            pet.record_play.assert_not_called()
+
+
 class FrogBusiness(unittest.TestCase):
     def setUp(self):
         self.addCleanup(setattr, db, "DB_PATH", db.DB_PATH)

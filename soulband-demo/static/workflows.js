@@ -159,6 +159,16 @@ function profilePanel(){
   return `  <section class="card panel"><div class="panel-title"><span class="panel-head">${icon('pc',17)}个人资料与设备</span></div><p class="panel-sub">只使用勾选设备的状态。没有数据时显示未知。</p>${nicknameForm()}${participationForm()}<hr>${s.identity?.local_demo?`${memberForm()}${button('打开设备联机','to-connection','secondary')}`:button('退出当前设备登录','logout','secondary')}${window.milkTheme?'':`<hr>${button('检查真实模型连接','check-model','secondary')}${ui.modelStatus?`<p class="panel-sub mt-3">${esc(ui.modelStatus)}</p>`:''}${p?`<hr><p class="panel-sub">撤销当前公约需全员分别确认。</p>${button('同意撤销当前公约','revoke-covenant','ghost small')}`:''}`}</section>`;
 }
 
+function avatarChoices(saved){
+  const growth=ui.state?.identity?.growth;
+  const pets=growth?.unlocked_avatars??growth?.characters?.filter(c=>c.unlocked).map(c=>c.key)??[];
+  const allowed=new Set(['initial','big','little',saved,...pets]);
+  const choices=[['initial','昵称缩写'],['big','大奶蛙'],['little','小奶蛙'],['milk_egg','奶蛋'],['milk_dog','奶狗'],['milk_capy','奶豚'],['milk_mouse','奶鼠']];
+  if(saved?.startsWith('custom:'))choices.push([saved,'自定义头像']);
+  choices.push(['soy_milk','豆奶']);
+  return choices.filter(([key])=>allowed.has(key));
+}
+
 function nicknameForm(first=false){
   const id=first?'register-form':'profile-form';
   const current=first?{...me(),avatar:'little',name:''}:me();
@@ -169,8 +179,7 @@ function nicknameForm(first=false){
   const draft=form?.dataset.owner===owner&&form.dataset.dirty==='true';
   const name=draft?form.querySelector('#profile-name').value:current.name;
   const selected=draft?form.elements.namedItem('avatar').value:saved;
-  const choices=[['initial','昵称缩写'],['big','大奶蛙'],['little','小奶蛙'],['milk_egg','奶蛋'],['milk_dog','奶狗'],['milk_capy','奶豚'],['milk_mouse','奶鼠'],['soy_milk','豆奶']];
-  if(saved.startsWith('custom:'))choices.push([saved,'自定义头像']);
+  const choices=avatarChoices(saved);
   return `<form id="${id}" data-owner="${esc(owner)}" data-dirty="${!!draft}">
     <div id="profile-preview">${avatar({...current,avatar:selected,name})}<strong>${esc(name.trim()||'你的昵称')}</strong></div>
     <fieldset class="frog-avatars"><legend>我的头像</legend>

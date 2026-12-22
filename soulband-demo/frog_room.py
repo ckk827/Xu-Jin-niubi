@@ -39,7 +39,7 @@ class RoomItem(QAbstractButton):
         self.update()
 
     def hitButton(self, pos):
-        return self.outline.contains(QPointF(pos))
+        return self.isEnabled() and self.outline.contains(QPointF(pos))
 
     def highlight_item(self, active):
         self.highlight = active
@@ -212,7 +212,7 @@ class FrogRoom(QWidget):
         self.touch = TouchSequence()
         self.steps = Footsteps()
         self.setMinimumSize(300, 310)
-        self.setAccessibleName("奶蛙的荷塘小屋，点奶蛙互动，点地毯走动，点篮球跳舞，点电脑看奶蛙玩游戏，点床铺打盹，点阳台看荷塘，点便签看今日值日，点相册看寝室回忆")
+        self.update_room_description()
         self.setMouseTracking(True)
         self.scene = QPixmap(str(Path(__file__).parent / "static/milk/pond-room.png"))
         self.speaker = None
@@ -250,13 +250,20 @@ class FrogRoom(QWidget):
         self.timer.timeout.connect(self.step)
         self.react("wave")
 
+    def update_room_description(self):
+        ball = "点篮球跳舞，" if self.character == "milk_frog" else ""
+        self.setAccessibleName(f"奶蛙的荷塘小屋，点奶蛙互动，点地毯走动，{ball}点电脑看奶蛙玩游戏，点床铺打盹，点阳台看荷塘，点便签看今日值日，点相册看寝室回忆")
+
     def set_character(self, key):
         key = key if key in SIGNATURES else "milk_frog"
         if self.character == key:
             return
         self.character = key
+        self.update_room_description()
+        self.dance_button.setEnabled(key == "milk_frog")
+        self.dance_button.setVisible(key == "milk_frog" and self.phase is None)
         self.pose = self.previous = None
-        if self.phase == "perform":
+        if self.phase in ("approach", "pickup", "carry", "perform"):
             self.react("idle")
         self.build_background()
         self.update()
@@ -545,12 +552,14 @@ class FrogRoom(QWidget):
             self.leave_furniture(action)
             return
         if action == "dance":
-            self.phase = None
-            self.start_game()
-            return
+            if self.character == "milk_frog":
+                self.phase = None
+                self.start_game()
+                return
+            action = SIGNATURES[self.character]
         self.phase = None
         for item in self.items:
-            item.show()
+            item.setVisible(item is not self.dance_button or self.character == "milk_frog")
         self.begin(action)
 
     def begin(self, action):
@@ -585,7 +594,8 @@ class FrogRoom(QWidget):
         self.walk(x,392)
 
     def start_game(self):
-        self.approach("approach",106)
+        if self.character == "milk_frog":
+            self.approach("approach",106)
 
     def visit_computer(self):
         self.approach("desk",195)
@@ -667,8 +677,7 @@ class FrogRoom(QWidget):
             self.walk(300, 470)
         elif self.phase == "carry":
             self.phase = "perform"
-            signature = SIGNATURES[self.character]
-            self.begin(signature if signature in DURATION else "dance")
+            self.begin("dance")
         else:
             self.react("idle")
 
@@ -841,6 +850,8 @@ class FrogRoom(QWidget):
     mouseDoubleClickEvent = mousePressEvent
 
     def draw_ball(self, p, t, x, y, scale):
+        if self.character != "milk_frog":
+            return
         # Coordinates at handoff match the first and last contact in Artwork.dribble.
         center, radius = self.ball_home()
         bx, by = center.x(), center.y()

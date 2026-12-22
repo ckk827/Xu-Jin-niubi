@@ -679,9 +679,11 @@ document.addEventListener('click',async event=>{
     if(!key)return;
     return act(()=>api('/growth/character/unlock','POST',{key}),result=>result?.message||'已解锁新的奶家伙伴。');
   }
-  if(action==='boss-challenge')return window.milkTheme?.openBossBattle?.();
+  if(action==='invasion-later')return closeModal();
+  if(action==='boss-next')return window.milkTheme?.bossNext();
+  if(action==='boss-allout')return window.milkTheme?.bossAllOut();
+  if(action==='boss-open'||action==='invasion-go')return window.milkTheme?.openBossBattle?.();
   if(action==='boss-move')return window.milkTheme?.bossMove?.(Number(b.dataset.move));
-  if(action==='boss-retry')return window.milkTheme?.bossRetry?.();
   if(action==='boss-complete')return window.milkTheme?.bossComplete?.();
   if(action==='use-clock'){
     if(!confirm('切换后将按北京时间安排值日和提醒，过期的约定可能立即失效。确认切换？'))return;

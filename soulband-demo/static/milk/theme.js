@@ -156,7 +156,7 @@ function memberSettings(s){
 }
 
 function achievementIcon(key,size=32){
-  const known=['warm_home','not_alone','milk_frog','milk_egg','milk_dog','milk_capy','milk_mouse','soy_milk','master_of_milk'];
+  const known=['warm_home','not_alone','milk_frog','milk_egg','milk_dog','milk_capy','milk_mouse','soy_milk','master_of_milk','strongest_vs_strongest'];
   const value=String(key??'');
   const file=known.includes(value)?value:'warm_home';
   return `<img class="achievement-icon-img" src="/static/milk/achievements/${esc(file)}.png?v=medal2" width="${size}" height="${size}" alt="">`;
@@ -238,6 +238,7 @@ function showNextAchievementBanner(){
 }
 
 function checkAchievements(identity,allowNotify){
+  checkInvasion(identity);
   const items=Array.isArray(identity?.achievement_items)?identity.achievement_items:null;
   if(!items)return;
   const unlocked=items.filter(item=>item.unlocked);
@@ -262,7 +263,7 @@ function checkAchievements(identity,allowNotify){
 }
 
 function achievementPanel(identity){
-  const items=Array.isArray(identity?.achievement_items)?identity.achievement_items:null;
+  const items=Array.isArray(identity?.achievement_items)?identity.achievement_items.filter(item=>!item.hidden||item.unlocked):null;
   if(!items){
     return identity?.achievements?.includes('warm_home')?`<div class="home-award">${icon('home',18)}<strong>温暖的家</strong><small>已注册账户并创建寝室</small></div>`:'';
   }
@@ -308,9 +309,10 @@ function partnerProgress(character){
   return {maxed:false,value,max,label:`再得 ${Math.max(0,nextValue-xp)} 经验升级`,detail:`累计 ${xp} 经验`};
 }
 
-function partnerCard(c,frogMaxed,activeKey,desktop){
+function partnerCard(c,activeKey,desktop){
   const key=String(c?.key||'');
-  const name=String(c?.name||key||'伙伴');
+  const name=c.unlocked?String(c.name||key):'???';
+  const tag=c.unlocked?(c.persona_tag||'奶家伙伴'):(c.prereq_name?`需先将 ${c.prereq_name} 练至满级`:'待解锁伙伴');
   const unlocked=Boolean(c?.unlocked);
   const active=unlocked&&(Boolean(c?.active)||key===activeKey);
   const level=Number(c?.level)||0;
@@ -329,17 +331,17 @@ function partnerCard(c,frogMaxed,activeKey,desktop){
     }else{
       action=active?'':button('切换出战','character-select','small','',attrs);
     }
-  }else if(frogMaxed){
+  }else if(c.can_unlock){
     action=button('解锁伙伴','character-unlock','small','',`data-key="${esc(key)}"`);
   }else{
-    action='<span class="partner-lock">奶蛙满级后开放</span>';
+    action=`<span class="partner-lock">需 ${esc(c.prereq_name||'前序伙伴')} 满级</span>`;
   }
   return `<article class="${classes}" data-character-key="${esc(key)}">
     <div class="partner-top">
-      <div class="partner-medal" aria-hidden="true">${achievementIcon(key,36)}</div>
+      <div class="partner-medal" aria-hidden="true">${unlocked?achievementIcon(key,36):`<img class="partner-silhouette-img" src="/static/milk/silhouettes/${esc(key)}.png" width="44" height="44" alt="未解锁伙伴">`}</div>
       <div class="partner-info">
         <div class="partner-name-row"><strong>${esc(name)}</strong>${active?'<span class="partner-active-badge">✦ 出战中</span>':''}</div>
-        <small class="partner-tag">${esc(c?.persona_tag||'奶家伙伴')}</small>
+        <small class="partner-tag">${esc(tag)}</small>
       </div>
     </div>
     <div class="partner-growth">
@@ -350,26 +352,6 @@ function partnerCard(c,frogMaxed,activeKey,desktop){
     <div class="partner-foot">
       ${desktop&&unlocked?'':`<span class="partner-state ${active?'is-active':unlocked?'is-unlocked':'is-locked'}">${active?'出战中':unlocked?'已解锁':'未解锁'}</span>`}
       ${action}
-    </div>
-  </article>`;
-}
-
-function partnerChallengeCard(c,challenge){
-  const key=String(c?.key||'soy_milk');
-  const name=String(c?.name||'豆奶');
-  const cleared=Boolean(challenge?.cleared);
-  const opponents=Array.isArray(challenge?.opponents)&&challenge.opponents.length
-    ?challenge.opponents.slice(0,3):['GPT 龙娘','Claude','DeepSeek'];
-  return `<article class="partner-challenge" data-character-key="${esc(key)}">
-    <div class="partner-challenge-medal" aria-hidden="true">${achievementIcon(key,40)}<span class="partner-challenge-lock">${icon('lock',11)}</span></div>
-    <div class="partner-challenge-text">
-      <span class="partner-challenge-kicker">隐藏伙伴${cleared?' · 已通关':''}</span>
-      <strong>${esc(name)}</strong>
-      <p>${esc(c?.persona_tag||'酷酷的小豆奶，等你赢回来。')}</p>
-      <small>${cleared?'三回合全胜的记录已经到手。':`依次迎战 ${opponents.map(esc).join(' · ')}，三关全胜即可解锁。`}</small>
-    </div>
-    <div class="partner-challenge-action">
-      ${button(`${cleared?'再战隐藏挑战':'挑战隐藏伙伴'} · ${name}`,'boss-challenge','boss-challenge-btn','spark',`data-key="${esc(key)}"`)}
     </div>
   </article>`;
 }
@@ -385,221 +367,509 @@ function characterPanel(identity){
   const growth=identity?.growth;
   const characters=Array.isArray(growth?.characters)?growth.characters.filter(c=>c&&c.key):null;
   if(!characters||!characters.length)return '';
-  const challenge=growth?.boss_challenge||null;
-  const activeKey=growth?.active_character||characters.find(c=>c?.active)?.key||'milk_frog';
-  const frog=characters.find(c=>c.key==='milk_frog');
-  const frogMaxed=frog
-    ?Number(frog.max_level)>0&&Number(frog.level)>=Number(frog.max_level)
-    :Number(growth?.max_level)>0&&Number(growth?.level)>=Number(growth?.max_level);
-  const unlockedCount=characters.filter(c=>c.unlocked).length;
+  const activeKey=growth.active_character||characters.find(c=>c.active)?.key||'milk_frog';
   const desktop=growth.multi_pet_unlocked?new Set(growth.desktop_characters||[activeKey]):null;
-  const hidden=c=>c.key==='soy_milk'||c.hidden;
-  const cards=characters.filter(c=>!hidden(c)).map(c=>partnerCard(c,frogMaxed,activeKey,desktop)).join('');
-  const hiddenCards=characters.filter(hidden).map(c=>{
-    if(c.unlocked)return partnerCard(c,frogMaxed,activeKey,desktop);
-    if(challenge?.available)return partnerChallengeCard(c,challenge);
-    return '';
-  }).join('');
-  if(!cards&&!hiddenCards)return '';
+  const visible=characters.filter(c=>c.unlocked||(!c.hidden&&c.key!=='soy_milk'));
+  const unlockedCount=visible.filter(c=>c.unlocked).length;
+  const cards=visible.map(c=>partnerCard(c,activeKey,desktop)).join('');
   return `<section class="partner-panel" aria-label="奶家伙伴">
     <div class="partner-head">
-      <div class="partner-head-title"><strong>奶家伙伴</strong><span class="partner-count">已解锁 ${unlockedCount} / ${characters.length}</span>
+      <div class="partner-head-title"><strong>奶家伙伴</strong><span class="partner-count">已解锁 ${unlockedCount} / ${visible.length}</span>
         ${desktop?`<span class="partner-desktop-count">多宠同屏 · ${desktop.size} 只在桌面</span>`:''}</div>
     </div>
-    <div class="partner-list">${cards}${hiddenCards}</div>
+    <div class="partner-list">${cards}</div>
+    ${invasionAvailable(growth)?`<aside class="invasion-banner"><strong>${invasionMessage}</strong>
+      ${button('立即前往支援！','boss-open','invasion-cta')}</aside>`:''}
   </section>`;
 }
 
-const BOSS_ROUNDS=[
-  {opponent:'GPT 龙娘',hp:72,attacks:[16,20],attackNames:['龙息喷吐','尾翼横扫'],moves:[
-    {name:'奶泡连环弹',desc:'正面硬刚，打乱龙娘的节奏。',damage:24},
-    {name:'豆香护盾',desc:'稳住防守，边挡边说理。',damage:16,shield:12},
-    {name:'回甘小憩',desc:'偷偷喝口豆奶，再回一句。',damage:12,heal:10}
-  ]},
-  {opponent:'Claude',hp:84,attacks:[18,22],attackNames:['长文说教','礼貌反问'],moves:[
-    {name:'逻辑拆解',desc:'抓住重点，一句顶三段。',damage:28},
-    {name:'温柔护犊',desc:'先护住自己，再慢慢讲道理。',damage:18,shield:14},
-    {name:'冷静复盘',desc:'整理思路，顺手补一口元气。',damage:14,heal:12}
-  ]},
-  {opponent:'DeepSeek',hp:96,attacks:[20,24],attackNames:['深度追问','连环推演'],moves:[
-    {name:'机灵毒舌',desc:'精准吐槽，打出漂亮反击。',damage:32},
-    {name:'护短屏障',desc:'把在意的人护在身后，稳住阵线。',damage:20,shield:16},
-    {name:'奶茶补给',desc:'补一口甜，继续机灵应战。',damage:14,heal:12}
-  ]}
-];
-let bossState=null;
+const invasionMessage='神秘AI入侵！有人正在孤身抵抗，快去支援！';
+const seenInvasions=new Set();
 
-function bossRounds(){
-  const challenge=ui.state?.identity?.growth?.boss_challenge;
-  const names=Array.isArray(challenge?.opponents)
-    ?challenge.opponents.filter(name=>typeof name==='string'&&name.trim()):[];
-  return BOSS_ROUNDS.map((round,index)=>({...round,opponent:names[index]?.trim()||round.opponent}));
+function invasionAvailable(growth){
+  return growth?.boss_challenge?.available&&!growth.boss_challenge.cleared
+    &&!growth.characters?.some(c=>c.key==='soy_milk'&&c.unlocked)
+    &&!growth.unlocked_avatars?.includes('soy_milk');
 }
 
-function startBossState(log){
-  const rounds=bossRounds();
-  return {rounds,round:0,hp:100,maxHp:100,enemyHp:rounds[0].hp,enemyMaxHp:rounds[0].hp,
-    turn:0,log:[log||`挑战开始！豆奶要依次迎战 ${rounds.map(r=>r.opponent).join('、')}。`],
-    phase:'fight',finishing:false,cleared:[],completed:false};
+function previewInvasionAlert(){
+  openModal(`<section class="invasion-alert">
+    <h2>⚠ 紧急警报 · 神秘AI入侵！</h2><strong>${invasionMessage}</strong>
+    <div>${button('立即前往支援！','invasion-go','invasion-cta')}${button('稍后再去','invasion-later','secondary')}</div>
+  </section>`);
+}
+
+function checkInvasion(identity){
+  if(!invasionAvailable(identity?.growth)||ui.busy||document.querySelector('dialog[open]'))return;
+  const key=`soulband-invasion-alert:${identity.edition||'default'}:${identity.member_id||'m1'}`;
+  if(seenInvasions.has(key))return;
+  try{if(localStorage.getItem(key))return;}catch{}
+  previewInvasionAlert();
+  seenInvasions.add(key);
+  try{localStorage.setItem(key,'1');}catch{}
+}
+
+const BOSS_ROUNDS=[
+  {id:'deepseek',name:'DeepSeek 娘',hp:60,attack:6,damage:28,
+    lines:['哦鲸鲸','蓝发小鲸鱼？别挡道，本小姐可是豆奶！']},
+  {id:'claude',name:'Claude 娘',hp:72,attack:8,damage:30,
+    lines:['你也不想账号被封禁吧','少拿封号吓唬人，奶家防线可不吃这一套！']},
+  {id:'gpt',name:'GPT 娘',hp:120,
+    lines:['豆奶？','哈哈哈，居然是你击败了DS和Claude那两个家伙吗？','不过我可不会犯他们那样的低级错误！']}
+];
+const bossMoves=['奶泡连环弹','豆香护盾','回甘小憩'];
+let bossState=null;
+
+function battleSound(cue){
+  try{
+    const ctx=achievementAudioCtx??=new (window.AudioContext||window.webkitAudioContext)();
+    if(ctx.state==='suspended')ctx.resume().catch(()=>{});
+    const tones={
+      whoosh:[[220,960,.22]],hit:[[160,42,.18]],heal:[[660,880,.25],[990,1320,.32,.14]],
+      boom:[[180,28,1.15],[95,24,.88,.1]],bang:[[400,60,.3],[180,55,.25,.06]]
+    };
+    for(const [from,to,duration,delay=0] of tones[cue]){
+      const osc=ctx.createOscillator(),gain=ctx.createGain(),t=ctx.currentTime+delay;
+      osc.type=cue==='heal'?'sine':'triangle';
+      osc.frequency.setValueAtTime(from,t);
+      osc.frequency.exponentialRampToValueAtTime(to,t+duration);
+      gain.gain.setValueAtTime(.001,t);
+      gain.gain.exponentialRampToValueAtTime(cue==='boom'?.32:.13,t+.012);
+      gain.gain.exponentialRampToValueAtTime(.001,t+duration);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);osc.stop(t+duration);
+    }
+  }catch{} // Audio is optional in embedded browsers.
+}
+
+// A dismissed or replaced battle must never advance or submit a delayed victory.
+function liveBattle(s){
+  return s&&s===bossState&&s.stageEl.closest('dialog[open]')&&s.stageEl.isConnected;
+}
+async function battlePause(s,ms){
+  await new Promise(resolve=>setTimeout(resolve,ms));
+  return liveBattle(s);
+}
+
+function bossHud(side,name,badge,hp,max){
+  return `<div class="boss-hud is-${side}">
+    <strong>${name}</strong><small>${badge}</small>
+    <progress aria-label="${name} HP" max="${max}" value="${hp}"></progress>
+    <b>HP ${hp} / ${max}</b></div>`;
 }
 
 function openBossBattle(){
-  bossState=startBossState();
-  renderBossModal();
+  openModal(`<section class="boss-stage-modal">
+    <header><strong>奶家守卫战</strong><button type="button" data-action="close-modal" aria-label="关闭">×</button></header>
+    <div class="boss-arena-stage"></div>
+    <div class="boss-command-deck" aria-live="polite"></div></section>`);
+  const stageEl=document.querySelector('#modal .boss-arena-stage');
+  bossState={stageEl,deck:stageEl.nextElementSibling,hp:100};
+  enterRound(bossState,0);
 }
 
-function bossRetry(){
-  if(!bossState)return;
-  const rounds=bossState.rounds||bossRounds();
-  bossState=startBossState('重新挑战！调整好护盾和回复的节奏，这次一定行。');
-  bossState.rounds=rounds;
-  renderBossModal();
+function enterRound(s,index){
+  const round=BOSS_ROUNDS[index];
+  Object.assign(s,{index,round,enemyHp:round.hp,line:0});
+  s.stageEl.classList.toggle('is-final',index===2);
+  s.stageEl.innerHTML=`
+    <img class="boss-sprite is-enemy entering" alt="${round.name}" src="/static/milk/boss/enemy_${round.id}.png">
+    <img class="boss-sprite is-player" alt="豆奶" src="/static/milk/boss/ally_soy_milk.png">
+    ${bossHud('enemy',round.name,`${index+1}/3`,round.hp,round.hp)}
+    ${bossHud('player','豆奶','护盾 0',s.hp,100)}
+    <div class="boss-vfx-layer" aria-hidden="true"></div>`;
+  const enemy=s.stageEl.querySelector('.is-enemy');
+  enemy.addEventListener('animationend',()=>enemy.classList.remove('entering'),{once:true});
+  bossDialogue(s);
 }
 
-function bossMove(index){
-  if(!bossState||bossState.phase!=='fight'||bossState.finishing)return;
-  const round=bossState.rounds[bossState.round];
-  const move=round?.moves?.[index];
-  if(!move)return;
-  const add=line=>bossState.log.push(line);
-  const effects=[];
-  if(move.heal){
-    const before=bossState.hp;
-    bossState.hp=Math.min(bossState.maxHp,bossState.hp+move.heal);
-    if(bossState.hp>before)effects.push(`回复 ${bossState.hp-before} 点血量`);
+function bossDialogue(s){
+  s.phase='dialogue';
+  const speaker=s.index!==2&&s.line===1?'豆奶':s.round.name;
+  s.deck.innerHTML=`<div><strong>${speaker}</strong><p>${s.round.lines[s.line]}</p></div>${button('继续 ▶','boss-next')}`;
+}
+
+function battleEffect(s,classes,text=''){
+  const el=document.createElement('span');
+  el.className=classes;
+  el.textContent=text;
+  s.stageEl.querySelector('.boss-vfx-layer').append(el);
+  el.addEventListener('animationend',()=>el.remove(),{once:true});
+}
+
+function changeHp(s,side,hp,label){
+  const hud=s.stageEl.querySelector('.boss-hud.is-'+side);
+  const bar=hud.querySelector('progress');
+  if(side==='player')s.hp=hp;
+  else s.enemyHp=hp;
+  bar.value=hp;
+  hud.querySelector('b').textContent=`HP ${hp} / ${bar.max}`;
+  battleEffect(s,`boss-number is-${side}${label.startsWith('+')?' heal':''}`,label);
+}
+
+function showMoves(s){
+  s.phase='fight';
+  const {damage}=s.round;
+  const effects=[`伤害 ${damage}–${damage+6}`,`伤害 ${damage} · 抵挡 9`,`伤害 ${damage} · 回复 16`];
+  s.deck.innerHTML=`<div class="boss-moves">${bossMoves.map((name,i)=>
+    button(`<strong>${name}</strong><small>${effects[i]}</small>`,'boss-move','boss-move','',`data-move="${i}"`)
+  ).join('')}</div>`;
+}
+
+async function strike(s,side,damage){
+  const target=side==='player'?'enemy':'player';
+  const sprite=s.stageEl.querySelector('.boss-sprite.is-'+side);
+  sprite.classList.add('attacking');
+  battleSound('whoosh');
+  battleEffect(s,'boss-projectile is-'+side);
+  if(!await battlePause(s,350))return false;
+  sprite.classList.remove('attacking');
+  const victim=s.stageEl.querySelector('.boss-sprite.is-'+target);
+  victim.classList.add('hit');
+  battleSound('hit');
+  changeHp(s,target,Math.max(0,(target==='enemy'?s.enemyHp:s.hp)-damage),'-'+damage);
+  if(!await battlePause(s,460))return false;
+  victim.classList.remove('hit');
+  return true;
+}
+
+async function bossMove(index){
+  const s=bossState;
+  if(!liveBattle(s)||s.phase!=='fight'||!bossMoves[index])return;
+  s.phase='playing';
+  s.deck.querySelectorAll('button').forEach(b=>b.disabled=true);
+  const badge=s.stageEl.querySelector('.boss-hud.is-player small');
+  const shield=index===1?9:0;
+  badge.textContent='护盾 '+shield;
+  if(index===2){
+    const heal=Math.min(16,100-s.hp);
+    battleSound('heal');
+    changeHp(s,'player',s.hp+heal,'+'+heal);
   }
-  const damage=Number(move.damage)||0;
-  bossState.enemyHp=Math.max(0,bossState.enemyHp-damage);
-  add(`豆奶使出「${move.name}」，造成 ${damage} 点伤害${effects.length?'，'+effects.join('、'):''}。`);
-  if(bossState.enemyHp<=0){
-    bossState.cleared[bossState.round]=true;
-    add(`${round.opponent} 被说服啦，这一关通过！`);
-    if(bossState.round>=bossState.rounds.length-1){
-      bossState.phase='won';
-      add('三关全胜！豆奶成功守住了奶家。');
-      renderBossModal();
-      finishBossBattle();
-      return;
+  // The opening volley guarantees two hits suffice against DeepSeek.
+  const bonus=index===0?(s.index===0&&s.enemyHp===60?6:Math.floor(Math.random()*7)):0;
+  if(!await strike(s,'player',s.round.damage+bonus))return;
+  if(!s.enemyHp)return enterRound(s,s.index+1);
+  const counter=s.round.attack+Math.floor(Math.random()*4);
+  if(!await strike(s,'enemy',Math.max(0,counter-shield)))return;
+  badge.textContent='护盾 0';
+  showMoves(s);
+}
+
+async function bossNext(){
+  const s=bossState;
+  if(!liveBattle(s))return;
+  if(s.phase==='dialogue'){
+    if(++s.line<s.round.lines.length)return bossDialogue(s);
+    if(s.index<2)return showMoves(s);
+    s.phase='playing';
+    s.deck.textContent='GPT 娘发动了终极一击！';
+    s.stageEl.classList.add('ultimate');
+    battleSound('boom');
+    if(!await battlePause(s,720))return;
+    battleEffect(s,'boss-flash');
+    changeHp(s,'player',1,'-999');
+    s.stageEl.classList.add('is-critical');
+    if(!await battlePause(s,650))return;
+    s.stageEl.classList.remove('ultimate');
+    s.phase='critical';
+    s.deck.innerHTML=`<div><strong>豆奶</strong><p>可恶……居然一瞬间就……但我绝不会退后半步！</p></div>${button('继续 ▶','boss-next')}`;
+  }else if(s.phase==='critical'){
+    s.phase='interrupt';
+    battleSound('bang');
+    s.stageEl.insertAdjacentHTML('beforeend','<div class="boss-comic-interrupt">喂喂喂，别一个人把风头出尽了啊！</div>');
+    s.deck.innerHTML=`<strong>？？？</strong>${button('继续 ▶','boss-next')}`;
+  }else if(s.phase==='interrupt'){
+    s.phase='ready';
+    loadP5rAssets();
+    s.stageEl.querySelector('.boss-comic-interrupt').remove();
+    s.stageEl.classList.replace('is-critical','reinforced');
+    battleSound('heal');
+    s.stageEl.querySelector('.boss-vfx-layer').innerHTML=['frog','egg','dog','capy','mouse'].map((pet,i)=>
+      `<img class="boss-ally ally-${pet}" style="animation-delay:${i*85}ms" src="/static/milk/boss/ally_milk_${pet}.png" alt="">`).join('');
+    s.deck.innerHTML=button('奶家全员 · 总攻击！','boss-allout','boss-allout');
+  }
+}
+
+const P5R_ASSETS={
+  crack:{src:'/static/milk/boss/p5r_fx_crack.jpg',cols:4,count:8,w:640,h:360},
+  barrage:{src:'/static/milk/boss/p5r_fx_barrage.jpg',cols:7,count:28,w:640,h:360},
+  stage:{src:'/static/milk/boss/p5r_fx_stage.jpg',cols:1,count:1,w:1280,h:720},
+  finisher:{src:'/static/milk/boss/p5r_fx_finisher.jpg',cols:6,count:18,w:960,h:540},
+  soySheet:{src:'/static/milk/boss/soy_3d_finisher_sheet.png',count:48,w:360,h:440}
+};
+let p5rCache=null;
+function loadP5rAssets(){
+  if(p5rCache)return p5rCache;
+  p5rCache={};
+  for(const [k,cfg] of Object.entries(P5R_ASSETS)){
+    const img=new Image();
+    img.src=cfg.src;
+    p5rCache[k]={...cfg,img};
+  }
+  ['/static/milk/boss/p5r_soy_2d.png','/static/milk/boss/gpt_silhouette.png',
+   '/static/milk/boss/p5r_cut_milk_frog.png','/static/milk/boss/p5r_cut_milk_egg.png',
+   '/static/milk/boss/p5r_cut_milk_dog.png','/static/milk/boss/p5r_cut_milk_capy.png',
+   '/static/milk/boss/p5r_cut_milk_mouse.png','/static/milk/boss/p5r_cut_soy_milk.png'
+  ].forEach(src=>{const i=new Image();i.src=src;});
+  return p5rCache;
+}
+
+// 5-Act P5R All-Out Attack finale synced to original P5R BGM/SFX & Soy Milk voice line.
+async function runAllOutAttackCutscene({stageEl,bossState:s,onImpact,onComplete}){
+  const cache=loadP5rAssets();
+  const root=document.createElement('div');
+  root.className='p5r-cutscene';
+  root.innerHTML=`
+    <div class="p5r-scene-wrap">
+      <canvas class="p5r-fx-canvas" width="960" height="540"></canvas>
+      <div class="p5r-layer p5r-leap">
+        <div class="p5r-swirl"></div><div class="p5r-leap-floor"></div>
+        <img class="p5r-lpet p5r-lp-frog" src="/static/milk/boss/ally_milk_frog.png" alt="">
+        <img class="p5r-lpet p5r-lp-egg" src="/static/milk/boss/ally_milk_egg.png" alt="">
+        <img class="p5r-lpet p5r-lp-dog" src="/static/milk/boss/ally_milk_dog.png" alt="">
+        <img class="p5r-lpet p5r-lp-soy" src="/static/milk/boss/ally_soy_milk.png" alt="">
+        <img class="p5r-lpet p5r-lp-capy" src="/static/milk/boss/ally_milk_capy.png" alt="">
+        <img class="p5r-lpet p5r-lp-mouse" src="/static/milk/boss/ally_milk_mouse.png" alt="">
+      </div>
+      <div class="p5r-layer p5r-cutin">
+        <div class="p5r-cluster">
+          <svg class="p5r-glass-bg" viewBox="0 0 960 540" preserveAspectRatio="none">
+            <rect width="960" height="540" fill="#0b0a0d"/>
+            <polygon points="0,0 290,0 365,245 0,210" fill="#e60012"/>
+            <polygon points="315,0 480,0 440,220 355,200" fill="#9c000c"/>
+            <polygon points="505,0 740,0 620,255 470,225" fill="#e60012"/>
+            <polygon points="755,0 960,0 960,540 650,540 700,260" fill="#b8000f"/>
+            <polygon points="0,235 345,265 265,540 0,540" fill="#e60012"/>
+            <polygon points="365,275 615,265 660,540 285,540" fill="#a8000d"/>
+            <polygon points="385,240 465,195 530,255 440,310" fill="#e60012"/>
+            <g stroke="#0b0a0d" stroke-width="11" fill="none">
+              <path d="M430,250 L0,185 M430,250 L295,0 M430,250 L500,0 M430,250 L735,0"/>
+              <path d="M430,250 L255,540 M430,250 L655,540 M430,250 L960,295"/>
+            </g>
+          </svg>
+          <div class="p5r-shard p5r-s-frog"><img src="/static/milk/boss/p5r_cut_milk_frog.png" alt=""></div>
+          <div class="p5r-shard p5r-s-dog"><img src="/static/milk/boss/p5r_cut_milk_dog.png" alt=""></div>
+          <div class="p5r-shard p5r-s-mouse"><img src="/static/milk/boss/p5r_cut_milk_mouse.png" alt=""></div>
+          <div class="p5r-shard p5r-s-egg"><img src="/static/milk/boss/p5r_cut_milk_egg.png" alt=""></div>
+          <div class="p5r-shard p5r-s-capy"><img src="/static/milk/boss/p5r_cut_milk_capy.png" alt=""></div>
+          <div class="p5r-shard p5r-s-soy"><img src="/static/milk/boss/p5r_cut_soy_milk.png" alt=""></div>
+          <div class="p5r-core"></div>
+        </div>
+      </div>
+      <div class="p5r-layer p5r-barrage">
+        <img class="p5r-barrage-gpt" src="/static/milk/boss/gpt_silhouette.png" alt="">
+      </div>
+      <div class="p5r-layer p5r-action">
+        <img class="p5r-gpt" src="/static/milk/boss/gpt_silhouette.png" alt="">
+        <div class="p5r-land-ring"></div>
+        <div class="p5r-dust p1" style="--px:-32px"></div>
+        <div class="p5r-dust p2" style="--px:34px"></div>
+        <canvas class="p5r-soy3d" width="360" height="440"></canvas>
+        <img class="p5r-soy2d" src="/static/milk/boss/p5r_soy_2d.png" alt="豆奶">
+        <div class="p5r-sub">「哼，事先声明，你才是挑战者！」</div>
+      </div>
+    </div>
+    <div class="p5r-flash"></div>
+    <div class="p5r-victory">
+      <div class="p5r-vcard">
+        <span class="p5r-vkicker">ALL-OUT ATTACK COMPLETE</span>
+        <div class="p5r-vtitle">VICTORY</div>
+        <div class="p5r-vsub">关卡胜利 · 奶家防线守护成功！</div>
+        <div class="p5r-vbadge">
+          <img src="/static/milk/achievements/strongest_vs_strongest.png?v=medal2" alt="">
+          <span>隐藏成就解锁：最强VS最强</span>
+        </div>
+      </div>
+    </div>`;
+  stageEl.appendChild(root);
+
+  const q=sel=>root.querySelector(sel);
+  const wrap=q('.p5r-scene-wrap'),fxCanvas=q('.p5r-fx-canvas'),fxCtx=fxCanvas.getContext('2d');
+  const leap=q('.p5r-leap'),cutin=q('.p5r-cutin'),barrage=q('.p5r-barrage'),action=q('.p5r-action');
+  const gpt=q('.p5r-gpt'),landRing=q('.p5r-land-ring'),dust1=q('.p5r-dust.p1'),dust2=q('.p5r-dust.p2');
+  const soy3d=q('.p5r-soy3d'),soy3dCtx=soy3d.getContext('2d'),soy2d=q('.p5r-soy2d');
+  const sub=q('.p5r-sub'),flash=q('.p5r-flash'),victory=q('.p5r-victory');
+
+  const bgm=new Audio('/static/milk/boss/p5r_orig_bgm.wav');
+  const voice=new Audio('/static/milk/boss/soy_challenger.wav');
+  let fxRaf=0,soyRaf=0;
+  const alive=()=>liveBattle(s)&&root.isConnected;
+  const cleanup=()=>{
+    cancelAnimationFrame(fxRaf);cancelAnimationFrame(soyRaf);
+    try{bgm.pause();bgm.currentTime=0;}catch{}
+    try{voice.pause();voice.currentTime=0;}catch{}
+  };
+  const shake=()=>{root.classList.remove('p5r-shake');void root.offsetWidth;root.classList.add('p5r-shake');};
+  const boom=(big=false)=>{flash.classList.remove('boom','big');void flash.offsetWidth;flash.classList.add(big?'big':'boom');};
+
+  const drawFx=(name,idx)=>{
+    const a=cache[name];
+    if(!a||!a.img.complete||!a.img.naturalWidth)return;
+    const i=Math.max(0,Math.min(a.count-1,Math.round(idx)));
+    fxCtx.drawImage(a.img,(i%a.cols)*a.w,Math.floor(i/a.cols)*a.h,a.w,a.h,0,0,fxCanvas.width,fxCanvas.height);
+  };
+  const playFx=(name,ms,holdLast=true)=>{
+    cancelAnimationFrame(fxRaf);
+    fxCanvas.classList.add('show');
+    const a=cache[name];
+    return new Promise(resolve=>{
+      const t0=performance.now();
+      const step=now=>{
+        if(!alive()){cleanup();resolve(false);return;}
+        const p=Math.min(1,(now-t0)/ms);
+        drawFx(name,p*(a.count-1));
+        if(p<1)fxRaf=requestAnimationFrame(step);
+        else{if(holdLast)drawFx(name,a.count-1);resolve(true);}
+      };
+      fxRaf=requestAnimationFrame(step);
+    });
+  };
+  const drawSoy3d=idx=>{
+    const a=cache.soySheet;
+    soy3dCtx.clearRect(0,0,a.w,a.h);
+    if(!a.img.complete||!a.img.naturalWidth)return;
+    const i=Math.max(0,Math.min(a.count-1,Math.round(idx)));
+    soy3dCtx.drawImage(a.img,i*a.w,0,a.w,a.h,0,0,a.w,a.h);
+  };
+  const anim3d=ms=>new Promise(resolve=>{
+    const t0=performance.now();
+    let landed=false,dusted=false;
+    soy3d.classList.add('show');
+    const tick=now=>{
+      if(!alive()){cleanup();resolve(false);return;}
+      const p=Math.min(1,(now-t0)/ms);
+      if(p<0.17){
+        const u=p/0.17;
+        soy3d.style.transform=`translate(-50%,${-68*(1-u*u)}%) scale(${0.86+0.14*u})`;
+        drawSoy3d(u*7);
+      }else if(p<0.42){
+        if(!landed){landed=true;shake();landRing.classList.add('pop');}
+        soy3d.style.transform='translate(-50%,0%) scale(1)';
+        drawSoy3d(8+((p-0.17)/0.25)*11);
+      }else if(p<0.78){
+        if(!dusted){dusted=true;dust1.classList.add('pop');dust2.classList.add('pop');}
+        soy3d.style.transform='translate(-50%,0%) scale(1)';
+        drawSoy3d(20+((p-0.42)/0.36)*17);
+      }else if(p<0.94){
+        soy3d.style.transform='translate(-50%,0%) scale(1)';
+        drawSoy3d(38+((p-0.78)/0.16)*6);
+      }else{
+        const u=(p-0.94)/0.06;
+        soy3d.style.transform=`translate(${-50+14*u}%,${3*u}%) scale(${1+0.22*u})`;
+        drawSoy3d(46);
+      }
+      if(p<1)soyRaf=requestAnimationFrame(tick);
+      else resolve(true);
+    };
+    soyRaf=requestAnimationFrame(tick);
+  });
+
+  try{
+    bgm.volume=0.85;bgm.play().catch(()=>{});
+    // Act 1: Red-white swirl + 6-pet high leap out of frame
+    leap.classList.add('show');
+    if(!await battlePause(s,840))return cleanup();
+    leap.classList.remove('show');
+
+    // Act 2: Pure red glass crack -> unified shattered-glass 6-pet shards
+    if(!await playFx('crack',340))return cleanup();
+    cutin.classList.add('show');
+    root.querySelectorAll('.p5r-shard').forEach(el=>el.classList.add('in'));
+    if(!await battlePause(s,970))return cleanup();
+    cutin.classList.remove('show');
+
+    // Act 3: Authentic P5R hit barrage + GPT-chan black silhouette
+    barrage.classList.add('show');
+    setTimeout(()=>{if(alive())shake();},450);
+    setTimeout(()=>{if(alive())shake();},1180);
+    setTimeout(()=>{if(alive())shake();},1850);
+    if(!await playFx('barrage',2600))return cleanup();
+    barrage.classList.remove('show');
+
+    // Act 4a: Red/black stage + 3D Soy Milk dive -> crouch land -> dust off -> beat-synced arm start
+    drawFx('stage',0);
+    fxCanvas.classList.add('show');
+    action.classList.add('show');
+    gpt.classList.add('tremble');
+    const rem=(!bgm.paused&&bgm.currentTime>3.5&&bgm.currentTime<6.5)
+      ?Math.max(1500,Math.round((6.85-bgm.currentTime)*1000)):2050;
+    if(!await anim3d(rem))return cleanup();
+
+    // Act 4b: Instant 3D -> 2D snap-cut on the beat + THE SHOW'S OVER star + voice line!
+    boom(false);shake();
+    onImpact();
+    soy3d.classList.remove('show');
+    gpt.classList.remove('tremble');gpt.classList.add('recoil');
+    soy2d.classList.add('active');sub.classList.add('show');
+    bgm.volume=0.24;
+    playFx('finisher',1420,true);
+
+    await new Promise(resolve=>{
+      let done=false;
+      const fin=()=>{if(!done){done=true;resolve();}};
+      voice.onended=fin;voice.onerror=fin;
+      const p=voice.play();
+      if(p&&p.catch)p.catch(()=>setTimeout(fin,3080));
+      setTimeout(fin,3400);
+    });
+    if(!alive())return cleanup();
+
+    // Freeze frame at exact end of voice line
+    soy2d.classList.add('frozen');
+    if(!await battlePause(s,420))return cleanup();
+
+    // Act 5: Flash -> dimmed lower-opacity background -> full-brightness VICTORY!
+    boom(true);
+    if(!await battlePause(s,160))return cleanup();
+    sub.classList.remove('show');
+    wrap.classList.add('dimmed');
+    victory.classList.add('show');
+    playAchievementFanfare();
+    if(!await battlePause(s,2100))return cleanup();
+    cleanup();
+    onComplete();
+  }catch{
+    cleanup();
+  }
+}
+
+function bossAllOut(){
+  const s=bossState;
+  if(!liveBattle(s)||s.phase!=='ready')return;
+  s.phase='charging';
+  s.deck.textContent='奶家全员 · 总攻击！';
+  window.milkTheme.runAllOutAttackCutscene({
+    stageEl:s.stageEl,bossState:s,
+    onImpact(){
+      if(!liveBattle(s)||s.phase!=='charging')return;
+      s.phase='impact';
+      changeHp(s,'enemy',0,'-120');
+      s.stageEl.classList.add('victorious');
+    },
+    onComplete(){
+      if(!liveBattle(s)||s.phase!=='impact')return;
+      s.phase='won';
+      return finishBossBattle();
     }
-    bossState.round+=1;
-    const nextRound=bossState.rounds[bossState.round];
-    const before=bossState.hp;
-    bossState.hp=Math.min(bossState.maxHp,bossState.hp+12);
-    bossState.enemyHp=nextRound.hp;
-    bossState.enemyMaxHp=nextRound.hp;
-    bossState.turn=0;
-    add(`过关喘息，豆奶回复了 ${bossState.hp-before} 点血量。`);
-    add(`下一关：${nextRound.opponent} 登场。`);
-    renderBossModal();
-    return;
-  }
-  const shield=Number(move.shield)||0;
-  const attackIndex=bossState.turn%round.attacks.length;
-  const attack=round.attacks[attackIndex];
-  const attackName=round.attackNames?.[attackIndex]||'反击';
-  const taken=Math.max(0,attack-shield);
-  bossState.hp=Math.max(0,bossState.hp-taken);
-  add(`${round.opponent} 使出「${attackName}」${shield?`（护盾挡下 ${attack-taken} 点）`:''}，豆奶受到 ${taken} 点伤害。`);
-  bossState.turn+=1;
-  if(bossState.hp<=0){
-    bossState.phase='lost';
-    add('豆奶累瘫了……没关系，重新调整策略再来一次！');
-  }
-  renderBossModal();
+  });
 }
 
 async function finishBossBattle(){
-  if(!bossState||bossState.phase!=='won'||bossState.finishing||bossState.completed)return;
-  bossState.finishing=true;
-  renderBossModal();
-  let ok=false;
+  const s=bossState;
+  if(!liveBattle(s)||s.phase!=='won')return;
+  s.phase='saving';
+  s.deck.textContent='正在同步战果…';
   await act(async()=>{
     const result=await api('/growth/boss/complete','POST',{});
-    ok=true;
-    bossState.completed=true;
-    const modal=document.getElementById('modal');
-    if(modal?.open)modal.close();
+    s.phase='done';
+    if(liveBattle(s))closeModal();
     return result;
-  },'三关全胜！隐藏伙伴豆奶已解锁。');
-  if(ok){
-    bossState=null;
-  }else if(bossState){
-    bossState.finishing=false;
-    renderBossModal();
+  },'三关全胜！已解锁豆奶与最强VS最强！');
+  if(liveBattle(s)&&s.phase==='saving'){
+    s.phase='won';
+    s.deck.innerHTML=button('重新同步战果','boss-complete');
   }
-}
-
-function bossMarkup(){
-  const s=bossState;
-  const round=s.rounds[s.round]||s.rounds[s.rounds.length-1];
-  const playerPct=Math.round((s.hp/Math.max(1,s.maxHp))*100);
-  const enemyPct=Math.round((s.enemyHp/Math.max(1,s.enemyMaxHp))*100);
-  const steps=s.rounds.map((r,i)=>{
-    const cleared=Boolean(s.cleared[i])||i<s.round||s.phase==='won';
-    const current=i===s.round&&!cleared;
-    return `<div class="boss-step ${cleared?'cleared':''} ${current?'current':''}">
-      <span class="boss-step-dot">${cleared?icon('check',12):i+1}</span>
-      <strong>${esc(r.opponent)}</strong>
-    </div>`;
-  }).join('');
-  const attackIndex=s.turn%round.attacks.length;
-  const intent=s.phase==='fight'
-    ?`下一招：${round.attackNames?.[attackIndex]||'反击'} · ${round.attacks[attackIndex]} 点伤害`
-    :s.phase==='lost'?'豆奶暂时落败':'已被说服';
-  const log=s.log.slice(-4).map(line=>`<p>${esc(line)}</p>`).join('');
-  let body='';
-  if(s.phase==='fight'){
-    body=`<div class="boss-moves" role="group" aria-label="选择招式">
-      ${round.moves.map((m,i)=>`<button type="button" class="boss-move" data-action="boss-move" data-move="${i}" ${s.finishing?'disabled':''}>
-        <span class="boss-move-head"><strong>${esc(m.name)}</strong><span class="boss-move-chips">${m.damage?`<i>伤害 ${m.damage}</i>`:''}${m.shield?`<i>护盾 ${m.shield}</i>`:''}${m.heal?`<i>回复 ${m.heal}</i>`:''}</span></span>
-        <small>${esc(m.desc)}</small>
-      </button>`).join('')}
-    </div>`;
-  }else if(s.phase==='lost'){
-    body=`<div class="boss-result is-lost" role="status">
-      <strong>这局输啦，不过豆奶不服气！</strong>
-      <p>连输也没关系，重新调整护盾和回复的节奏，再挑战一次就行。</p>
-      <button type="button" class="btn" data-action="boss-retry">再来一次</button>
-    </div>`;
-  }else if(s.phase==='won'){
-    body=`<div class="boss-result is-won" role="status">
-      <strong>${s.finishing?'正在结算挑战奖励…':'三关全胜！'}</strong>
-      <p>${s.finishing?'豆奶正在把胜利带回奶家伙伴名册。':'豆奶守住了奶家，隐藏伙伴即将正式解锁。'}</p>
-      ${s.finishing?'<span class="boss-settle"><i class="spinner"></i>同步中</span>':`<button type="button" class="btn" data-action="boss-complete">完成挑战</button>`}
-    </div>`;
-  }
-  return `<div class="boss-modal">
-    <div class="modal-header boss-head">
-      <div><span class="boss-kicker">隐藏伙伴挑战</span><h2>豆奶的奶家守卫战</h2></div>
-      <button class="close" type="button" data-action="close-modal" aria-label="关闭">×</button>
-    </div>
-    <div class="boss-steps" aria-label="挑战进度">${steps}</div>
-    <div class="boss-arena">
-      <div class="boss-fighter is-player">
-        <div class="boss-fighter-medal" aria-hidden="true">${achievementIcon('soy_milk',42)}</div>
-        <div class="boss-fighter-info"><strong>豆奶</strong><small>你的出战搭档</small></div>
-        <div class="boss-hp" aria-label="豆奶血量"><span>HP ${s.hp} / ${s.maxHp}</span><b>${playerPct}%</b></div>
-        <div class="boss-hp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${s.maxHp}" aria-valuenow="${s.hp}" aria-label="豆奶血量"><span style="width:${playerPct}%"></span></div>
-      </div>
-      <div class="boss-vs" aria-hidden="true">VS</div>
-      <div class="boss-fighter is-enemy">
-        <div class="boss-fighter-medal enemy-medal" aria-hidden="true">${icon('spark',22)}</div>
-        <div class="boss-fighter-info"><strong>${esc(round.opponent)}</strong><small>${esc(intent)}</small></div>
-        <div class="boss-hp" aria-label="对手血量"><span>HP ${s.enemyHp} / ${s.enemyMaxHp}</span><b>${enemyPct}%</b></div>
-        <div class="boss-hp-bar is-enemy" role="progressbar" aria-valuemin="0" aria-valuemax="${s.enemyMaxHp}" aria-valuenow="${s.enemyHp}" aria-label="对手血量"><span style="width:${enemyPct}%"></span></div>
-      </div>
-    </div>
-    <div class="boss-log" role="status" aria-live="polite">${log}</div>
-    ${body}
-  </div>`;
-}
-
-function renderBossModal(){
-  if(!bossState)return;
-  const modal=document.getElementById('modal');
-  if(!modal)return;
-  modal.innerHTML=bossMarkup();
-  if(!modal.open){try{modal.showModal();}catch{}}
 }
 
 function settings(){
@@ -849,7 +1119,7 @@ function practicePanel(){
     affairs:`<div class="field"><label for="trial-text">账单名称</label><input id="trial-text" maxlength="80" required></div>
       <div class="field practice-money"><label for="trial-amount">总金额（元）</label><input id="trial-amount" type="number" min="0.01" max="999999.99" step="0.01" required></div>
       <fieldset class="practice-members"><legend>参与分账成员</legend>${ui.state.members.map(m=>`<label><input type="checkbox" name="participant" value="${esc(m.id)}"> ${esc(m.name)}</label>`).join('')}</fieldset>`,
-    settings:`<fieldset class="frog-avatars"><legend>我的头像</legend>${[['initial','昵称缩写'],['big','大奶蛙'],['little','小奶蛙'],['milk_egg','奶蛋'],['milk_dog','奶狗'],['milk_capy','奶豚'],['milk_mouse','奶鼠'],['soy_milk','豆奶']].map(([id,label])=>`<label><input type="radio" name="trialAvatar" value="${id}">${avatar({...me(),avatar:id})}${label}</label>`).join('')}</fieldset>
+    settings:`<fieldset class="frog-avatars"><legend>我的头像</legend>${avatarChoices(me().avatar).map(([id,label])=>`<label><input type="radio" name="trialAvatar" value="${esc(id)}">${avatar({...me(),avatar:id})}${label}</label>`).join('')}</fieldset>
       <div class="field"><label for="trial-text">我的昵称</label><input id="trial-text" maxlength="20" required></div>`
   };
   return `<div id="practice-panel"><strong>奶蛙陪练 · 仅预览</strong>${forms[key]}
@@ -1045,7 +1315,10 @@ window.milkTheme.checkAchievements=checkAchievements;
 window.milkTheme.playBookOpen=playBookOpenSound;
 window.milkTheme.openBossBattle=openBossBattle;
 window.milkTheme.bossMove=bossMove;
-window.milkTheme.bossRetry=bossRetry;
+window.milkTheme.previewInvasionAlert=previewInvasionAlert;
+window.milkTheme.bossNext=bossNext;
+window.milkTheme.bossAllOut=bossAllOut;
+window.milkTheme.runAllOutAttackCutscene=runAllOutAttackCutscene;
 window.milkTheme.bossComplete=finishBossBattle;
 window.milkTheme.previewAchievement=function(key){
   const items=ui.state?.identity?.achievement_items||[];
