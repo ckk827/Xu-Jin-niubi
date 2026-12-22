@@ -1033,28 +1033,64 @@ def toggle_task(task_id: str, request: Request, x_member_id: str = Header(defaul
     return db.transact(change)
 
 
+class CustomShareInput(BaseModel):
+    member_id: str
+    amount: str = Field(pattern=r"^\d{1,6}(?:\.\d{1,2})?$")
+
+
 class BillInput(BaseModel):
     title: str = Field(min_length=1, max_length=80)
-    amount: str = Field(pattern=r"^\d{1,6}(?:\.\d{1,2})?$")
+    amount: str | None = Field(default=None, pattern=r"^\d{1,6}(?:\.\d{1,2})?$")
     participants: list[str] | None = Field(default=None, min_length=1, max_length=MAX_ROOM_MEMBERS)
+    split_mode: Literal["equal", "manual"] = "equal"
+    custom_shares: list[CustomShareInput] | None = Field(default=None, max_length=MAX_ROOM_MEMBERS)
 
 
 @app.post("/api/bills")
 def create_bill(body: BillInput, x_member_id: str = Header(default="m1")):
-    total = int(Decimal(body.amount) * 100)
-    if total <= 0:
-        raise HTTPException(400, "金额必须大于零")
+    manual = body.split_mode == "manual" or body.custom_shares is not None
+    if manual:
+        raw_shares = body.custom_shares or []
+        seen = set()
+        parsed_shares = []
+        total = 0
+        for entry in raw_shares:
+            if entry.member_id in seen:
+                raise HTTPException(400, "参与成员不能重复")
+            seen.add(entry.member_id)
+            cents = int(Decimal(entry.amount) * 100)
+            if cents > 0:
+                parsed_shares.append({"member_id": entry.member_id, "cents": cents})
+                total += cents
+        if not parsed_shares or total <= 0:
+            raise HTTPException(400, "请至少为一位成员填写大于零的金额")
+        if total > 99999999:
+            raise HTTPException(400, "账单总金额超出上限")
+    else:
+        if not body.amount:
+            raise HTTPException(400, "请输入账单总金额")
+        total = int(Decimal(body.amount) * 100)
+        if total <= 0:
+            raise HTTPException(400, "金额必须大于零")
+
     def change(state):
         member(state, x_member_id)
-        chosen = body.participants or [m["id"] for m in state["members"]]
         if not body.title.strip():
             raise HTTPException(400, "账单名称不能为空")
-        if len(set(chosen)) != len(chosen):
-            raise HTTPException(400, "参与成员不能重复")
-        for identity in chosen:
-            member(state, identity)
-        item = {"id": uid("b"), "created_by": x_member_id, "title": body.title.strip(), "total_cents": total,
-                "shares": business.split_shares(total, chosen), "settled": []}
+        if manual:
+            for share in parsed_shares:
+                member(state, share["member_id"])
+            shares = parsed_shares
+        else:
+            chosen = body.participants or [m["id"] for m in state["members"]]
+            if len(set(chosen)) != len(chosen):
+                raise HTTPException(400, "参与成员不能重复")
+            for identity in chosen:
+                member(state, identity)
+            shares = business.split_shares(total, chosen)
+        item = {"id": uid("b"), "created_by": x_member_id, "title": body.title.strip(),
+                "total_cents": total, "shares": shares, "settled": [],
+                "split_mode": "manual" if manual else "equal"}
         state["bills"].append(item)
         return item
     return db.mutate(change)
@@ -1222,7 +1258,7 @@ def index(theme: str = ''):
     # stale index.html would hide static asset updates (scripts, styles).
     if theme == "milk" or os.environ.get("SOULBAND_MILK_UI") == "1":
         html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=life9"><script defer src="/static/milk/theme.js?v=life9"></script>'
+        theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=life10"><script defer src="/static/milk/theme.js?v=life10"></script>'
         return Response(html.replace("</head>", theme + "</head>"), media_type="text/html",
                         headers={"Cache-Control": "no-cache"})
     return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-cache"})

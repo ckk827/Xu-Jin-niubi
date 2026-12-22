@@ -631,3 +631,67 @@ body:has(#practice-shade){overflow-anchor:none}
   70%{box-shadow:0 8px 22px rgba(184,20,20,.48),0 0 0 16px rgba(255,82,56,0)}
   100%{box-shadow:0 8px 22px rgba(184,20,20,.48),0 0 0 0 rgba(255,82,56,0)}
 }
+.bill-mode-switch{
+  display:inline-grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin-bottom:14px;
+  background:#f1f2e4;border:1px solid #e2e3cf;border-radius:14px
+}
+.bill-mode-switch button{
+  border:0;border-radius:10px;padding:7px 14px;background:transparent;
+  color:#4c665a;font-size:13.5px;font-weight:600;cursor:pointer;transition:.16s ease
+}
+.bill-mode-switch button.active{
+  background:#21594c;color:#fff;box-shadow:0 3px 10px rgba(33,89,76,.22)
+}
+.bill-member-checks label{display:inline-flex;align-items:center;gap:6px}
+.bill-member-checks .avatar,.bill-share-person .avatar{width:28px;height:28px;font-size:12px;flex:none}
+.bill-manual-list{
+  display:flex;flex-direction:column;gap:8px;padding:10px 12px;
+  background:#fcfbf3;border:1px solid #e7e5d2;border-radius:14px
+}
+.bill-manual-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:6px 2px;border-bottom:1px dashed #ebe9d8
+}
+.bill-manual-row:last-child{border-bottom:0}
+.bill-manual-input{
+  display:inline-flex;align-items:center;gap:4px;padding:4px 10px;
+  background:#fff;border:1px solid #d5dbc9;border-radius:10px
+}
+.bill-manual-input span{color:#5e7468;font-weight:700;font-size:13px}
+.bill-manual-input input{
+  width:88px;border:0;padding:3px 0;background:transparent;text-align:right;
+  font-variant-numeric:tabular-nums;font-weight:600;color:#1d4538;outline:none
+}
+.bill-manual-total{
+  display:flex;align-items:center;justify-content:space-between;
+  margin-top:8px;padding:8px 12px;border-radius:12px;background:#fff7d6;
+  color:#204c3e;font-size:13.5px
+}
+.bill-manual-total b{font-size:16px;font-variant-numeric:tabular-nums;color:#164638}
+.bill-manual-total small{color:#627368}
+.bill-title-wrap{display:flex;align-items:center;gap:8px;min-width:0}
+.bill-mode-tag{
+  flex:none;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;
+  background:#eef3ec;color:#3d6556
+}
+.bill-mode-tag.is-manual{background:#fff0c7;color:#8c5812}
+.bill-status{display:block;margin:4px 0 10px;color:#627368}
+.bill-shares-list{
+  display:flex;flex-direction:column;gap:0;margin:0 0 12px;padding:4px 12px;
+  background:#fcfbf3;border:1px solid #ecead8;border-radius:14px
+}
+.bill-share-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:9px 0;border-bottom:1px solid #eeecdc
+}
+.bill-share-row:last-child{border-bottom:0}
+.bill-share-person{display:flex;align-items:center;gap:8px;min-width:0}
+.bill-share-name{font-size:14px;font-weight:600;color:#243d36;display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
+.bill-share-state{
+  font-size:11px;padding:2px 7px;border-radius:999px;font-weight:600;white-space:nowrap
+}
+.bill-share-state.done{background:#dff2e5;color:#1f6448}
+.bill-share-state.pending{background:#fff1cf;color:#8a5a14}
+.bill-share-amount{font-size:14.5px;font-variant-numeric:tabular-nums;color:#1b483a;white-space:nowrap}
+.bill-share-row.is-paid .bill-share-amount{color:#6f8479}
+.bill-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

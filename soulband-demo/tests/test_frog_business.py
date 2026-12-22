@@ -319,6 +319,31 @@ class FrogBusiness(unittest.TestCase):
         self.assertEqual(db.read()["swaps"][-1]["status"],"pending")
         self.assertEqual(db.read()["tasks"][0]["owner"],"m1")
 
+    def test_manual_bill_split(self):
+        res = self.host.post("/api/bills", json={
+            "title": "聚餐AA不等额",
+            "split_mode": "manual",
+            "custom_shares": [
+                {"member_id": "m1", "amount": "52.50"},
+                {"member_id": "m2", "amount": "30"},
+                {"member_id": "m3", "amount": "0"},
+            ],
+        })
+        self.assertEqual(res.status_code, 200, res.text)
+        bill = res.json()
+        self.assertEqual(bill["split_mode"], "manual")
+        self.assertEqual(bill["total_cents"], 8250)
+        self.assertEqual(bill["shares"], [
+            {"member_id": "m1", "cents": 5250},
+            {"member_id": "m2", "cents": 3000},
+        ])
+        for bad in (
+            {"title": "全零", "split_mode": "manual", "custom_shares": [{"member_id": "m1", "amount": "0"}]},
+            {"title": "重复", "split_mode": "manual", "custom_shares": [{"member_id": "m1", "amount": "10"}, {"member_id": "m1", "amount": "5"}]},
+            {"title": "未知成员", "split_mode": "manual", "custom_shares": [{"member_id": "m99", "amount": "10"}]},
+        ):
+            self.assertEqual(self.host.post("/api/bills", json=bad).status_code, 400)
+
     def test_stale(self):
         _, form = self.query("complete","扫地完成")
         db.mutate(lambda s:s["tasks"][0].update(title="打扫厨房"))
