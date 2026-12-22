@@ -968,6 +968,7 @@ function devCheatPanel(characters){
       ${control('alert','弹出「神秘AI入侵」')}
       ${control('battle','直接进隐藏Boss战')}
       ${control('clear_alerts','重置成就/入侵弹窗记录')}
+      ${control('restart_first_run','从头开始（初次打开体验）')}
     </div></section>`;
 }
 
@@ -991,6 +992,19 @@ document.addEventListener('click',event=>{
         localStorage.removeItem(name);
     }
     return toast('已重置成就和入侵弹窗记录');
+  }
+  if(action==='restart_first_run'){
+    if(!window.confirm('确认从头开始体验初次打开软件？将重置本机账户、寝室配置、奶蛙见面礼与全部成长进度（保留已配置的大模型连接）。'))return;
+    return act(async()=>{
+      const res=await api('/growth/dev/cheat','POST',{action:'restart_first_run',key:null});
+      for(const name of Object.keys(localStorage)){
+        if(name.startsWith('milk-gift:')||name.startsWith('soulband-seen-achievements:')||name.startsWith('soulband-invasion-alert:'))
+          localStorage.removeItem(name);
+      }
+      seenInvasions.clear();
+      setTimeout(()=>window.location.reload(),120);
+      return res;
+    },'已重置为初次打开状态，即将重新进入引导…');
   }
   if(action==='reset_all'&&!window.confirm('确认重置全部成长进度？将清除伙伴、经验、新手任务进度、奖励记录和已装备称号，操作无法撤销。'))return;
   return act(()=>api('/growth/dev/cheat','POST',{action,key:key||null}),
@@ -1140,6 +1154,17 @@ function starter(){
   }
   if(ui.gift)return giftScene(book);
   if(ui.tour)return practiceNote();
+  if(!ui.bookOpen&&invasionAvailable(growth)){
+    return `<button class="guide-launch invasion-dock-alert" data-action="boss-open" aria-label="紧急警报：神秘AI入侵，点击前往支援" title="${invasionMessage}">
+      <span class="invasion-dock-badge" aria-hidden="true">
+        <svg viewBox="0 0 64 64" fill="none">
+          <path d="M32 7L59 54H5L32 7Z" fill="#ffd84d" stroke="#8b1111" stroke-width="4.5" stroke-linejoin="round"/>
+          <path d="M32 23V38" stroke="#8b1111" stroke-width="5.5" stroke-linecap="round"/>
+          <circle cx="32" cy="46.5" r="3.4" fill="#8b1111"/>
+        </svg>
+        <b>紧急支援</b>
+      </span></button>`;
+  }
   if(!ui.bookOpen)return `<button class="guide-launch ${pending?'new':''}" data-action="starter-open" aria-label="${esc(pet.title)}">${book}</button>`;
   return `<div class="manual-layer" role="dialog" aria-modal="true" aria-labelledby="manual-title">
     <div class="manual-spread">

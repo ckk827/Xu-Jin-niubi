@@ -459,8 +459,6 @@ function practiceNext(){
 
 function heading(title,sub,action=''){
   if(window.milkTheme){
-    if(ui.page==='agreement')action+=button('调整与协商','to-workflows','secondary small');
-    if(ui.page==='workflows')action+=button('返回公约','to-agreement','secondary small');
     if(ui.page==='connection'&&title!=='设置')action+=button('返回设置','to-settings','secondary small');
     if(ui.page==='private'&&window.qt&&window.QWebChannel&&window.soulbandCompanion&&ui.state.identity?.local_demo)action+=button('回奶蛙小屋','visit-room','secondary small');
     title=({agreement:'寝室公约',affairs:'共同生活',private:'整理表达与室友留言'}[ui.page]||title);
@@ -679,7 +677,7 @@ document.addEventListener('click',async event=>{
     if(!key)return;
     return act(()=>api('/growth/character/unlock','POST',{key}),result=>result?.message||'已解锁新的奶家伙伴。');
   }
-  if(action==='invasion-later')return closeModal();
+  if(action==='invasion-later'){closeModal();render();return;}
   if(action==='boss-next')return window.milkTheme?.bossNext();
   if(action==='boss-allout')return window.milkTheme?.bossAllOut();
   if(action==='boss-open'||action==='invasion-go')return window.milkTheme?.openBossBattle?.();

@@ -106,7 +106,7 @@ def achievement_view(state, growth, key):
 
 
 class DevCheatRequest(BaseModel):
-    action: Literal["unlock", "max", "add_xp", "lock", "unlock_all_visible_max", "unlock_all_max", "reset_all"]
+    action: Literal["unlock", "max", "add_xp", "lock", "unlock_all_visible_max", "unlock_all_max", "reset_all", "restart_first_run"]
     key: str | None = None
     amount: int = 20
 
@@ -119,10 +119,33 @@ def dev_cheat(body: DevCheatRequest, request: Request):
         raise HTTPException(403, "仅限本机账户")
 
     def save(state, conn):
+        action, key = body.action, body.key
+        if action == "restart_first_run":
+            from uuid import uuid4
+            fresh = db.seed(sample_room=False)
+            for keep in ("mode", "model", "model_configured", "ollama_url", "api_url",
+                         "api_key", "api_model", "provider", "local_sensor", "room_name"):
+                if keep in state:
+                    fresh[keep] = state[keep]
+            fresh["room_id"] = uuid4().hex
+            fresh["guided_start"] = True
+            fresh["profile_ready"] = False
+            fresh["room_setup_pending"] = True
+            fresh["starter_steps"] = []
+            state.clear()
+            state.update(fresh)
+            for table in ("frog_desktop", "frog_rewards", "frog_events", "frog_titles",
+                          "frog_memories", "local_credentials"):
+                if has_table(conn, table):
+                    conn.execute(f"DELETE FROM {table}")
+            ensure_characters(conn)
+            conn.execute("DELETE FROM frog_characters")
+            conn.execute("INSERT INTO frog_characters(key,xp,active) VALUES('milk_frog',0,1)")
+            growth = progress([], conn, state=state)
+            return {"ok": True, "growth": growth, **achievement_view(state, growth, None)}
         if not state.get("profile_ready"):
             state["profile_ready"] = True
         state.setdefault("starter_steps", [])
-        action, key = body.action, body.key
         if action in ("unlock", "max", "add_xp", "lock") and key not in CHARACTERS:
             raise HTTPException(400, "请选择有效角色")
         if action == "add_xp" and not 1 <= body.amount <= 500:
