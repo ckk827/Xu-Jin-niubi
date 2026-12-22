@@ -21,10 +21,14 @@ MONDAY = datetime(2026, 12, 21)
 @contextmanager
 def isolated_account():
     import storage as db
+    from tempfile import TemporaryDirectory
     uri = f"file:{uuid4().hex}?mode=memory&cache=shared"
-    with closing(sqlite3.connect(uri, uri=True)), patch.object(db, "sqlite3") as driver:
-        driver.connect.side_effect = lambda path, **kw: sqlite3.connect(uri, uri=True, **kw)
-        yield
+    with TemporaryDirectory() as tmp:
+        fake_db = Path(tmp) / "isolated.sqlite3"
+        fake_db.touch()
+        with closing(sqlite3.connect(uri, uri=True)), patch.object(db, "DB_PATH", fake_db), patch.object(db, "sqlite3") as driver:
+            driver.connect.side_effect = lambda path, **kw: sqlite3.connect(uri, uri=True, **kw)
+            yield
 
 
 class DevCheatTest(unittest.TestCase):

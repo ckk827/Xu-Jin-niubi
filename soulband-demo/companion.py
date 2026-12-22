@@ -159,6 +159,8 @@ class Companion(QObject):
         self.chat.reset()
         self.chat.setParent(self.window, Qt.Window | Qt.WindowCloseButtonHint | Qt.WindowStaysOnTopHint)
         self.chat.resize(990,608)
+        if self.mode and getattr(self.mode, "host_view", None):
+            self.mode.host_view.update()
 
     def leave_room(self, page="overview"):
         if self.chat and not self.chat.isWindow():
@@ -673,8 +675,11 @@ class Companion(QObject):
             self.position_bubble()
         if obj is self.window and not self.stopping and (
                 event.type() == QEvent.Show or
+                event.type() == QEvent.WindowActivate or
                 event.type() == QEvent.WindowStateChange and not self.window.isMinimized()):
             self.pet.resume_audio()
+            if self.mode and getattr(self.mode, "host_view", None):
+                self.mode.host_view.update()
         if obj is self.window and event.type() == QEvent.Close and not self.stopping:
             self.leave_room()
             if self.pet.isVisible() or self.tray.isSystemTrayAvailable():

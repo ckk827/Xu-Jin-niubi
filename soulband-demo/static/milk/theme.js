@@ -1065,34 +1065,32 @@ function settings(){
       ${characterPanel(s.identity)}
       ${achievementPanel(s.identity)}</section>${notificationPanel()}`,
     sensors:()=>`<section class="panel"><div class="panel-title">参与状态判断的设备</div>
-      <p class="panel-sub">只使用勾选设备的状态。没有数据时显示未知。</p>${participationForm()}</section>`+
-      sensingPanel()+`<section class="panel milk-people"><div class="panel-title">成员设备 ${hostSensingButton()}</div>${s.members.map(memberCard).join('')}</section>`,
+      ${participationForm()}</section>`+
+      sensingPanel()+(s.identity?.edition==='developer'?`<section class="panel milk-people"><div class="panel-title">成员设备 ${hostSensingButton()}</div>${s.members.map(memberCard).join('')}</section>`:''),
     connection:()=>connectionPage(true,memberSettings(s)),
     models:()=>'<div class="settings-caption">模型与存储</div>'+modelPanel(),
     advanced:()=>`<div class="settings-grid">
-      <section class="panel"><div class="panel-title">寝室时间</div>
+      ${s.identity?.edition==='developer'||s.clock.mode!=='real'?`<section class="panel"><div class="panel-title">寝室时间</div>
         ${s.clock.mode==='real'?'<p>使用北京时间，值日和提醒会按实际时间运行。</p>':
         `<p>正在使用模拟时间，值日和提醒可能与实际时间不符。</p>${host?button('恢复北京时间','use-clock'):'请联系房主切换。'}`}
         ${s.identity.edition==='developer'?`<details id="clock-tools"><summary>模拟日期与时间</summary>${clockPanel()}</details>`:''}
-      </section>
+      </section>`:''}
       ${s.identity.edition==='developer'?`<section class="panel"><div class="panel-title">本机身份</div>
         <label for="identity-select">当前成员</label>
         ${memberPicker()}
         <p class="fineprint">本机可切换成员并以该身份操作。切换后会关闭当前聊天，并暂停原成员的电脑采集。</p>
         <details id="seat-tools"><summary>同机演示</summary><div class="seat-links">${s.members.map(m=>`<a class="btn small secondary" href="/?seat=${encodeURIComponent(m.id)}" target="_blank" rel="noopener">${esc(m.name)}</a>`).join('')}</div>
         ${s.simulate_devices?button('电脑切回模拟','simulate-pc','secondary small'):''}</details></section>`:''}
-      <section class="panel settings-remind-panel"><div class="panel-title">提醒与判断</div>
+      ${s.identity?.edition==='developer'?`<section class="panel settings-remind-panel"><div class="panel-title">提醒与判断</div>
         ${button('按公约检查提醒','analyze','secondary','bell')}
-        <p class="fineprint">符合已生效公约的提醒条件时，相关成员可能收到通知。</p>
         ${s.analysis?`<p>${esc(s.analysis.source)} · ${esc(s.analysis.elapsed)} 秒</p><p>${esc(s.analysis.summary)}</p><p>${esc(s.analysis.blocked.join('；'))}</p>`:''}
-      </section>
+      </section>`:''}
       ${host&&s.identity?.member_id==='m1'?`<section class="panel"><div class="panel-title">数据备份与恢复</div>
         <div class="inline-actions">
           <button type="button" class="btn small secondary" data-action="export-backup">导出寝室备份</button>
           <button type="button" class="btn small secondary" data-action="import-backup">从备份恢复</button>
         </div>
         <input id="backup-import-file" type="file" accept=".sqlite3,.db" hidden>
-        <p class="fineprint">包含寝室公约、公共账本、值日任务、宠物成长与成就记录；恢复前会自动保留一份当前快照。</p>
       </section>`:''}
       ${s.identity?.edition==='developer'&&host&&s.identity.member_id==='m1'
         ?devCheatPanel(s.identity.growth?.characters||[]):''}</div>`
@@ -1120,6 +1118,14 @@ document.addEventListener('click',event=>{
     event.preventDefault();
     const input=document.getElementById('backup-import-file');
     if(input){input.value='';input.click();}
+    return;
+  }
+  const replay=event.target.closest('[data-action="replay-hidden-boss"]');
+  if(replay){
+    event.preventDefault();
+    ui.bookOpen=false;
+    updateGuide();
+    openBossBattle();
     return;
   }
 });
@@ -1259,6 +1265,10 @@ function starter(){
         <h2 id="manual-title">${esc(pet.title)}</h2>
         <img src="${esc(pet.art)}" alt="${esc(pet.alt)}">
         ${growthSummary(growth)}
+        ${growth?.boss_challenge?.cleared?`<button type="button" class="manual-boss-replay" data-action="replay-hidden-boss">
+          <span class="manual-boss-icon" aria-hidden="true">⚔</span>
+          <span class="manual-boss-text"><b>隐藏关 · 奶家守卫战</b><small>再次挑战</small></span>
+        </button>`:''}
       </section>
       <section class="manual-sheet manual-list">
         ${manualChecklist(tasks,steps,growth,finished,pet)}
