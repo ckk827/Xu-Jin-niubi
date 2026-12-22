@@ -14,6 +14,31 @@ function localAccountControls(){
     ${localPasswordFields()}<button class="btn">保存密码</button></form></details>
     ${identity.password_set?'<button class="text-button" type="button" id="local-logout">退出本机登录</button>':''}</div>`;
 }
+function renderLocalAuth(mode='login'){
+  const isReg=mode==='register';
+  patchApplication(`<main class="content"><section class="card panel login-card">
+    <h1>${isReg?'注册宿伴账号':'欢迎回来'}</h1>
+    <div class="login-mode-switch" role="tablist" aria-label="登录或注册">
+      <button type="button" role="tab" aria-selected="${!isReg}" class="${isReg?'':'active'}" data-auth-mode="login">登录</button>
+      <button type="button" role="tab" aria-selected="${isReg}" class="${isReg?'active':''}" data-auth-mode="register">注册</button>
+    </div>
+    ${isReg?`<form id="local-register-form">
+      <div class="field"><label for="reg-account">账号（昵称）</label>
+        <input id="reg-account" autocomplete="username" required maxlength="20" placeholder="1 至 20 个字符"></div>
+      <div class="field"><label for="reg-password">设置密码</label>
+        <input id="reg-password" type="password" autocomplete="new-password" required minlength="8" maxlength="128" placeholder="8 至 128 个字符"></div>
+      <div class="field"><label for="reg-password-repeat">确认密码</label>
+        <input id="reg-password-repeat" type="password" autocomplete="new-password" required minlength="8" maxlength="128" placeholder="再次输入密码"></div>
+      <button class="btn">注册并登录</button></form>`:
+      `<form id="login-form">
+      <div class="field"><label for="login-account">账号</label>
+        <input id="login-account" autocomplete="username" required maxlength="20" placeholder="请输入本机账号/昵称"></div>
+      <div class="field"><label for="login-password">密码</label>
+        <input id="login-password" type="password" autocomplete="current-password" required maxlength="128" placeholder="请输入密码"></div>
+      <button class="btn">登录宿伴</button></form>`}
+    <p id="login-error" role="alert"></p></section></main>`);
+  document.getElementById(isReg?'reg-account':'login-account')?.focus();
+}
 function showLocalLogin(){
   if(ui.localLocked)return;
   ui.localLocked=true;
@@ -23,15 +48,14 @@ function showLocalLogin(){
   guideGeneration++;
   document.getElementById('modal')?.close();
   document.getElementById('toast').textContent='';
-  patchApplication(`<main class="content"><section class="card panel login-card">
-    <img width="76" src="/static/milk/frog.png" alt="奶蛙">
-    <h1>欢迎回来</h1><form id="login-form"><div class="field">
-    <label for="login-password">本机账户密码</label>
-    <input id="login-password" type="password" autocomplete="current-password" required maxlength="128"></div>
-    <button class="btn">登录宿伴</button></form><p id="login-error" role="alert"></p></section></main>`);
-  document.getElementById('login-password').focus();
+  renderLocalAuth('login');
 }
 document.addEventListener('click',async event=>{
+  const tab=event.target.closest?.('.login-mode-switch [data-auth-mode]');
+  if(tab&&ui.localLocked){
+    renderLocalAuth(tab.dataset.authMode);
+    return;
+  }
   if(event.target.id!=='local-logout')return;
   try{await api('/local-account/logout','POST',{});location.reload();}
   catch(error){toast(error.message);}
@@ -61,12 +85,37 @@ document.addEventListener('submit',async event=>{
     event.preventDefault();
     const submit=f.querySelector('button');
     submit.disabled=true;
-    try{await api('/local-account/login','POST',{password:val('login-password')});location.reload();}
+    try{await api('/local-account/login','POST',{account:val('login-account').trim(),password:val('login-password')});location.reload();}
     catch(error){
       document.getElementById('login-error').textContent=error.message;
       submit.disabled=false;
-      f.reset();
+      document.getElementById('login-password').value='';
       document.getElementById('login-password').focus();
+    }
+    return;
+  }
+  if(f.id==='local-register-form'&&ui.localLocked){
+    event.preventDefault();
+    const errEl=document.getElementById('login-error');
+    const account=val('reg-account').trim(), password=val('reg-password'), repeat=val('reg-password-repeat');
+    if(!account){errEl.textContent='请输入账号名称';return;}
+    if(password!==repeat){errEl.textContent='两次输入的密码不一致';document.getElementById('reg-password-repeat').focus();return;}
+    const submit=f.querySelector('button');
+    submit.disabled=true;
+    errEl.textContent='';
+    try{
+      await api('/local-account/register','POST',{account,password,overwrite:false});
+      location.reload();
+    }catch(error){
+      if(error.message&&error.message.includes('已有注册账号')){
+        if(confirm('本机已有注册账号，确认使用新账号和密码覆盖本机登录凭据？')){
+          try{await api('/local-account/register','POST',{account,password,overwrite:true});location.reload();return;}
+          catch(err2){errEl.textContent=err2.message;}
+        }
+      }else{
+        errEl.textContent=error.message;
+      }
+      submit.disabled=false;
     }
     return;
   }

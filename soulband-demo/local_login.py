@@ -20,6 +20,13 @@ _LIFETIME = 24 * 3600
 class Credentials(BaseModel):
     password: SecretStr
     current_password: SecretStr | None = None
+    account: str | None = None
+
+
+class RegisterCredentials(BaseModel):
+    account: str
+    password: SecretStr
+    overwrite: bool = False
 
 
 def cookie_name(request):
@@ -104,12 +111,39 @@ def require_owner(request):
 def login(body: Credentials, request: Request, response: Response):
     require_owner(request)
     with _lock:
-        with db.connection() as conn:
+        with db.read_snapshot() as (state, conn):
             record = credential(conn)
+            owner = next((m for m in state.get("members", []) if m.get("id") == "m1"), None)
         if not record:
             raise HTTPException(409, "尚未设置密码")
+        if body.account is not None:
+            entered = body.account.strip()
+            expected = (owner.get("name") or "").strip() if owner else ""
+            if not entered or (expected and entered != expected):
+                raise HTTPException(400, "账号或密码不正确")
         _verify(body.password, record)
         return issue(request, response, record[0])
+
+
+@router.post("/register")
+def register(body: RegisterCredentials, request: Request, response: Response):
+    require_owner(request)
+    name = body.account.strip()
+    if not 1 <= len(name) <= 20:
+        raise HTTPException(400, "账号名称需要 1 到 20 个字符")
+    new = password_record(body.password)
+    with _lock:
+        def save(state, conn):
+            if credential(conn) is not None and not body.overwrite:
+                raise HTTPException(409, "本机已有注册账号，请直接登录或确认覆盖注册")
+            owner = next((m for m in state.get("members", []) if m.get("id") == "m1"), None)
+            if owner is not None:
+                owner["name"] = name
+            state["profile_ready"] = True
+            state.setdefault("starter_steps", [])
+            store(conn, new)
+        db.transact(save)
+        return issue(request, response, new[0])
 
 
 @router.post("/password")

@@ -63,7 +63,7 @@ async def protect(request, call_next):
         return JSONResponse({"detail":"请使用宿主本机身份管理设备"},status_code=403)
     request.state.seat = False
     if request.state.local_demo:
-        if path.rstrip("/") != "/api/local-account/login" and not await run_in_threadpool(local_login.authorize, request):
+        if path.rstrip("/") not in ("/api/local-account/login", "/api/local-account/register") and not await run_in_threadpool(local_login.authorize, request):
             return JSONResponse({"detail":"请登录本机账户","local_login":True}, status_code=401,
                                 headers={"Cache-Control":"no-store"})
         if user_edition:

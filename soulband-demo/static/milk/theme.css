@@ -151,9 +151,18 @@ progress::-webkit-progress-value{background:#65ac8a}
 .select-menu-item:hover,.select-menu-item.is-highlighted{background:#f7f1da}
 .select-menu-item.is-checked{color:var(--brand);background:var(--brand-soft)}
 .select-menu-item:focus-visible{outline-color:var(--focus)}
-.login-card:before,.boot:before{display:block;content:"";width:72px;height:72px;background:url(icons/connect.png) center/contain no-repeat;margin:0 auto 12px}
+.login-card:before,.boot:before{display:block;content:"";width:68px;height:68px;background:url(icons/connect.png) center/contain no-repeat;margin:0 auto 6px}
 .boot:before{background-image:url(brand.svg)}
-.login-card h1{text-align:center}
+.login-card h1{text-align:center;margin:0 0 14px}
+.login-mode-switch{
+  display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:0 0 18px;
+  background:#f1f2e4;border:1px solid #e2e3cf;border-radius:14px
+}
+.login-mode-switch button{
+  border:0;border-radius:10px;padding:8px 12px;background:transparent;
+  color:#4c665a;font-size:14px;font-weight:600;cursor:pointer
+}
+.login-mode-switch button.active{background:#21594c;color:#fff;box-shadow:0 3px 10px rgba(33,89,76,.22)}
 .login-card .btn{width:100%}
 .milk-review{margin:22px 0}
 .review-heading,.review-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
