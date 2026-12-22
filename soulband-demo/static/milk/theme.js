@@ -479,6 +479,7 @@ function openGatherNotice(){
 }
 
 function stopBossBgm(s){
+  s?.cleanupCutscene?.();
   if(!s?.bgm)return;
   try{s.bgm.pause();s.bgm.currentTime=0;}catch{}
   s.bgm=null;
@@ -511,7 +512,9 @@ function openBossBattle(){
     stopBossBgm(state);
     if(state.showGatherNotice){
       state.showGatherNotice=false;
-      setTimeout(()=>openGatherNotice(),90);
+      setTimeout(()=>{
+        if(!document.querySelector('dialog[open]'))openGatherNotice();
+      },90);
     }
   },{once:true});
   enterRound(bossState,0);
@@ -669,6 +672,19 @@ function loadP5rAssets(){
 
 // 5-Act P5R All-Out Attack finale synced to original P5R BGM/SFX & Soy Milk voice line.
 async function runAllOutAttackCutscene({stageEl,bossState:s,onImpact,onComplete}){
+  try{
+    await playAllOutAttack({stageEl,bossState:s,onImpact,onComplete});
+  }catch{
+    s.cleanupCutscene?.();
+    if(liveBattle(s)&&['charging','impact'].includes(s.phase)){
+      s.phase='ready';
+      stageEl.classList.remove('victorious');
+      s.deck.innerHTML=button('重试总攻击','boss-allout','boss-allout');
+    }
+  }
+}
+
+async function playAllOutAttack({stageEl,bossState:s,onImpact,onComplete}){
   const cache=loadP5rAssets();
   const root=document.createElement('div');
   root.className='p5r-cutscene';
@@ -734,7 +750,7 @@ async function runAllOutAttackCutscene({stageEl,bossState:s,onImpact,onComplete}
         </div>
       </div>
     </div>`;
-  stageEl.appendChild(root);
+
 
   const q=sel=>root.querySelector(sel);
   const wrap=q('.p5r-scene-wrap'),fxCanvas=q('.p5r-fx-canvas'),fxCtx=fxCanvas.getContext('2d');
@@ -745,13 +761,21 @@ async function runAllOutAttackCutscene({stageEl,bossState:s,onImpact,onComplete}
 
   const bgm=new Audio('/static/milk/boss/p5r_orig_bgm.wav');
   const voice=new Audio('/static/milk/boss/soy_challenger.wav');
-  let fxRaf=0,soyRaf=0;
+  let fxRaf=0,soyRaf=0,finishFrame=null,finishVoice=null;
   const alive=()=>liveBattle(s)&&root.isConnected;
   const cleanup=()=>{
+    if(s.cleanupCutscene!==cleanup)return;
+    s.cleanupCutscene=null;
+    root.remove();
     cancelAnimationFrame(fxRaf);cancelAnimationFrame(soyRaf);
+    finishFrame?.(false);
+    finishVoice?.();
+    voice.onended=voice.onerror=null;
     try{bgm.pause();bgm.currentTime=0;}catch{}
     try{voice.pause();voice.currentTime=0;}catch{}
   };
+  s.cleanupCutscene=cleanup;
+  stageEl.appendChild(root);
   const shake=()=>{root.classList.remove('p5r-shake');void root.offsetWidth;root.classList.add('p5r-shake');};
   const boom=(big=false)=>{flash.classList.remove('boom','big');void flash.offsetWidth;flash.classList.add(big?'big':'boom');};
 
@@ -765,9 +789,13 @@ async function runAllOutAttackCutscene({stageEl,bossState:s,onImpact,onComplete}
     cancelAnimationFrame(fxRaf);
     fxCanvas.classList.add('show');
     const a=cache[name];
-    return new Promise(resolve=>{
+    return new Promise((resolve,reject)=>{
+      finishFrame=resolve;
       const t0=performance.now();
       const step=now=>{
+        try{advance(now);}catch(error){reject(error);}
+      };
+      const advance=now=>{
         if(!alive()){cleanup();resolve(false);return;}
         const p=Math.min(1,(now-t0)/ms);
         drawFx(name,p*(a.count-1));
@@ -784,11 +812,15 @@ async function runAllOutAttackCutscene({stageEl,bossState:s,onImpact,onComplete}
     const i=Math.max(0,Math.min(a.count-1,Math.round(idx)));
     soy3dCtx.drawImage(a.img,i*a.w,0,a.w,a.h,0,0,a.w,a.h);
   };
-  const anim3d=ms=>new Promise(resolve=>{
+  const anim3d=ms=>new Promise((resolve,reject)=>{
+    finishFrame=resolve;
     const t0=performance.now();
     let landed=false,dusted=false;
     soy3d.classList.add('show');
     const tick=now=>{
+      try{advance(now);}catch(error){reject(error);}
+    };
+    const advance=now=>{
       if(!alive()){cleanup();resolve(false);return;}
       const p=Math.min(1,(now-t0)/ms);
       if(p<0.17){
@@ -855,16 +887,17 @@ async function runAllOutAttackCutscene({stageEl,bossState:s,onImpact,onComplete}
     gpt.classList.remove('tremble');gpt.classList.add('recoil');
     soy2d.classList.add('active');sub.classList.add('show');
     bgm.volume=0.24;
-    playFx('finisher',1420,true);
+    const finisher=playFx('finisher',1420,true);
 
-    await new Promise(resolve=>{
+    await Promise.all([finisher,new Promise(resolve=>{
       let done=false;
       const fin=()=>{if(!done){done=true;resolve();}};
+      finishVoice=fin;
       voice.onended=fin;voice.onerror=fin;
       const p=voice.play();
       if(p&&p.catch)p.catch(()=>setTimeout(fin,3080));
       setTimeout(fin,3400);
-    });
+    })]);
     if(!alive())return cleanup();
 
     // Freeze frame at exact end of voice line
@@ -881,7 +914,7 @@ async function runAllOutAttackCutscene({stageEl,bossState:s,onImpact,onComplete}
     if(!await battlePause(s,2100))return cleanup();
     cleanup();
     onComplete();
-  }catch{
+  }finally{
     cleanup();
   }
 }
@@ -994,7 +1027,7 @@ document.addEventListener('click',event=>{
     return toast('已重置成就和入侵弹窗记录');
   }
   if(action==='restart_first_run'){
-    if(!window.confirm('确认从头开始体验初次打开软件？将重置本机账户、寝室配置、奶蛙见面礼与全部成长进度（保留已配置的大模型连接）。'))return;
+    if(!window.confirm('确认重新开始？系统会先自动备份，再重置本机账号和密码、寝室配置、账单、任务、公约、奶蛙见面礼与全部成长记录。保留大模型连接和时钟设置。'))return;
     return act(async()=>{
       const res=await api('/growth/dev/cheat','POST',{action:'restart_first_run',key:null});
       for(const name of Object.keys(localStorage)){

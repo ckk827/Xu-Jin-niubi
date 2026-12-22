@@ -31,7 +31,8 @@ const icon = (name, size=19) => `<svg width="${size}" height="${size}" viewBox="
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pages = {room:['奶蛙','heart'], overview:['寝室概览','grid'], models:['模型连接','spark'], agreement:['诉求与公约','chat'], affairs:['公共事务','tasks'], workflows:['协商与工具','chat'], private:['私密沟通','heart'], connection:['设备联机','pc'], settings:['演示与设置','settings']};
 const navGroups = [['从这里开始',['overview','models']],['一起生活',['agreement','affairs','workflows']],['我的空间',['private','connection','settings']]];
-const ui = {page:'overview', member:localStorage.getItem('soulband-member') || 'm1', state:null, busy:false, busyLabel:'', demand:'', privateText:'', privateStyle:'gentle', privateReply:'', privateRecipient:'', privateRequest:'', privateContext:'', proposal:null, inbox:false, error:null};
+function emptyBillDraft(){return {title:'',amount:'',participants:null,manual:{}};}
+const ui = {billDraft:emptyBillDraft(),page:'overview', member:localStorage.getItem('soulband-member') || 'm1', state:null, busy:false, busyLabel:'', demand:'', privateText:'', privateStyle:'gentle', privateReply:'', privateRecipient:'', privateRequest:'', privateContext:'', proposal:null, inbox:false, error:null};
 const deviceType = new URLSearchParams(location.search).get('device') === 'phone' ? 'phone' : 'pc';
 const signalOptions = [['active','活动'],['idle','无操作'],['unknown','未知']];
 let toastTimer, pollInFlight=false, seenNotifications=new Set();
@@ -543,21 +544,28 @@ function billList(){
     (history.length?`<details id="bill-history" class="more-info"><summary>已归档账单（${history.length}）</summary>${history.map(row).join('')}</details>`:'');
 }
 
+async function submitBill(payload){
+  const result=await api('/bills','POST',payload);
+  ui.billDraft=emptyBillDraft();
+  return result;
+}
+
 function billFormHtml(){
+  const draft=ui.billDraft;
   const manual=ui.billMode==='manual';
   const toggle=`<div class="bill-mode-switch" role="group" aria-label="分摊方式">
     <button type="button" class="${manual?'':'active'}" data-action="bill-mode" data-mode="equal">按人数均分</button>
     <button type="button" class="${manual?'active':''}" data-action="bill-mode" data-mode="manual">手动记账</button>
   </div>`;
-  const equalFields=`<div class="field"><label for="bill-amount">总金额（元）</label><input id="bill-amount" inputmode="decimal" pattern="[0-9]{1,6}([.][0-9]{1,2})?" placeholder="例如：39.90" required></div>
-    <div class="field"><label>参与分账成员</label><div class="check-row bill-member-checks">${ui.state.members.map(m=>`<label><input name="bill-member" type="checkbox" value="${m.id}" checked> ${avatar(m)}<span>${esc(m.name)}${titleBadge(m)}</span></label>`).join('')}</div></div>`;
+  const equalFields=`<div class="field"><label for="bill-amount">总金额（元）</label><input id="bill-amount" value="${esc(draft.amount)}" inputmode="decimal" pattern="[0-9]{1,6}([.][0-9]{1,2})?" placeholder="例如：39.90" required></div>
+    <div class="field"><label>参与分账成员</label><div class="check-row bill-member-checks">${ui.state.members.map(m=>`<label><input name="bill-member" type="checkbox" value="${m.id}" ${draft.participants===null||draft.participants.includes(m.id)?'checked':''}> ${avatar(m)}<span>${esc(m.name)}${titleBadge(m)}</span></label>`).join('')}</div></div>`;
   const manualFields=`<div class="field"><label>手动填写每人应付金额（不参与可留空或填 0）</label>
     <div class="bill-manual-list">${ui.state.members.map(m=>`<div class="bill-manual-row">
       <div class="bill-share-person">${avatar(m)}<span class="bill-share-name">${esc(m.name)}${titleBadge(m)}</span></div>
-      <label class="bill-manual-input"><span>¥</span><input name="bill-manual-amount" data-member="${esc(m.id)}" inputmode="decimal" placeholder="0.00" autocomplete="off"></label>
+      <label class="bill-manual-input"><span>¥</span><input name="bill-manual-amount" value="${esc(draft.manual[m.id]||'')}" data-member="${esc(m.id)}" inputmode="decimal" placeholder="0.00" autocomplete="off"></label>
     </div>`).join('')}</div>
-    <div class="bill-manual-total" id="bill-manual-total">手动合计：<b>¥ 0.00</b><small>0 人参与</small></div></div>`;
-  return `<form id="bill-form">${toggle}<div class="field"><label for="bill-title">账单名称</label><input id="bill-title" maxlength="80" placeholder="例如：聚餐 / 洗衣液与垃圾袋" required></div>${manual?manualFields:equalFields}<button class="btn small" type="submit">${icon('plus',13)}${manual?'保存手动分摊账单':'记一笔公共账单'}</button></form>`;
+    <div class="bill-manual-total" id="bill-manual-total">${manualBillTotal()}</div></div>`;
+  return `<form id="bill-form">${toggle}<div class="field"><label for="bill-title">账单名称</label><input id="bill-title" value="${esc(draft.title)}" maxlength="80" placeholder="例如：聚餐 / 洗衣液与垃圾袋" required></div>${manual?manualFields:equalFields}<button class="btn small" type="submit">${icon('plus',13)}${manual?'保存手动分摊账单':'记一笔公共账单'}</button></form>`;
 }
 
 function affairsPage(){return heading('公共事务','公共事务清楚记录，计算交给程序。')+`<div class="two-col"><div class="stack"><section class="card panel"><div class="panel-title">${icon('tasks',17)}公共待办<span class="tag">${ui.state.tasks.filter(t=>!t.done).length} 项未完成</span></div><div class="affairs-actions">${button('新增任务','affairs-task-modal','small','plus','data-form="task-create-form"')}${ui.state.tasks.length?button('删除任务','tasks-delete','small secondary task-delete'):''}${button('任务设置','task-settings','small secondary','settings')}${button('任务互换','affairs-task-modal','small secondary','users','data-form="swap-form"')}</div>${taskSettingsSummary()}${ui.state.tasks.length?taskLines(true):empty('还没有待办，点击「新增任务」开始。','tasks')}</section>${affairsSwapRequests()}</div><section class="card panel"><div class="panel-title">${icon('wallet',17)}公共记账</div>${ui.tour==='affairs'&&ui.lesson>=0?practicePanel():billFormHtml()}${billList()}</section></div>`;}
@@ -850,10 +858,10 @@ document.addEventListener('submit',async event=>{
         if(Number(raw)>0)custom_shares.push({member_id:inp.dataset.member,amount:raw});
       }
       if(!custom_shares.length){toast('请至少为一位成员填写大于零的金额');return;}
-      return act(()=>api('/bills','POST',{title:value('bill-title'),split_mode:'manual',custom_shares}),'手动分摊账单已记录。');
+      return act(()=>submitBill({title:value('bill-title'),split_mode:'manual',custom_shares}),'手动分摊账单已记录。');
     }
     const payload={title:value('bill-title'),amount:value('bill-amount'),split_mode:'equal',participants:[...form.querySelectorAll('[name="bill-member"]:checked')].map(v=>v.value)};
-    return act(()=>api('/bills','POST',payload),'账单已记录，分摊合计与总额一致。');
+    return act(()=>submitBill(payload),'账单已记录，分摊合计与总额一致。');
   }
   if(form.id==='clock-form'){const payload={date:value('clock-date'),time:value('clock-time'),mode:value('clock-mode')};return act(()=>api('/clock','PUT',payload),'业务时钟已更新，不会修改操作系统时间。');}
   if(form.id==='manual-form'){const payload={status:value('manual-status'),activity:value('manual-activity')};return act(async()=>{const r=await api('/manual','PUT',payload);closeModal();return r;},'本人状态已更新。');}
@@ -956,20 +964,34 @@ document.addEventListener('click',event=>{
  }
 });
 
-document.addEventListener('input',event=>{
-  if(!event.target.matches?.('#bill-form [name="bill-manual-amount"]'))return;
-  const totalEl=document.getElementById('bill-manual-total');
-  if(!totalEl)return;
+function syncBillDraft(event){
+  const input=event.target,form=input.form;
+  if(form?.id!=='bill-form')return;
+  const draft=ui.billDraft;
+  if(input.id==='bill-title')draft.title=input.value;
+  if(input.id==='bill-amount')draft.amount=input.value;
+  if(input.name==='bill-member'){
+    draft.participants=[...form.querySelectorAll('[name="bill-member"]:checked')].map(el=>el.value);
+  }
+  if(input.name==='bill-manual-amount'){
+    draft.manual[input.dataset.member]=input.value;
+    form.querySelector('#bill-manual-total').innerHTML=manualBillTotal();
+  }
+}
+document.addEventListener('input',syncBillDraft);
+document.addEventListener('change',syncBillDraft);
+
+function manualBillTotal(){
   let cents=0,count=0;
-  for(const inp of document.querySelectorAll('#bill-form [name="bill-manual-amount"]')){
-    const raw=inp.value.trim();
+  for(const member of ui.state.members){
+    const raw=(ui.billDraft.manual[member.id]||'').trim();
     if(/^\d{1,6}(?:\.\d{1,2})?$/.test(raw)){
       const c=Math.round(Number(raw)*100);
       if(c>0){cents+=c;count++;}
     }
   }
-  totalEl.innerHTML=`手动合计：<b>¥ ${(cents/100).toFixed(2)}</b><small>${count} 人参与</small>`;
-});
+  return `手动合计：<b>¥ ${(cents/100).toFixed(2)}</b><small>${count} 人参与</small>`;
+}
 
 function clockPanel(){return `<section class="card panel"><div class="panel-title">${icon('clock',17)}业务时钟</div><p class="panel-sub">实际模式按上海时区运行；模拟模式使用下方日期时间。均不修改电脑时间。</p><form id="clock-form"><div class="field"><label for="clock-mode">时钟来源</label><select id="clock-mode"><option value="simulation" ${ui.state.clock.mode!=='real'?'selected':''}>模拟时间 · 手动设置</option><option value="real" ${ui.state.clock.mode==='real'?'selected':''}>实际时间 · Asia/Shanghai</option></select></div><div class="inline-fields"><div class="field"><label for="clock-date">模拟日期</label><input id="clock-date" type="date" value="${esc(ui.state.clock.date)}" required></div><div class="field"><label for="clock-time">模拟时间</label><input id="clock-time" type="time" value="${esc(ui.state.clock.time)}" required></div></div><button class="btn small" type="submit">应用时钟设置</button></form></section>`;}
 function notificationPanel(){return `<section class="card panel"><div class="panel-title">${icon('bell',17)}${window.milkTheme?'提醒接收方式':esc(me().name)+'的通知偏好'}</div><div class="radio-group">${[['active','优先活动设备'],['all','两端均提示'],['pc','主要通知电脑'],['phone','主要通知手机']].map(([id,label])=>`<button data-action="notify-preference" aria-pressed="${me().notify===id}" data-value="${id}" class="${me().notify===id?'selected':''}">${label}</button>`).join('')}</div></section>`;}

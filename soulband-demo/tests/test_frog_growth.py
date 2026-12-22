@@ -129,10 +129,18 @@ class DevCheatTest(unittest.TestCase):
         import storage as db
         db.mutate(lambda s: s.update(mode="ollama", model="qwen3:8b", model_configured=True))
         self.cheat("unlock_all_max")
+        import local_login
+        db.mutate(lambda state: state["clock"].update(mode="real"))
+        clock = db.read()["clock"]
+        with db.connection() as conn:
+            local_login.store(conn, (b"salt", b"verifier"), "alice")
         result = self.cheat("restart_first_run")["growth"]
         self.assertEqual(set(self.roster), {"milk_frog"})
         self.assertEqual((result["level"], result["xp"]), (1, 0))
         saved = db.read()
+        self.assertEqual(saved["clock"], clock)
+        with db.connection() as conn:
+            self.assertIsNone(local_login.credential(conn))
         self.assertIs(saved["profile_ready"], False)
         self.assertIs(saved["room_setup_pending"], True)
         self.assertIs(saved["guided_start"], True)

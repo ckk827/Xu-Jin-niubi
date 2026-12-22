@@ -711,3 +711,7 @@ body:has(#practice-shade){overflow-anchor:none}
 .bill-share-amount{font-size:14.5px;font-variant-numeric:tabular-nums;color:#1b483a;white-space:nowrap}
 .bill-share-row.is-paid .bill-share-amount{color:#6f8479}
 .bill-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+
+@media (prefers-reduced-motion: reduce){
+  .guide-launch.invasion-dock-alert{animation:none}
+}

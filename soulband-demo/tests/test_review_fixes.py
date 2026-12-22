@@ -33,6 +33,49 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    def test_legacy_local_password_upgrade(self):
+        import local_login
+        import sqlite3
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.execute("CREATE TABLE local_password(slot INTEGER PRIMARY KEY, salt BLOB, verifier BLOB)")
+        conn.execute("INSERT INTO local_password VALUES(1, ?, ?)", (b"old", b"hash"))
+        self.assertEqual(local_login.credential(conn), (b"old", b"hash", ""))
+        local_login.store(conn, (b"new", b"hash2"), "alice")
+        local_login.store(conn, (b"last", b"hash3"))
+        self.assertEqual(local_login.credential(conn), (b"last", b"hash3", "alice"))
+
+    def test_local_account_independent_of_nickname(self):
+        path = "/local-account/"
+        login = {"account": "alice", "password": "password123"}
+        self.request("POST", path+"register", dict(login, nickname="小雨"))
+        self.assertEqual(db.read()["members"][0]["name"], "小雨")
+        self.request("PUT", "/profile", {"name": "小晴"})
+        self.assertEqual(self.request("GET", "/state")["identity"]["account"], "alice")
+        self.assertNotIn("account", self.request("GET", "/state", who="m2")["identity"])
+        self.request("POST", path+"logout", {})
+        denied = self.client.post("/api"+path+"register", json=dict(login, overwrite=True, account="other"))
+        self.assertEqual(denied.status_code, 409)
+        wrong = self.client.post("/api"+path+"login", json=dict(login, account="小晴"))
+        self.assertEqual(wrong.status_code, 400)
+        self.request("POST", path+"login", login)
+        self.request("POST", path+"password", {"current_password": login["password"], "password": "newpass123"})
+        self.assertEqual(self.request("GET", "/state")["identity"]["account"], "alice")
+
+    def test_local_account_throttle(self):
+        login = {"account": "alice", "password": "password123"}
+        name = db.read()["members"][0]["name"]
+        self.request("POST", "/local-account/register", login)
+        self.assertEqual(db.read()["members"][0]["name"], name)
+        self.request("POST", "/local-account/logout", {})
+        for status in [400]*5 + [429]:
+            result = self.client.post("/api/local-account/login", json=dict(login, account="wrong"))
+            self.assertEqual(result.status_code, status)
+
+    def test_split_one_cent(self):
+        import business
+        self.assertEqual(business.split_shares(1, ["m1", "m2", "m3"]), [{"member_id":"m1", "cents":1}])
+
     def activate(self, **clause_changes):
         proposal = self.request("POST", "/proposals/generate")
         if clause_changes:

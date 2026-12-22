@@ -37,6 +37,7 @@ try:
         expect(p.locator('h1')).to_have_text('你好呀，我是奶蛙！')
         snap('first-hello')
         click('认识一下吧')
+        p.locator('#profile-account').fill('daily-user')
         p.locator('#profile-name').fill('小禾')
         secret=uuid.uuid4().hex
         p.locator('#new-password').fill(secret)
@@ -360,6 +361,7 @@ try:
         expect(p.locator('#toast')).to_contain_text('密码已保存')
         click('退出本机登录')
         expect(p.locator('#login-password')).to_be_visible()
+        p.locator('#login-account').fill('daily-user')
         p.locator('#login-password').fill(secret)
         click('登录宿伴')
         expect(p.locator('#login-error')).not_to_be_empty()

@@ -9,12 +9,16 @@ function localPasswordFields(){
 function localAccountControls(){
   const identity=ui.state.identity;
   if(!identity.local_demo||!identity.profile_ready||ui.member!=='m1'||ui.tour)return '';
-  return `<div class="local-security"><details><summary>${identity.password_set?'修改登录密码':'设置登录密码'}</summary>
+  return `<div class="local-security">
+    ${identity.account?`<small>登录账号：${esc(identity.account)}</small>`:''}
+    <details><summary>${identity.password_set?'修改登录密码':'设置登录密码'}</summary>
     <form id="password-form">${identity.password_set?'<div class="field"><label for="old-password">当前密码</label><input id="old-password" type="password" autocomplete="current-password" required></div>':''}
     ${localPasswordFields()}<button class="btn">保存密码</button></form></details>
     ${identity.password_set?'<button class="text-button" type="button" id="local-logout">退出本机登录</button>':''}</div>`;
 }
+let authGeneration=0;
 function renderLocalAuth(mode='login'){
+  authGeneration++;
   const isReg=mode==='register';
   patchApplication(`<main class="content"><section class="card panel login-card">
     <h1>${isReg?'注册宿伴账号':'欢迎回来'}</h1>
@@ -23,16 +27,18 @@ function renderLocalAuth(mode='login'){
       <button type="button" role="tab" aria-selected="${isReg}" class="${isReg?'active':''}" data-auth-mode="register">注册</button>
     </div>
     ${isReg?`<form id="local-register-form">
-      <div class="field"><label for="reg-account">账号（昵称）</label>
-        <input id="reg-account" autocomplete="username" required maxlength="20" placeholder="1 至 20 个字符"></div>
+      <div class="field"><label for="reg-account">登录账号</label>
+        <input id="reg-account" autocomplete="username" required maxlength="20" placeholder="用于登录的账号，1 至 20 个字符"></div>
+      <div class="field"><label for="reg-nickname">自定义昵称（选填）</label>
+        <input id="reg-nickname" autocomplete="nickname" maxlength="20" placeholder="显示给室友看的名字，不填保留默认"></div>
       <div class="field"><label for="reg-password">设置密码</label>
         <input id="reg-password" type="password" autocomplete="new-password" required minlength="8" maxlength="128" placeholder="8 至 128 个字符"></div>
       <div class="field"><label for="reg-password-repeat">确认密码</label>
         <input id="reg-password-repeat" type="password" autocomplete="new-password" required minlength="8" maxlength="128" placeholder="再次输入密码"></div>
       <button class="btn">注册并登录</button></form>`:
       `<form id="login-form">
-      <div class="field"><label for="login-account">账号</label>
-        <input id="login-account" autocomplete="username" required maxlength="20" placeholder="请输入本机账号/昵称"></div>
+      <div class="field"><label for="login-account">登录账号</label>
+        <input id="login-account" autocomplete="username" required maxlength="20" placeholder="请输入登录账号"></div>
       <div class="field"><label for="login-password">密码</label>
         <input id="login-password" type="password" autocomplete="current-password" required maxlength="128" placeholder="请输入密码"></div>
       <button class="btn">登录宿伴</button></form>`}
@@ -52,7 +58,7 @@ function showLocalLogin(){
 }
 document.addEventListener('click',async event=>{
   const tab=event.target.closest?.('.login-mode-switch [data-auth-mode]');
-  if(tab&&ui.localLocked){
+  if(tab&&!tab.disabled&&ui.localLocked){
     renderLocalAuth(tab.dataset.authMode);
     return;
   }
@@ -81,41 +87,39 @@ ${window.milkTheme?covenantControls(p):profilePanel()}</div>`;
 
 document.addEventListener('submit',async event=>{
   const f=event.target, val=id=>document.getElementById(id).value;
-  if(f.id==='login-form'&&ui.localLocked){
+  if(ui.localLocked&&(f.id==='login-form'||f.id==='local-register-form')){
     event.preventDefault();
     const submit=f.querySelector('button');
-    submit.disabled=true;
-    try{await api('/local-account/login','POST',{account:val('login-account').trim(),password:val('login-password')});location.reload();}
-    catch(error){
-      document.getElementById('login-error').textContent=error.message;
-      submit.disabled=false;
-      document.getElementById('login-password').value='';
-      document.getElementById('login-password').focus();
-    }
-    return;
-  }
-  if(f.id==='local-register-form'&&ui.localLocked){
-    event.preventDefault();
+    if(submit.disabled)return;
+    const generation=authGeneration;
+    const current=()=>generation===authGeneration&&ui.localLocked&&f.isConnected;
+    const register=f.id==='local-register-form';
+    const prefix=register?'reg':'login';
+    const account=val(prefix+'-account').trim(),password=val(prefix+'-password');
     const errEl=document.getElementById('login-error');
-    const account=val('reg-account').trim(), password=val('reg-password'), repeat=val('reg-password-repeat');
-    if(!account){errEl.textContent='请输入账号名称';return;}
-    if(password!==repeat){errEl.textContent='两次输入的密码不一致';document.getElementById('reg-password-repeat').focus();return;}
-    const submit=f.querySelector('button');
-    submit.disabled=true;
+    if(!account){errEl.textContent='请输入登录账号';return;}
+    if(register&&password!==val('reg-password-repeat')){
+      errEl.textContent='两次输入的密码不一致';
+      document.getElementById('reg-password-repeat').focus();
+      return;
+    }
+    const payload={account,password};
+    if(register)payload.nickname=val('reg-nickname').trim()||null;
+    const buttons=[submit,...document.querySelectorAll('.login-mode-switch button')];
+    buttons.forEach(b=>b.disabled=true);
     errEl.textContent='';
     try{
-      await api('/local-account/register','POST',{account,password,overwrite:false});
-      location.reload();
+      await api(register?'/local-account/register':'/local-account/login','POST',payload);
+      if(current())location.reload();
     }catch(error){
-      if(error.message&&error.message.includes('已有注册账号')){
-        if(confirm('本机已有注册账号，确认使用新账号和密码覆盖本机登录凭据？')){
-          try{await api('/local-account/register','POST',{account,password,overwrite:true});location.reload();return;}
-          catch(err2){errEl.textContent=err2.message;}
-        }
-      }else{
-        errEl.textContent=error.message;
+      if(!current())return;
+      buttons.forEach(b=>b.disabled=false);
+      errEl.textContent=error.message;
+      if(!register){
+        const input=f.querySelector('#login-password');
+        input.value='';
+        input.focus();
       }
-      submit.disabled=false;
     }
     return;
   }
@@ -145,7 +149,7 @@ document.addEventListener('submit',async event=>{
     try{const r=await api('/access/redeem','POST',{code:val('login-code').trim(),platform:'web'});sessionStorage.setItem('soulband-token',r.token);ui.member=r.member_id;await refresh();}catch(e){const error=document.getElementById('login-error');if(error)error.textContent=e.message;}return;
   }
   const operations={
-    'register-form':()=>api('/local-account','PUT',{password:val('new-password'),name:val('profile-name'),avatar:f.elements.namedItem('avatar').value}),
+    'register-form':()=>api('/local-account','PUT',{account:val('profile-account').trim(),password:val('new-password'),name:val('profile-name'),avatar:f.elements.namedItem('avatar').value}),
     'profile-form':()=>api('/profile','PUT',{name:val('profile-name'),avatar:f.elements.namedItem('avatar')?.value}),
     'member-add-form':()=>api('/members','POST',{name:val('new-member-name')}),
     'assistant-form':async()=>{const r=await api('/assistant','POST',{text:val('question')});ui.assistantReply=r.reply;ui.confirmTask=r.confirm_task_id;},
@@ -238,7 +242,8 @@ function nicknameForm(first=false){
       <input type="file" id="avatar-upload-input" class="avatar-upload-input" accept="image/png,image/jpeg,image/webp" hidden>
       <button type="button" class="btn secondary avatar-upload-btn" data-action="avatar-upload">上传头像</button>
     </div><div class="field"><label for="profile-name">我的昵称</label><input id="profile-name" value="${esc(name)}" placeholder="室友怎么称呼你？" maxlength="20" required></div>
-    ${first?localPasswordFields():`<button type="button" class="text-button" id="profile-revert" ${draft?'':'hidden'}>撤销修改</button>`}
+    ${first?`<div class="field"><label for="profile-account">登录账号</label>
+      <input id="profile-account" value="${esc(draft?form.querySelector('#profile-account').value:'')}" autocomplete="username" required maxlength="20" placeholder="用于登录的账号，1 至 20 个字符"></div>${localPasswordFields()}`:`<button type="button" class="text-button" id="profile-revert" ${draft?'':'hidden'}>撤销修改</button>`}
     <button class="btn ${first?'':'secondary'}">${first?'创建本机账户':'保存个人资料'}</button></form>`;
 }
 

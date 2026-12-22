@@ -57,6 +57,7 @@ class PersonalProfile(Profile):
 
 
 class Registration(PersonalProfile):
+    account: str | None = None
     password: SecretStr
 
 
@@ -68,6 +69,7 @@ def register_local(body: Registration, request: Request, response: Response):
     if not name:
         raise HTTPException(400, "请输入昵称")
 
+    account = local_login.checked_account(name if body.account is None else body.account)
     record = local_login.password_record(body.password)
     def save(state, conn):
         if state.get("profile_ready") or local_login.credential(conn):
@@ -75,7 +77,7 @@ def register_local(body: Registration, request: Request, response: Response):
         if not state.get("guided_start") or not state.get("room_setup_pending"):
             raise HTTPException(409, "请在个人设置中修改资料")
         db.ensure_local_account(state, conn)
-        local_login.store(conn, record)
+        local_login.store(conn, record, account)
         require_member(state,"m1").update(name=name,avatar=body.avatar or "little")
         return {"ok":True}
 
@@ -414,7 +416,7 @@ def swap_vote(identity: str, body: Vote, x_member_id: str = Header(default="m1")
 def split_shares(total, participants):
     base, extra = divmod(total, len(participants))
     return [{"member_id": identity, "cents": base + int(i < extra)}
-            for i, identity in enumerate(participants)]
+            for i, identity in enumerate(participants) if base or i < extra]
 
 
 def bill_closed(bill):

@@ -154,6 +154,17 @@ class BakeryTest(unittest.TestCase):
             self.room.advance()
             self.room.react("idle")
         clip.play.assert_called_once()
+        self.room.hide()
+        clip.stop.assert_called_once()
+
+    def test_switch_stops_room_clip_only(self):
+        clip, other = Mock(), Mock()
+        self.pet.clips = {"egg_chime": clip, "other": other}
+        self.pet.isVisible.return_value = True
+        self.room.play_room_effect("egg_chime")
+        self.room.set_character("milk_frog")
+        clip.stop.assert_called_once()
+        other.stop.assert_not_called()
 
     def test_autonomous_visits(self):
         r = self.room

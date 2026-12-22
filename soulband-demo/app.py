@@ -480,6 +480,7 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
         password_set = local_login.credential(conn) is not None
         growth = None
         local_owner = request.state.local_demo and x_member_id == "m1"
+        account = local_login.account_name(conn) if local_owner else None
         key = frog_growth.equipped_key(conn)
         if (local_owner or key) and ("starter_steps" in raw or os.getenv("SOULBAND_EDITION") == "developer"):
             growth = frog_growth.progress(raw.get("starter_steps", []), conn=conn, state=raw)
@@ -495,6 +496,7 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
         identity["profile_ready"] = bool(raw.get("profile_ready"))
         if local_owner:
             identity["starter"] = raw.get("starter_steps")
+            identity["account"] = account
             identity["password_set"] = password_set
             identity.update(titles)
             identity["achievements"] = [item["key"] for item in titles["achievement_items"]
@@ -1258,7 +1260,7 @@ def index(theme: str = ''):
     # stale index.html would hide static asset updates (scripts, styles).
     if theme == "milk" or os.environ.get("SOULBAND_MILK_UI") == "1":
         html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=life13"><script defer src="/static/milk/theme.js?v=life13"></script>'
+        theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=life14"><script defer src="/static/milk/theme.js?v=life14"></script>'
         return Response(html.replace("</head>", theme + "</head>"), media_type="text/html",
                         headers={"Cache-Control": "no-cache"})
     return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-cache"})

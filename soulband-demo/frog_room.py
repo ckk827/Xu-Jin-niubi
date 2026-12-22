@@ -235,6 +235,7 @@ class FrogRoom(QWidget):
     def __init__(self, pet):
         super().__init__()
         self.pet = pet
+        self.room_clips = {}
         self.character = "milk_frog"
         self.touch = TouchSequence()
         self.steps = Footsteps()
@@ -339,6 +340,7 @@ class FrogRoom(QWidget):
         key = key if key in SIGNATURES else "milk_frog"
         if self.character == key:
             return
+        self.stop_room_effects()
         if isinstance(getattr(self.pet, "character", None), str) and self.pet.character != key:
             self.pet.set_character(key)
         self.character = key
@@ -361,6 +363,7 @@ class FrogRoom(QWidget):
         self.timer.start()
 
     def hideEvent(self, event):
+        self.stop_room_effects()
         self.listened = False
         self.autonomous = False
         self.timer.stop()
@@ -831,7 +834,7 @@ class FrogRoom(QWidget):
         elif self.action == "wobble_hatch":
             self.play_room_effect(self.action)
         else:
-            self.pet.play_effect(self.action)
+            self.play_room_effect(self.action)
         self.duration = DURATION.get(self.action, 0)
         self.next_move = self.start + self.duration + random.randint(2400, 4800)
         self.update()
@@ -932,17 +935,31 @@ class FrogRoom(QWidget):
     def visit_egg_chime(self):
         self.approach("egg_chime", 438, 402)
 
+    def stop_room_effects(self):
+        if getattr(self.pet, "pending_effect", None) in self.room_clips:
+            self.pet.pending_effect = None
+        for clip in self.room_clips.values():
+            try:
+                clip.stop()
+            except RuntimeError:
+                pass  # Qt may have disposed of a replaced effect.
+        self.room_clips.clear()
+
     def play_room_effect(self, name):
         if not self.pet.sound or self.pet.quiet:
             return
         if self.pet.isVisible():
             self.pet.play_effect(name)
+            clip = self.pet.clips.get(name)
+            if clip is not None:
+                self.room_clips[name] = clip
         elif self.isVisible():
             # Opening chat hides the desktop pet, whose play_effect checks visibility.
             clip = self.pet.clips.get(name)
             if clip is not None:
                 if name in self.pet.stale_effects:
                     clip = self.pet.load_effect(name)
+                self.room_clips[name] = clip
                 clip.play()
 
     def advance_custom(self):
@@ -1094,7 +1111,7 @@ class FrogRoom(QWidget):
             self.duration = 660
         elif self.phase in ("dismount","descend","watch"):
             if self.phase != "watch":
-                self.pet.play_effect("land")
+                self.play_room_effect("land")
             self.phase = None
             if self.pending:
                 action, target = self.pending
@@ -1191,7 +1208,7 @@ class FrogRoom(QWidget):
             rung = int(self.ladder_progress(now-self.start)+.12)
             if self.steps.last != rung:
                 if self.steps.last >= 0:
-                    self.pet.play_effect(f"step{rung%2}")
+                    self.play_room_effect(f"step{rung%2}")
                 self.steps.last = rung
         if self.duration and now-self.start >= self.duration:
             self.advance()

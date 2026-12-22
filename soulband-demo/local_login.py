@@ -26,17 +26,42 @@ class Credentials(BaseModel):
 class RegisterCredentials(BaseModel):
     account: str
     password: SecretStr
-    overwrite: bool = False
+    nickname: str | None = None
+    current_password: SecretStr | None = None
 
 
 def cookie_name(request):
     return f"soulband_local_{request.url.port or 80}"
 
 
+def ensure_schema(conn):
+    with db.LOCK:
+        _ensure_schema(conn)
+
+
+def _ensure_schema(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS local_password (
+        slot INTEGER PRIMARY KEY CHECK(slot=1), salt BLOB NOT NULL, verifier BLOB NOT NULL,
+        username TEXT NOT NULL DEFAULT '')""")
+    if not any(row[1] == "username" for row in conn.execute("PRAGMA table_info(local_password)")):
+        conn.execute("ALTER TABLE local_password ADD COLUMN username TEXT NOT NULL DEFAULT ''")
+
+
 def credential(conn):
-    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='local_password' AND type='table'").fetchone():
-        return None
-    return conn.execute("SELECT salt, verifier FROM local_password WHERE slot=1").fetchone()
+    ensure_schema(conn)
+    return conn.execute("SELECT salt, verifier, username FROM local_password WHERE slot=1").fetchone()
+
+
+def account_name(conn):
+    record = credential(conn)
+    return record[2] if record else ""
+
+
+def checked_account(account):
+    account = account.strip()
+    if not 1 <= len(account) <= 20:
+        raise HTTPException(400, "账号名称需要 1 到 20 个字符")
+    return account
 
 
 def _derive(password, salt):
@@ -51,21 +76,23 @@ def password_record(secret):
     return salt, _derive(password, salt)
 
 
-def store(conn, record):
-    conn.execute("""CREATE TABLE IF NOT EXISTS local_password (
-        slot INTEGER PRIMARY KEY CHECK(slot=1), salt BLOB NOT NULL, verifier BLOB NOT NULL)""")
-    conn.execute("INSERT OR REPLACE INTO local_password VALUES(1,?,?)", record)
+def store(conn, record, username=None):
+    ensure_schema(conn)
+    conn.execute("""INSERT INTO local_password(slot,salt,verifier,username)
+        VALUES(1,?,?,COALESCE(?, '')) ON CONFLICT(slot) DO UPDATE SET
+        salt=excluded.salt, verifier=excluded.verifier,
+        username=COALESCE(?,local_password.username)""", (*record[:2], username, username))
 
 
-def _verify(secret, record):
+def _verify(secret, record, *, account_ok=True, error="密码不正确", status=400):
     now = time.monotonic()
     failed = [t for t in _failures.get(db.DB_PATH, []) if now-t < 60]
     if len(failed) >= 5:
         raise HTTPException(429, "尝试次数过多，请稍后再试")
     value = secret.get_secret_value() if secret else ""
-    if not 8 <= len(value) <= 128 or not hmac.compare_digest(_derive(value, record[0]), record[1]):
+    if not 8 <= len(value) <= 128 or not hmac.compare_digest(_derive(value, record[0]), record[1]) or not account_ok:
         _failures[db.DB_PATH] = failed + [now]
-        raise HTTPException(400, "密码不正确")
+        raise HTTPException(status, error)
     _failures.pop(db.DB_PATH, None)
 
 
@@ -111,37 +138,41 @@ def require_owner(request):
 def login(body: Credentials, request: Request, response: Response):
     require_owner(request)
     with _lock:
-        with db.read_snapshot() as (state, conn):
+        with db.connection() as conn:
             record = credential(conn)
-            owner = next((m for m in state.get("members", []) if m.get("id") == "m1"), None)
         if not record:
             raise HTTPException(409, "尚未设置密码")
-        if body.account is not None:
-            entered = body.account.strip()
-            expected = (owner.get("name") or "").strip() if owner else ""
-            if not entered or (expected and entered != expected):
-                raise HTTPException(400, "账号或密码不正确")
-        _verify(body.password, record)
+        account_ok = not record[2] or body.account is None or body.account.strip() == record[2]
+        _verify(body.password, record, account_ok=account_ok, error="账号或密码不正确")
         return issue(request, response, record[0])
 
 
 @router.post("/register")
 def register(body: RegisterCredentials, request: Request, response: Response):
     require_owner(request)
-    name = body.account.strip()
-    if not 1 <= len(name) <= 20:
-        raise HTTPException(400, "账号名称需要 1 到 20 个字符")
-    new = password_record(body.password)
+    account = checked_account(body.account)
+    nickname = body.nickname.strip() if body.nickname is not None else None
+    if nickname is not None and not 1 <= len(nickname) <= 20:
+        raise HTTPException(400, "昵称需要 1 到 20 个字符")
     with _lock:
+        with db.connection() as conn:
+            old = credential(conn)
+        if old and not authorize(request):
+            error = "本机已注册登录账号，请直接登录"
+            if body.current_password is None:
+                raise HTTPException(409, error)
+            _verify(body.current_password, old, error=error, status=409)
+        new = password_record(body.password)
+
         def save(state, conn):
-            if credential(conn) is not None and not body.overwrite:
-                raise HTTPException(409, "本机已有注册账号，请直接登录或确认覆盖注册")
+            if credential(conn) != old:
+                raise HTTPException(409, "登录凭据已更改，请重新登录")
             owner = next((m for m in state.get("members", []) if m.get("id") == "m1"), None)
-            if owner is not None:
-                owner["name"] = name
+            if owner is not None and nickname:
+                owner["name"] = nickname
             state["profile_ready"] = True
             state.setdefault("starter_steps", [])
-            store(conn, new)
+            store(conn, new, account)
         db.transact(save)
         return issue(request, response, new[0])
 
