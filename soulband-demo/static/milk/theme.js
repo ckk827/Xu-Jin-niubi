@@ -1155,7 +1155,7 @@ function starter(){
   if(ui.gift)return giftScene(book);
   if(ui.tour)return practiceNote();
   if(!ui.bookOpen&&invasionAvailable(growth)){
-    return `<button class="guide-launch invasion-dock-alert" data-action="boss-open" aria-label="紧急警报：神秘AI入侵，点击前往支援" title="${invasionMessage}">
+    return `<button class="guide-launch invasion-dock-alert" data-action="invasion-alert" aria-label="紧急警报：神秘AI入侵，点击查看详情" title="${invasionMessage}">
       <span class="invasion-dock-badge" aria-hidden="true">
         <svg viewBox="0 0 64 64" fill="none">
           <path d="M32 7L59 54H5L32 7Z" fill="#ffd84d" stroke="#8b1111" stroke-width="4.5" stroke-linejoin="round"/>

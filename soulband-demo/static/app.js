@@ -708,6 +708,7 @@ document.addEventListener('click',async event=>{
     if(ui.billMode!==mode){ui.billMode=mode;render();}
     return;
   }
+  if(action==='invasion-alert')return window.milkTheme?.previewInvasionAlert?.();
   if(action==='invasion-later'){closeModal();render();return;}
   if(action==='boss-next')return window.milkTheme?.bossNext();
   if(action==='boss-allout')return window.milkTheme?.bossAllOut();
