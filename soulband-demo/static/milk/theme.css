@@ -11,7 +11,7 @@ body,.layout,.main,.content{background:var(--surface-2)}
 .brand-name{display:block;white-space:nowrap}
 .brand-mark{background:transparent url(brand.svg) center/contain no-repeat}
 .brand-mark svg,.side-bottom,.nav button svg{display:none}
-.nav{display:flex;align-items:center;flex-direction:row;overflow:auto;gap:4px;height:auto;justify-content:flex-start}
+.nav{display:flex;align-items:center;flex-direction:row;overflow:visible;gap:4px;height:auto;justify-content:flex-start}
 .nav button,.nav button span{display:block;width:auto;white-space:nowrap;flex:none;min-width:auto;max-width:none}
 .nav button{padding:11px clamp(9px,1.2vw,22px);font-size:15px}
 .nav button.active{background:#deefe5}
@@ -197,11 +197,11 @@ progress::-webkit-progress-value{background:#65ac8a}
 #frog-room-slot{height:clamp(430px,calc(100vh - 246px),710px)}
 
 /* Shared desktop header and daily dashboard */
-.sidebar{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;padding:0 max(4%,(100% - 1130px)/2);background:white}
+.sidebar{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;padding:0 max(4%,(100% - 1130px)/2);background:white;overflow:visible}
 .brand-mark{width:40px;height:40px}
 .brand-name{font-size:23px}
-.sidebar .nav{display:flex;margin:0;height:76px}
-.sidebar .nav button{height:100%;padding:0 16px;border:0;border-radius:0;border-bottom:3px solid transparent;text-align:center;color:#637672}
+.sidebar .nav{display:flex;align-items:stretch;margin:0;height:76px;overflow:visible}
+.sidebar .nav button{box-sizing:border-box;height:100%;padding:0 16px;border:0;border-radius:0;border-bottom:3px solid transparent;text-align:center;color:#637672}
 .sidebar .nav button.active{background:none;color:#164638;border-color:#21684f}
 .sidebar .top-actions{justify-content:flex-end;gap:6px;min-width:0;flex-wrap:wrap}
 .sidebar .identity{padding:3px;min-width:0}

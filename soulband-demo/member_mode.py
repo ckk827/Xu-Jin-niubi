@@ -38,10 +38,14 @@ class MemberMode(QObject):
 
     @Slot(str, result=bool)
     def visit_frog(self, draft=""):
-        if not self.companion or self.member or self.host_view.url().toString().rstrip('/') != self.base.rstrip('/'):
+        url = self.host_view.url()
+        origin = f"{url.scheme()}://{url.authority()}".rstrip("/")
+        if not self.companion or self.companion.stopping or self.member or origin != self.base.rstrip("/") or url.path() not in ("", "/"):
             return False
         if self.companion.waiting:
-            return False
+            self.companion.waiting = False
+            self.companion.chat_action.setEnabled(True)
+            self.companion.toggle.setEnabled(True)
         self.companion.open_chat(in_room=True)
         chat = self.companion.chat
         if draft and not chat.entry.isReadOnly():

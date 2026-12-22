@@ -350,7 +350,7 @@ function paint(){
     ${window.milkTheme?'':`    <div class="top-actions"><button class="btn small secondary model-connection-shortcut" data-action="to-models">${icon('spark',15)}切换模型来源</button>${modeTag()}${ui.state.identity?.seat?`<span class="tag" title="这台电脑上的独立演示座位 ${esc(ui.member)}">同机座位 · ${esc(current.name)}</span>`:''}<button class="inbox-button" type="button" data-action="inbox" title="我的提醒" aria-label="我的提醒">${icon('bell',20)}${unread?`<span class="count">${unread}</span>`:''}</button><div class="identity">${avatar(current)}<select id="identity-select" aria-label="切换演示成员身份">${ui.state.members.map(m=>`<option value="${m.id}" ${m.id===ui.member?'selected':''}>${m.name} · 演示身份</option>`).join('')}</select></div></div>`}
 
   </header><div class="content ${!ui.inbox&&['agreement','affairs'].includes(ui.page)?'reading-page':''}">${ui.error?`<div class="error-bar">${esc(ui.error)}</div>`:''}${ui.state.runtime.error?`<div class="error-bar">${esc(ui.state.runtime.error)} ${button('重新判断','analyze','small secondary')}</div>`:''}
-  ${ui.inbox?inboxPage():({room:()=>heading('奶蛙','',button('室友留言','to-private','secondary small','chat'))+'<div id="frog-room-slot"></div>',overview:overviewPage,models:modelsPage,agreement:agreementPage,affairs:affairsPage,workflows:workflowPage,private:privatePage,settings:settingsPage,connection:connectionPage}[ui.page])()}
+  ${ui.inbox?inboxPage():({room:()=>heading((typeof activeManualPet==='function'?activeManualPet(ui.state.identity?.growth)?.name:'奶蛙')+'的小屋')+'<div id="frog-room-slot"></div>',overview:overviewPage,models:modelsPage,agreement:agreementPage,affairs:affairsPage,workflows:workflowPage,private:()=>window.milkTheme?(heading((typeof activeManualPet==='function'?activeManualPet(ui.state.identity?.growth)?.name:'奶蛙')+'的小屋')+'<div id="frog-room-slot"></div>'):privatePage(),settings:settingsPage,connection:connectionPage}[ui.page])()}
   </div></main></div><div id="starter-slot">${guide}</div>`);
   syncGuide();
   if(!window.milkTheme&&!ui.state.identity?.local_demo){const picker=document.getElementById('identity-select');picker.disabled=true;picker.options.length=0;picker.add(new Option(current.name+(ui.state.identity?.seat?' · 同机座位':' · 已配对'),current.id));}
@@ -461,8 +461,7 @@ function practiceNext(){
 function heading(title,sub,action=''){
   if(window.milkTheme){
     if(ui.page==='connection'&&title!=='设置')action+=button('返回设置','to-settings','secondary small');
-    if(ui.page==='private'&&window.qt&&window.QWebChannel&&window.soulbandCompanion&&ui.state.identity?.local_demo)action+=button('回奶蛙小屋','visit-room','secondary small');
-    title=({agreement:'寝室公约',affairs:'共同生活',private:'整理表达与室友留言'}[ui.page]||title);
+    title=({agreement:'寝室公约',affairs:'共同生活'}[ui.page]||title);
   }
   return `<div class="page-heading"><div><h1>${title}</h1></div>${action}</div>`;}
 function overviewPage(){
@@ -743,16 +742,25 @@ document.addEventListener('click',async event=>{
     if(bill)openModal(`<div class="modal-header"><h2>${esc(bill.title)} · ¥${(bill.total_cents/100).toFixed(2)}</h2><button class="close" data-action="close-modal">×</button></div>${bill.shares.map(s=>`<p>${esc(person(s.member_id).name)}${titleBadge(person(s.member_id))} · ¥${(s.cents/100).toFixed(2)} ${bill.settled?.includes(s.member_id)?'已结清':'待结清'}</p>`).join('')}`);
     return;
   }
-  if(action==='visit-room'||(action==='nav'&&b.dataset.page==='private'&&window.milkTheme&&window.qt&&window.QWebChannel&&window.soulbandCompanion&&ui.state.identity?.local_demo)){
+  if(action==='visit-room'||(action==='nav'&&b.dataset.page==='private'&&window.milkTheme)){
     const owner=ui.member, text=ui.page==='overview'?ui.homeDraft||'':'';
-    return new QWebChannel(qt.webChannelTransport,channel=>{
-      if(owner!==ui.member)return;
+    go('room');
+    window.scrollTo({top:0,behavior:'instant'});
+    if(!(window.qt&&window.QWebChannel&&window.soulbandCompanion&&ui.state.identity?.local_demo)){
+      const slot=document.getElementById('frog-room-slot');
+      if(slot)slot.innerHTML='<section class="panel"><p class="fineprint">请在宿伴桌面端中打开宠物小屋。</p></section>';
+      return;
+    }
+    const openNative=(retry=true)=>new QWebChannel(qt.webChannelTransport,channel=>{
+      if(owner!==ui.member||ui.page!=='room')return;
       const mode=channel.objects.memberMode;
-      if(!mode?.visit_frog)return go('private');
-      go('room');
-      window.scrollTo({top:0,behavior:'instant'});
-      mode.visit_frog(text,ok=>{if(ok)ui.homeDraft='';else if(ui.page==='room')go('private')});
+      if(!mode?.visit_frog)return;
+      mode.visit_frog(text,ok=>{
+        if(ok){ui.homeDraft='';return;}
+        if(retry)setTimeout(()=>openNative(false),350);
+      });
     });
+    return openNative(true);
   }
   if(action==='nav'&&ui.tour===b.dataset.page&&ui.lesson===-1){
     ui.settingsSection='personal';ui.page=ui.tour;ui.lesson=0;ui.justVisited=true;
