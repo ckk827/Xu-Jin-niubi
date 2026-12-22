@@ -159,7 +159,7 @@ function achievementIcon(key,size=32){
   const known=['warm_home','not_alone','milk_frog','milk_egg','milk_dog','milk_capy','milk_mouse','soy_milk','master_of_milk'];
   const value=String(key??'');
   const file=known.includes(value)?value:'warm_home';
-  return `<img class="achievement-icon-img" src="/static/milk/achievements/${esc(file)}.svg" width="${size}" height="${size}" alt="">`;
+  return `<img class="achievement-icon-img" src="/static/milk/achievements/${esc(file)}.png?v=medal2" width="${size}" height="${size}" alt="">`;
 }
 
 let achievementAudioCtx=null;
@@ -618,10 +618,10 @@ function settings(){
   const views={
     personal:()=>`<section class="panel personal-card">
       <div class="profile-heading">${avatar(me())}<h2>个人资料</h2>${titleBadge(me())}</div>
-      ${achievementPanel(s.identity)}
-      ${characterPanel(s.identity)}
       ${ui.tour==='settings'&&ui.lesson>=0?practicePanel():nicknameForm()}
-      ${host?'':button('退出当前设备登录','logout','secondary small')}${localAccountControls()}</section>${notificationPanel()}`,
+      ${host?'':button('退出当前设备登录','logout','secondary small')}${localAccountControls()}
+      ${characterPanel(s.identity)}
+      ${achievementPanel(s.identity)}</section>${notificationPanel()}`,
     sensors:()=>`<section class="panel"><div class="panel-title">参与状态判断的设备</div>
       <p class="panel-sub">只使用勾选设备的状态。没有数据时显示未知。</p>${participationForm()}</section>`+
       sensingPanel()+`<section class="panel milk-people"><div class="panel-title">成员设备 ${hostSensingButton()}</div>${s.members.map(memberCard).join('')}</section>`,
@@ -650,21 +650,46 @@ function settings(){
     <div class="settings-body">${(views[id]||views.personal)()}</div></div>`;
 }
 
+const MANUAL_PET_ASSETS={
+  milk_frog:{name:'奶蛙',art:'/static/milk/reading.svg',cover:'/static/milk/brand.svg',alt:'奶蛙在荷叶上看书'},
+  milk_egg:{name:'奶蛋',art:'/static/milk/reading_milk_egg.png',cover:'/static/milk/avatars/milk_egg.jpg',alt:'奶蛋在看修炼手册'},
+  milk_dog:{name:'奶狗',art:'/static/milk/reading_milk_dog.png',cover:'/static/milk/avatars/milk_dog.jpg',alt:'奶狗在看修炼手册'},
+  milk_capy:{name:'奶豚',art:'/static/milk/reading_milk_capy.png',cover:'/static/milk/avatars/milk_capy.jpg',alt:'奶豚在看修炼手册'},
+  milk_mouse:{name:'奶鼠',art:'/static/milk/reading_milk_mouse.png',cover:'/static/milk/avatars/milk_mouse.jpg',alt:'奶鼠在看修炼手册'},
+  soy_milk:{name:'豆奶',art:'/static/milk/reading_soy_milk.png',cover:'/static/milk/avatars/soy_milk.jpg',alt:'豆奶在看修炼手册'}
+};
+
+function activeManualPet(growth){
+  const chars=Array.isArray(growth?.characters)?growth.characters:[];
+  const activeKey=growth?.active_character||'milk_frog';
+  const cur=chars.find(c=>c.key===activeKey)||chars.find(c=>c.active)||null;
+  const key=cur?.key||activeKey;
+  const asset=MANUAL_PET_ASSETS[key]||MANUAL_PET_ASSETS.milk_frog;
+  const name=cur?.name||asset.name;
+  const level=cur?.level??growth?.level??1;
+  const xp=cur?.xp??growth?.xp??0;
+  const level_start=cur?.level_start??growth?.level_start??0;
+  const next_level=cur!==null?cur.next_level:growth?.next_level;
+  return {key,name,title:`${name}修炼手册`,art:asset.art,cover:asset.cover,alt:asset.alt,level,xp,level_start,next_level};
+}
+
 function growthSummary(growth){
   if(!growth)return '';
-  const {level,xp,level_start:start,next_level:next}=growth;
-  const remaining=next===null?'已满级':`再得 ${next-xp} 经验升级`;
-  return `<section class="frog-growth" aria-label="奶蛙成长">
-    <div><strong>奶蛙 Lv.${level}</strong><small>累计 ${xp} 经验</small></div>
-    <progress aria-label="本级经验" value="${next===null?1:xp-start}" max="${next===null?1:next-start}"></progress>
+  const pet=activeManualPet(growth);
+  const {level,xp,level_start:start,next_level:next}=pet;
+  const remaining=next===null||next===undefined?'已满级':`再得 ${Math.max(0,next-xp)} 经验升级`;
+  return `<section class="frog-growth" aria-label="${esc(pet.name)}成长">
+    <div><strong>${esc(pet.name)} Lv.${level}</strong><small>累计 ${xp} 经验</small></div>
+    <progress aria-label="本级经验" value="${next===null||next===undefined?1:Math.max(0,xp-start)}" max="${next===null||next===undefined?1:Math.max(1,next-start)}"></progress>
     <small role="status">${remaining}</small>
   </section>`;
 }
 
 // Rasterize the SVG noise once while idle, outside the click-to-open path.
 function warmManual(){
+  const pet=activeManualPet(ui.state?.identity?.growth);
   const art=new Image();
-  art.src='/static/milk/reading.svg';
+  art.src=pet.art;
   const paper=new Image();
   paper.onload=()=>{
     const tile=document.createElement('canvas');
@@ -708,7 +733,8 @@ function starter(){
   const tasks=[['agreement','制定寝室公约'],['affairs','记账与结清'],['settings','试换头像和昵称']];
   const finished=tasks.every(([key])=>steps.includes(key));
   const pending=!finished||['daily','weekly'].some(period=>growth?.[period]?.some(item=>!item.done));
-  const book='<span class="guide-book"><img src="/static/milk/brand.svg" alt=""></span>';
+  const pet=activeManualPet(growth);
+  const book=`<span class="guide-book"><img src="${esc(pet.cover)}" alt=""></span>`;
   const key='milk-gift:'+(ui.state.identity.companion?.room||ui.state.room_id)+':'+ui.member;
   if(ui.giftKey!==key){
     if(!ui.giftKey)(window.requestIdleCallback||window.setTimeout)(warmManual);
@@ -717,12 +743,12 @@ function starter(){
   }
   if(ui.gift)return giftScene(book);
   if(ui.tour)return practiceNote();
-  if(!ui.bookOpen)return `<button class="guide-launch ${pending?'new':''}" data-action="starter-open" aria-label="奶蛙修炼手册">${book}</button>`;
+  if(!ui.bookOpen)return `<button class="guide-launch ${pending?'new':''}" data-action="starter-open" aria-label="${esc(pet.title)}">${book}</button>`;
   return `<div class="manual-layer" role="dialog" aria-modal="true" aria-labelledby="manual-title">
     <div class="manual-spread">
       <section class="manual-sheet manual-life">
-        <h2 id="manual-title">奶蛙修炼手册</h2>
-        <img src="/static/milk/reading.svg" alt="奶蛙在荷叶上看书">
+        <h2 id="manual-title">${esc(pet.title)}</h2>
+        <img src="${esc(pet.art)}" alt="${esc(pet.alt)}">
         ${growthSummary(growth)}
       </section>
       <section class="manual-sheet manual-list">

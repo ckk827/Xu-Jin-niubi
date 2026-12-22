@@ -23,7 +23,7 @@
 .home-person b{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px}
 .review-member>span{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px}
 
-.achievement-panel{margin-bottom:22px}
+.achievement-panel{margin:24px 0 0;padding-top:20px;border-top:1px solid #e5eadf}
 .achievement-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;margin-bottom:14px}
 .achievement-head-title{display:inline-flex;align-items:center;gap:8px}
 .achievement-head strong{font-size:16px;color:#164638;letter-spacing:.02em}
@@ -121,7 +121,7 @@
 .achievement-banner-desc{font-size:12.5px;color:#d6e9df;line-height:1.4}
 
 /* Milk-family partner showcase in Settings -> Personal */
-.partner-panel{margin:0 0 22px}
+.partner-panel{margin:24px 0 0;padding-top:20px;border-top:1px solid #e5eadf}
 .partner-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;margin-bottom:14px}
 .partner-head-title{display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px}
 .partner-head strong{font-size:16px;color:#164638;letter-spacing:.02em}
