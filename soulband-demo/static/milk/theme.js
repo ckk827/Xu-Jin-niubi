@@ -484,6 +484,18 @@ function stopBossBgm(s){
   s.bgm=null;
 }
 
+function playBossBgm(s,url,volume=0.50){
+  stopBossBgm(s);
+  if(!s)return;
+  try{
+    const audio=new Audio(url);
+    audio.loop=true;
+    audio.volume=volume;
+    audio.play().catch(()=>{});
+    s.bgm=audio;
+  }catch{}
+}
+
 function openBossBattle(){
   stopBossBgm(bossState);
   openModal(`<section class="boss-stage-modal">
@@ -492,15 +504,9 @@ function openBossBattle(){
     <div class="boss-command-deck" aria-live="polite"></div></section>`);
   const modal=document.getElementById('modal');
   const stageEl=document.querySelector('#modal .boss-arena-stage');
-  let bgm=null;
-  try{
-    bgm=new Audio('/static/milk/boss/boss_battle_bgm.wav');
-    bgm.loop=true;
-    bgm.volume=0.42;
-    bgm.play().catch(()=>{});
-  }catch{}
-  const state={stageEl,deck:stageEl.nextElementSibling,hp:100,showGatherNotice:false,bgm};
+  const state={stageEl,deck:stageEl.nextElementSibling,hp:100,showGatherNotice:false,bgm:null};
   bossState=state;
+  playBossBgm(state,'/static/milk/boss/boss_battle_bgm.wav?v=epic2',0.50);
   modal?.addEventListener('close',()=>{
     stopBossBgm(state);
     if(state.showGatherNotice){
@@ -514,7 +520,7 @@ function openBossBattle(){
 function enterRound(s,index){
   const round=BOSS_ROUNDS[index];
   Object.assign(s,{index,round,enemyHp:round.hp,line:0});
-  if(s.bgm)try{s.bgm.volume=index===2?0.52:0.42;}catch{}
+  if(s.bgm)try{s.bgm.volume=index===2?0.62:0.50;}catch{}
   s.stageEl.classList.toggle('is-final',index===2);
   s.stageEl.innerHTML=`
     <img class="boss-sprite is-enemy entering" alt="${round.name}" src="/static/milk/boss/enemy_${round.id}.png">
@@ -609,11 +615,13 @@ async function bossNext(){
     s.phase='playing';
     s.deck.textContent='GPT 娘发动了终极一击！';
     s.stageEl.classList.add('ultimate');
+    stopBossBgm(s);
     battleSound('boom');
     if(!await battlePause(s,720))return;
     battleEffect(s,'boss-flash');
     changeHp(s,'player',1,'-999');
     s.stageEl.classList.add('is-critical');
+    playBossBgm(s,'/static/milk/boss/boss_tragic_bgm.wav?v=tragic1',0.54);
     if(!await battlePause(s,650))return;
     s.stageEl.classList.remove('ultimate');
     s.phase='critical';
