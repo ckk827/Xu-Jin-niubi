@@ -117,6 +117,19 @@ def main():
     configure(profile, "first-run/" + Path(os.environ["SOULBAND_DB"]).parent.name if first_run else edition)
     # Keep persistent profile data, but avoid stale or locked Chromium HTTP caches.
     profile.setHttpCacheType(QWebEngineProfile.MemoryHttpCache)
+    def handle_download(download):
+        from PySide6.QtWidgets import QFileDialog
+        suggested = download.downloadFileName() or "soulband-backup.sqlite3"
+        default_dir = str(Path.home() / "Desktop" / suggested) if (Path.home() / "Desktop").is_dir() else str(Path.home() / suggested)
+        target, _ = QFileDialog.getSaveFileName(window, "保存宿伴备份文件", default_dir, "SQLite 备份 (*.sqlite3);;所有文件 (*.*)")
+        if not target:
+            download.cancel()
+            return
+        dest = Path(target)
+        download.setDownloadDirectory(str(dest.parent))
+        download.setDownloadFileName(dest.name)
+        download.accept()
+    profile.downloadRequested.connect(handle_download)
     view.setPage(QWebEnginePage(profile, view))
     stack = QStackedWidget()
     from startup_intro import StartupIntro

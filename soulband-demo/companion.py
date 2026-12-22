@@ -8,7 +8,38 @@ import json
 from pathlib import Path
 from PySide6.QtCore import QObject, QEvent, Qt, QTimer, QSize, QRect, QPoint
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QMenu, QSystemTrayIcon, QPushButton
+
+ENCOUNTER_PAIRS = {
+    frozenset(("milk_frog", "soy_milk")): {"milk_frog": "大姐头来啦！", "soy_milk": "哼，表现不错嘛"},
+    frozenset(("milk_dog", "milk_egg")): {"milk_dog": "滚过来一起玩！", "milk_egg": "慢点，壳要晃晕啦"},
+    frozenset(("milk_capy", "milk_mouse")): {"milk_capy": "一起发会儿呆吗", "milk_mouse": "分你一小块奶酪！"},
+    frozenset(("milk_frog", "milk_dog")): {"milk_frog": "击个掌！", "milk_dog": "尾巴摇出残影啦！"},
+    frozenset(("milk_frog", "milk_egg")): {"milk_frog": "别滚太远呀", "milk_egg": "咕噜咕噜，稳着呢"},
+    frozenset(("milk_capy", "soy_milk")): {"milk_capy": "大姐头喝茶吗", "soy_milk": "本小姐只要冰豆奶"},
+    frozenset(("milk_mouse", "milk_dog")): {"milk_mouse": "别嗅我的零食袋！", "milk_dog": "就闻一下嘛！"},
+}
+ENCOUNTER_GENERAL = (
+    ("贴贴！", "贴贴～"),
+    ("击个掌！", "啪！配合默契"),
+    ("今天也一起摸鱼吗", "嘘，别被发现"),
+    ("好巧呀！", "刚好路过打个招呼"),
+)
+ENCOUNTER_ACTIONS = (("wave", "wave"), ("nuzzle", "tickle"), ("tilt", "wave"))
+
+
+def encounter_lines(char_a: str, char_b: str, turn: int = 0) -> tuple[str, str]:
+    """Return a cute paired greeting when two desktop pets meet."""
+    pair = frozenset((char_a, char_b))
+    if pair in ENCOUNTER_PAIRS and turn % 2 == 0:
+        mapping = ENCOUNTER_PAIRS[pair]
+        return mapping.get(char_a, "嗨！"), mapping.get(char_b, "嗨！")
+    if "soy_milk" in pair and char_a != char_b and turn % 2 == 0:
+        if char_a == "soy_milk":
+            return "都精神点，别丢奶家的脸！", "收到大姐头！"
+        return "收到大姐头！", "都精神点，别丢奶家的脸！"
+    left, right = ENCOUNTER_GENERAL[turn % len(ENCOUNTER_GENERAL)]
+    return left, right
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
@@ -71,6 +102,16 @@ class Companion(QObject):
         self.timeout = QTimer(self)
         self.timeout.setSingleShot(True)
         self.timeout.timeout.connect(self.bubble.hide)
+        self._encounter_bubbles: dict[str, QLabel] = {}
+        self._encounter_timers: dict[str, QTimer] = {}
+        self._encounter_cooldown: dict[frozenset[str], float] = {}
+        self._encounter_pet_cd: dict[str, float] = {}
+        self._encounter_turn = 0
+        self.encounter_timer = QTimer(self)
+        self.encounter_timer.setInterval(650)
+        self.encounter_timer.timeout.connect(self.check_encounters)
+        if not trial:
+            self.encounter_timer.start()
         self.pet.installEventFilter(self)
         window.installEventFilter(self)
         QApplication.instance().aboutToQuit.connect(self.shutdown)
@@ -99,6 +140,7 @@ class Companion(QObject):
         if visible:
             self.restore_pet = self.restore_pet or self.pet.isVisible()
             self.bubble.hide()
+            self.clear_encounter_bubbles()
             self.set_pets_visible(False)
             self.toggle.setEnabled(False)
         else:
@@ -302,6 +344,7 @@ class Companion(QObject):
                 pet.hide()
 
     def remove_extra(self, key):
+        self._hide_encounter_bubble(key)
         pet = self.extra_pets.pop(key)
         pet.timer.stop()
         pet.hide()
@@ -309,6 +352,100 @@ class Companion(QObject):
         pet.companion = None
         pet.close()
         pet.deleteLater()
+
+    def _hide_encounter_bubble(self, key: str):
+        timer = self._encounter_timers.pop(key, None)
+        if timer:
+            timer.stop()
+            timer.deleteLater()
+        label = self._encounter_bubbles.pop(key, None)
+        if label:
+            label.hide()
+            label.deleteLater()
+
+    def clear_encounter_bubbles(self):
+        for key in list(self._encounter_bubbles):
+            self._hide_encounter_bubble(key)
+
+    def _show_encounter_bubble(self, pet, text: str):
+        key = getattr(pet, "character", "milk_frog")
+        self._hide_encounter_bubble(key)
+        label = QLabel(text, None)
+        label.setWindowFlags(
+            Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
+        )
+        label.setAttribute(Qt.WA_ShowWithoutActivating)
+        label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        label.setAttribute(Qt.WA_TranslucentBackground)
+        label.setStyleSheet(
+            "QLabel{background:#fff8db;color:#1d5446;border:1.5px solid #e7c86b;"
+            "border-radius:14px;padding:5px 11px;font-size:13px;font-weight:600;}"
+        )
+        label.adjustSize()
+        rect = pet.frameGeometry()
+        area = pet.screen().availableGeometry() if pet.screen() else QApplication.primaryScreen().availableGeometry()
+        x = rect.center().x() - label.width() // 2
+        y = rect.top() - label.height() - 4
+        if y < area.top():
+            y = rect.bottom() + 4
+        label.move(
+            max(area.left(), min(x, area.right() - label.width())),
+            max(area.top(), min(y, area.bottom() - label.height())),
+        )
+        label.show()
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda k=key: self._hide_encounter_bubble(k))
+        timer.start(2800)
+        self._encounter_bubbles[key] = label
+        self._encounter_timers[key] = timer
+
+    def check_encounters(self):
+        if self.stopping or self.waiting or (self.chat and self.chat.isVisible()):
+            return
+        visible = [
+            p for p in self.pets()
+            if p.isVisible() and not p.quiet and not p.down and not p.menu_open
+        ]
+        if len(visible) < 2:
+            return
+        now = time.monotonic()
+        for i, a in enumerate(visible):
+            ca = getattr(a, "character", "milk_frog")
+            if now - self._encounter_pet_cd.get(ca, 0.0) < 7.0:
+                continue
+            ra = a.frameGeometry()
+            for b in visible[i + 1:]:
+                cb = getattr(b, "character", "milk_frog")
+                if ca == cb or now - self._encounter_pet_cd.get(cb, 0.0) < 7.0:
+                    continue
+                pair = frozenset((ca, cb))
+                if now - self._encounter_cooldown.get(pair, 0.0) < 14.0:
+                    continue
+                rb = b.frameGeometry()
+                dx = ra.center().x() - rb.center().x()
+                dy = ra.center().y() - rb.center().y()
+                if dx * dx + dy * dy <= 195 * 195 or ra.adjusted(-12, -12, 12, 12).intersects(rb):
+                    self._encounter_cooldown[pair] = now
+                    self._encounter_pet_cd[ca] = now
+                    self._encounter_pet_cd[cb] = now
+                    self._trigger_encounter(a, b)
+                    return
+
+    def _trigger_encounter(self, a, b):
+        ca = getattr(a, "character", "milk_frog")
+        cb = getattr(b, "character", "milk_frog")
+        turn = self._encounter_turn
+        self._encounter_turn += 1
+        line_a, line_b = encounter_lines(ca, cb, turn)
+        act_a, act_b = ENCOUNTER_ACTIONS[turn % len(ENCOUNTER_ACTIONS)]
+        side_a = 1 if b.frameGeometry().center().x() >= a.frameGeometry().center().x() else -1
+        if a.action in ("idle", "glance", "nap") and not a.glide:
+            a.act(act_a, side_a)
+        if b.action in ("idle", "glance", "nap") and not b.glide:
+            b.act(act_b, -side_a)
+        self._show_encounter_bubble(a, line_a)
+        self._show_encounter_bubble(b, line_b)
 
     def place_extra(self, pet):
         screen = self.pet.screen()
@@ -516,6 +653,7 @@ class Companion(QObject):
 
     def hide_pet(self):
         self.bubble.hide()
+        self.clear_encounter_bubbles()
         self.set_pets_visible(False)
         self.toggle.setText("显示奶蛙")
         if not self.tray.isSystemTrayAvailable():
@@ -551,6 +689,8 @@ class Companion(QObject):
 
     def shutdown(self):
         self.stopping = True
+        self.encounter_timer.stop()
+        self.clear_encounter_bubbles()
         self.detach_room()
         if self.chat:
             self.chat.close()

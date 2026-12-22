@@ -227,3 +227,67 @@ def archive_room() -> Path:
         finally:
             source.close()
     return target
+
+
+def export_snapshot_bytes() -> bytes:
+    """Create a self-contained SQLite snapshot and return its bytes."""
+    import tempfile
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with LOCK:
+        with connection():
+            pass
+        tmp_dir = Path(tempfile.mkdtemp(prefix="soulband-export-"))
+        target = tmp_dir / "snapshot.sqlite3"
+        try:
+            source = sqlite3.connect(DB_PATH, timeout=10)
+            try:
+                source.execute("VACUUM INTO ?", (str(target),))
+            finally:
+                source.close()
+            return target.read_bytes()
+        finally:
+            target.unlink(missing_ok=True)
+            try:
+                tmp_dir.rmdir()
+            except OSError:
+                pass
+
+
+def restore_from_sqlite(source_path: Path) -> dict:
+    """Validate and atomically restore a SQLite backup into DB_PATH."""
+    check_conn = sqlite3.connect(f"file:{source_path.as_posix()}?mode=ro", uri=True, timeout=5)
+    try:
+        integrity = check_conn.execute("PRAGMA quick_check").fetchone()
+        if not integrity or integrity[0] != "ok":
+            raise ValueError("备份文件校验未通过，可能已损坏")
+        row = check_conn.execute("SELECT value FROM app_state WHERE id=1").fetchone()
+        if not row:
+            raise ValueError("备份文件缺少寝室主数据（app_state）")
+        parsed = json.loads(row[0])
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("members"), list):
+            raise ValueError("备份文件数据结构不完整")
+    except sqlite3.Error as exc:
+        raise ValueError("不是有效的宿伴 SQLite 备份文件") from exc
+    finally:
+        check_conn.close()
+
+    with LOCK:
+        if DB_PATH.exists():
+            backup("before-import", keep=10)
+        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        src = sqlite3.connect(f"file:{source_path.as_posix()}?mode=ro", uri=True, timeout=10)
+        dst = sqlite3.connect(DB_PATH, timeout=10)
+        try:
+            src.backup(dst)
+            dst.commit()
+        finally:
+            dst.close()
+            src.close()
+        restored = read()
+    return {
+        "ok": True,
+        "revision": restored.get("revision", 1),
+        "members": len(restored.get("members", [])),
+        "tasks": len(restored.get("tasks", [])),
+        "bills": len(restored.get("bills", [])),
+    }

@@ -1086,6 +1086,14 @@ function settings(){
         <p class="fineprint">符合已生效公约的提醒条件时，相关成员可能收到通知。</p>
         ${s.analysis?`<p>${esc(s.analysis.source)} · ${esc(s.analysis.elapsed)} 秒</p><p>${esc(s.analysis.summary)}</p><p>${esc(s.analysis.blocked.join('；'))}</p>`:''}
       </section>
+      ${host&&s.identity?.member_id==='m1'?`<section class="panel"><div class="panel-title">数据备份与恢复</div>
+        <div class="inline-actions">
+          <button type="button" class="btn small secondary" data-action="export-backup">导出寝室备份</button>
+          <button type="button" class="btn small secondary" data-action="import-backup">从备份恢复</button>
+        </div>
+        <input id="backup-import-file" type="file" accept=".sqlite3,.db" hidden>
+        <p class="fineprint">包含寝室公约、公共账本、值日任务、宠物成长与成就记录；恢复前会自动保留一份当前快照。</p>
+      </section>`:''}
       ${s.identity?.edition==='developer'&&host&&s.identity.member_id==='m1'
         ?devCheatPanel(s.identity.growth?.characters||[]):''}</div>`
   };
@@ -1093,6 +1101,52 @@ function settings(){
     <nav class="settings-menu" aria-label="设置分类">${tabs}</nav>
     <div class="settings-body">${(views[id]||views.personal)()}</div></div>`;
 }
+
+document.addEventListener('click',event=>{
+  const exp=event.target.closest('[data-action="export-backup"]');
+  if(exp){
+    event.preventDefault();
+    const a=document.createElement('a');
+    a.href='/api/admin/backup/export';
+    a.download='';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast('正在导出寝室备份文件…');
+    return;
+  }
+  const imp=event.target.closest('[data-action="import-backup"]');
+  if(imp){
+    event.preventDefault();
+    const input=document.getElementById('backup-import-file');
+    if(input){input.value='';input.click();}
+    return;
+  }
+});
+document.addEventListener('change',async event=>{
+  if(event.target?.id!=='backup-import-file')return;
+  const file=event.target.files?.[0];
+  if(!file)return;
+  if(!window.confirm(`确认用备份文件「${file.name}」恢复数据？\n恢复前系统会自动备份当前数据，完成后将重新加载页面。`)){
+    event.target.value='';
+    return;
+  }
+  try{
+    const res=await fetch('/api/admin/backup/import',{
+      method:'POST',
+      headers:{'Content-Type':'application/octet-stream'},
+      body:file
+    });
+    const data=await res.json().catch(()=>({}));
+    if(!res.ok)throw Error(data.detail||'恢复备份失败');
+    toast(`已恢复备份（${data.members} 位成员 · ${data.bills} 笔账单），正在刷新…`);
+    setTimeout(()=>window.location.reload(),350);
+  }catch(err){
+    toast(err.message||'恢复备份失败');
+  }finally{
+    event.target.value='';
+  }
+});
 
 const MANUAL_PET_ASSETS={
   milk_frog:{name:'奶蛙',art:'/static/milk/reading.svg',cover:'/static/milk/brand.svg',alt:'奶蛙在荷叶上看书'},

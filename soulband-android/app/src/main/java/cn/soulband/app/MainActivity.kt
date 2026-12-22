@@ -76,7 +76,7 @@ class MainActivity : Activity() {
         }
         root.addView(text("SOULBAND · ANDROID", 11f, purple))
         root.addView(text("宿伴，随身的一点默契。", 27f, Color.rgb(58, 48, 78)).apply { setTypeface(null, Typeface.BOLD) })
-        root.addView(text("原生业务与采集测试版 v0.5\n在你授权后，只传达必要的设备状态。"))
+        root.addView(text("原生业务与采集测试版 v0.5.2\n在你授权后，只传达必要的设备状态。"))
         val business = card("寝室业务")
         button(business, "进入公约、协商与公共事务") {
             if (Store.get(this, "token").isBlank()) toast("请先用电脑提供的配对码绑定本人身份")

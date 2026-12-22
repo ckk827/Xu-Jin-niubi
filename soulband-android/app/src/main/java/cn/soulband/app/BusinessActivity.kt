@@ -24,6 +24,7 @@ class BusinessActivity : Activity() {
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun array(key: String) = state.optJSONArray(key) ?: JSONArray()
     private fun objects(a: JSONArray): List<JSONObject> = (0 until a.length()).map { a.getJSONObject(it) }
+    private fun yuan(cents: Int) = String.format(java.util.Locale.US, "¥%.2f", cents / 100.0)
     private fun name(id: String) = objects(array("members")).firstOrNull { it.getString("id") == id }?.getString("name") ?: id
     private fun recordStatus(value: String) = mapOf("active" to "已生效", "draft" to "待审核", "archived" to "已归档", "revoked" to "已撤销", "expired" to "已到期", "pending" to "待审批", "approved" to "已同意", "rejected" to "已拒绝", "public" to "寝室公开", "private" to "仅本人")[value] ?: value
     private fun activityStatus(value: String) = mapOf("active" to "有活动", "resting" to "可能休息", "unknown" to "未知", "idle" to "持续无操作", "away" to "短暂无操作", "simulation" to "人工模拟", "windows_live" to "Windows 实测", "android_live" to "Android 实测")[value] ?: value
@@ -284,11 +285,29 @@ class BusinessActivity : Activity() {
             button("同意互换 ${s.getString("id")}") { mutate("/swaps/${s.getString("id")}/vote", json("approve" to true)) }; button("拒绝互换 ${s.getString("id")}") { mutate("/swaps/${s.getString("id")}/vote", json("approve" to false)) }
         } }
         heading("公共费用（仅记账，无支付）")
-        button("记录账单与参与人") {
+        button("按人数均分记账") {
             val people = objects(array("members")); val checked = BooleanArray(people.size) { true }
             AlertDialog.Builder(this).setTitle("选择参与分账的成员").setMultiChoiceItems(people.map { it.getString("name") }.toTypedArray(), checked) { _, n, v -> checked[n] = v }.setPositiveButton("下一步") { _, _ ->
-                form("记账", listOf("名称" to "", "金额（元）" to "")) { mutate("/bills", json("title" to it[0], "amount" to it[1], "participants" to JSONArray(people.filterIndexed { i, _ -> checked[i] }.map { it.getString("id") }))) }
+                form("按人数均分", listOf("名称" to "", "总金额（元）" to "")) { mutate("/bills", json("title" to it[0], "amount" to it[1], "split_mode" to "equal", "participants" to JSONArray(people.filterIndexed { i, _ -> checked[i] }.map { it.getString("id") }))) }
             }.setNegativeButton("取消", null).show()
+        }
+        button("手动记账（不均等分摊）") {
+            val people = objects(array("members"))
+            val fields = mutableListOf("账单名称" to "")
+            people.forEach { m -> fields.add("${m.getString("name")} 应付（元，不参与留空）" to "") }
+            form("手动记账", fields) { values ->
+                val titleText = values[0]
+                if (titleText.isBlank()) { toast("请输入账单名称"); return@form }
+                val shares = JSONArray()
+                people.forEachIndexed { idx, m ->
+                    val raw = values[idx + 1]
+                    if (raw.isNotBlank()) {
+                        shares.put(json("member_id" to m.getString("id"), "amount" to raw))
+                    }
+                }
+                if (shares.length() == 0) { toast("请至少为一位成员填写金额"); return@form }
+                mutate("/bills", json("title" to titleText, "split_mode" to "manual", "custom_shares" to shares))
+            }
         }
         val bills = objects(array("bills")).reversed()
         fun showBill(b: JSONObject) {
@@ -296,9 +315,10 @@ class BusinessActivity : Activity() {
             val shares = objects(b.getJSONArray("shares"))
             val settled = b.optJSONArray("settled") ?: JSONArray()
             val paid = (0 until settled.length()).map { settled.getString(it) }
-            note("${b.getString("title")} · ${b.getInt("total_cents")} 分\n" + shares.joinToString("\n") {
+            val modeTag = if (b.optString("split_mode") == "manual") " · 手动分账" else ""
+            note("${b.getString("title")}$modeTag · ${yuan(b.getInt("total_cents"))}\n" + shares.joinToString("\n") {
                 val member = it.getString("member_id")
-                "${name(member)}：${it.getInt("cents")} 分" + if (member in paid) " ✓" else ""
+                "${name(member)}：${yuan(it.getInt("cents"))}" + if (member in paid) " ✓" else ""
             })
             if (b.optBoolean("archived")) {
                 note(if (b.has("cancelled_at")) "已撤销" else "已结清")

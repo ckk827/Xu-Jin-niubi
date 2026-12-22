@@ -1254,13 +1254,55 @@ def backup_now(request: Request):
     return {"ok": True, "file": target.name, "folder": str(target.parent)}
 
 
+@app.get("/api/admin/backup/export")
+def export_backup(request: Request):
+    if not access.local(request):
+        raise HTTPException(403, "导出备份只允许在宿主机本机执行")
+    raw = db.export_snapshot_bytes()
+    stamp = datetime.now(db.LOCAL_TZ).strftime("%Y%m%d-%H%M%S")
+    filename = f"soulband-backup-{stamp}.sqlite3"
+    return Response(
+        content=raw,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.post("/api/admin/backup/import")
+async def import_backup(request: Request):
+    if not access.local(request):
+        raise HTTPException(403, "恢复备份只允许在宿主机本机执行")
+    raw = await request.body()
+    if not raw or len(raw) < 100 or not raw.startswith(b"SQLite format 3\x00"):
+        raise HTTPException(400, "请选择有效的宿伴 .sqlite3 备份文件")
+    if len(raw) > 32 * 1024 * 1024:
+        raise HTTPException(413, "备份文件过大（上限 32 MB）")
+    import tempfile
+    tmp_dir = Path(tempfile.mkdtemp(prefix="soulband-import-"))
+    tmp_file = tmp_dir / "upload.sqlite3"
+    try:
+        tmp_file.write_bytes(raw)
+        return db.restore_from_sqlite(tmp_file)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    finally:
+        tmp_file.unlink(missing_ok=True)
+        try:
+            tmp_dir.rmdir()
+        except OSError:
+            pass
+
+
 @app.get("/")
 def index(theme: str = ''):
     # Revalidate every load: the desktop window keeps its own HTTP cache, and a
     # stale index.html would hide static asset updates (scripts, styles).
     if theme == "milk" or os.environ.get("SOULBAND_MILK_UI") == "1":
         html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=life17"><script defer src="/static/milk/theme.js?v=life17"></script>'
+        theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=life18"><script defer src="/static/milk/theme.js?v=life18"></script>'
         return Response(html.replace("</head>", theme + "</head>"), media_type="text/html",
                         headers={"Cache-Control": "no-cache"})
     return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-cache"})
@@ -1268,7 +1310,9 @@ def index(theme: str = ''):
 
 @app.get("/downloads/soulband.apk",include_in_schema=False)
 def download_android():
-    apk = ROOT.parent / "output" / "apk" / "Soulband-v0.5.1-debug.apk"
+    apk_dir = ROOT.parent / "output" / "apk"
+    candidates = sorted(apk_dir.glob("Soulband-v*-debug.apk")) if apk_dir.is_dir() else []
+    apk = candidates[-1] if candidates else (apk_dir / "Soulband-v0.5.2-debug.apk")
     if not apk.is_file():
         raise HTTPException(404,"APK 尚未构建，请先执行 soulband-android/Build-APK.ps1")
     return FileResponse(apk,media_type="application/vnd.android.package-archive",filename=apk.name,headers={"Cache-Control":"no-store"})
