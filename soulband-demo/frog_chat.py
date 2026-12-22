@@ -1003,7 +1003,7 @@ class Chat(QDialog):
         self.pet_name = _character_detail(self.room.character)["name"]
         self.room_title.setText(f"{self.pet_name}的小屋")
         self.setWindowTitle(f"和{self.pet_name}聊聊 · 宿伴")
-        if changed and not self.history and getattr(self, "opening_bubble", None) is not None:
+        if changed and not getattr(self, "history", None) and getattr(self, "opening_bubble", None) is not None:
             greeting = opening_for(self.room.character)
             self.opening_bubble.setText(greeting)
             width = max(self.opening_bubble.fontMetrics().horizontalAdvance(line) for line in greeting.split("\n"))

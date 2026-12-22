@@ -193,7 +193,7 @@ document.addEventListener('submit',async event=>{
     'adjustment-form':()=>api('/adjustments','POST',{clause_id:val('adjust-clause'),reason:val('adjust-reason'),starts:val('adjust-start'),ends:val('adjust-end')}),
     'opinion-preview-form':async()=>{const category=val('opinion-category');ui.opinion={...await api('/opinions/preview','POST',{text:val('opinion-raw'),category}),category};},
     'opinion-commit-form':async()=>{await api('/opinions','POST',{category:ui.opinion.category,neutral:val('opinion-neutral')});ui.opinion=null;},
-    'task-create-form':async()=>{await api('/tasks','POST',{title:val('task-title'),owner:val('task-owner'),due:val('task-due')});closeModal();},
+    'task-create-form':async()=>{await api('/tasks','POST',{title:val('task-title'),owner:val('task-owner'),due:document.getElementById('task-due')?.value||ui.state.clock.date});closeModal();},
     'swap-form':async()=>{await api('/swaps','POST',{task_id:val('swap-own'),other_task_id:val('swap-other')});closeModal();},
     'participation-form':()=>api('/participation','PUT',{devices:[...document.querySelectorAll('[name="participant-device"]:checked')].map(v=>v.value)})
   };
@@ -225,7 +225,7 @@ document.addEventListener('click',event=>{
 function affairsTaskModal(kind){
   const s=ui.state;
   const forms={
-'task-create-form':{title:'新增公共任务',html:`<form id="task-create-form"><div class="field"><label for="task-title">任务内容</label><input id="task-title" required maxlength="120"></div><div class="field"><label for="task-owner">负责人</label><select id="task-owner">${optionMembers()}</select></div><div class="field"><label for="task-due">到期日期</label><input id="task-due" type="date" value="${s.clock.date}" required></div><button class="btn">创建公共任务</button></form>`},
+'task-create-form':{title:'新增公共任务',html:`<form id="task-create-form"><div class="field"><label for="task-title">任务名称</label><input id="task-title" required maxlength="120" placeholder="例如：清运垃圾 / 清理公共地面"></div><div class="field"><label for="task-owner">负责人</label><select id="task-owner">${optionMembers()}</select></div><button class="btn">创建任务</button></form>`},
 'swap-form':{title:'申请任务互换',html:`<form id="swap-form"><div class="field"><label for="swap-own">我的未完成任务</label><select id="swap-own">${taskOptions(true)}</select></div><div class="field"><label for="swap-other">希望交换的任务</label><select id="swap-other">${taskOptions(false)}</select></div><button class="btn secondary">申请互换</button></form>`},
   };
   const form=forms[kind];if(!form)return;

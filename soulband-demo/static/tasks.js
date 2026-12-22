@@ -7,7 +7,7 @@ function tasksDeleteModal(){
 function taskLines(editable=false,tasks=ui.state.tasks){
   return tasks.map(t=>{
     const m=person(t.owner),manage=editable&&canManageTask(t);
-    return `<div class="task-line" data-task-id="${esc(t.id)}"><button class="check ${t.done?'done':''}" data-action="toggle-task" data-id="${esc(t.id)}" aria-label="${t.done?'取消完成':'完成'}${esc(t.title)}" ${t.owner!==ui.member?'disabled data-fixed-disabled="true"':''}>${t.done?icon('check',12):''}</button>${window.milkTheme?.task(t.title) || ''}<div class="task-info ${t.done?'completed':''}"><strong>${esc(t.title)}</strong><small>${esc(t.due)} · ${esc(m.name)}负责</small>${editable&&t.standard?`<small>${esc(t.standard)}</small>`:''}</div>${avatar(m,'task-avatar')}${manage?`<div class="task-controls"><button class="text-button" data-action="task-edit" data-id="${esc(t.id)}" aria-label="编辑任务：${esc(t.title)}">编辑</button></div>`:''}</div>`;
+    return `<div class="task-line" data-task-id="${esc(t.id)}"><button class="check ${t.done?'done':''}" data-action="toggle-task" data-id="${esc(t.id)}" aria-label="${t.done?'取消完成':'完成'}${esc(t.title)}" ${t.owner!==ui.member?'disabled data-fixed-disabled="true"':''}>${t.done?icon('check',12):''}</button>${window.milkTheme?.task(t.title) || ''}<div class="task-info ${t.done?'completed':''}"><strong>${esc(t.title)}</strong><small>${window.milkTheme?`${esc(m.name)}负责`:`${esc(t.due)} · ${esc(m.name)}负责`}</small>${!window.milkTheme&&editable&&t.standard?`<small>${esc(t.standard)}</small>`:''}</div>${avatar(m,'task-avatar')}${manage?`<div class="task-controls"><button class="text-button" data-action="task-edit" data-id="${esc(t.id)}" aria-label="编辑任务：${esc(t.title)}">编辑</button></div>`:''}</div>`;
   }).join('');
 }
 function taskSettingsSummary(){
@@ -60,8 +60,7 @@ function updateTaskSettingPreview(){
 }
 function taskEditDialog(id){
   const t=ui.state.tasks.find(t=>t.id===id);if(!t)return;
-  const due=/^\d{4}-\d{2}-\d{2}$/.test(t.due)?t.due:ui.state.clock.date;
-  taskDialog('编辑单次任务',`<form id="task-edit-form" data-id="${esc(id)}"><div class="field"><label for="edit-task-title">任务内容</label><input id="edit-task-title" maxlength="120" value="${esc(t.title)}" required></div><div class="field"><label for="edit-task-owner">负责人</label><select id="edit-task-owner">${ui.state.members.map(m=>`<option value="${m.id}" ${m.id===t.owner?'selected':''}>${esc(m.name)}</option>`).join('')}</select></div><div class="field"><label for="edit-task-due">到期日期</label><input id="edit-task-due" type="date" value="${esc(due)}" required></div><div class="field"><label for="edit-task-standard">完成标准</label><textarea id="edit-task-standard" maxlength="500">${esc(t.standard||'')}</textarea></div><p class="fineprint">只修改这一项，不改变后续排班。关联的待审批互换将取消。</p><div class="modal-footer"><button class="btn">保存单次任务</button></div></form>`);
+  taskDialog('编辑任务',`<form id="task-edit-form" data-id="${esc(id)}"><div class="field"><label for="edit-task-title">任务名称</label><input id="edit-task-title" maxlength="120" value="${esc(t.title)}" required></div><div class="field"><label for="edit-task-owner">负责人</label><select id="edit-task-owner">${ui.state.members.map(m=>`<option value="${m.id}" ${m.id===t.owner?'selected':''}>${esc(m.name)}</option>`).join('')}</select></div><div class="modal-footer"><button class="btn">保存任务</button></div></form>`);
 }
 function confirmTaskRemoval(id,setting=false){
   const record=(setting?ui.state.task_settings:ui.state.tasks).find(t=>t.id===id);if(!record)return;
@@ -106,7 +105,12 @@ document.addEventListener('submit',event=>{
   if(!['task-setting-form','task-edit-form'].includes(form.id))return;
   event.preventDefault();if(ui.busy)return;
   const val=id=>document.getElementById(id).value;
-  if(form.id==='task-edit-form')return act(async()=>{await api('/tasks/'+form.dataset.id,'PUT',{title:val('edit-task-title'),owner:val('edit-task-owner'),due:val('edit-task-due'),standard:val('edit-task-standard')});closeModal();},'单次任务已更新。');
+  if(form.id==='task-edit-form'){
+    const existing=ui.state.tasks.find(t=>t.id===form.dataset.id);
+    const due=document.getElementById('edit-task-due')?.value||existing?.due||ui.state.clock.date;
+    const standard=document.getElementById('edit-task-standard')?.value??existing?.standard??'';
+    return act(async()=>{await api('/tasks/'+form.dataset.id,'PUT',{title:val('edit-task-title'),owner:val('edit-task-owner'),due,standard});closeModal();},'任务已更新。');
+  }
   const members=[...form.querySelectorAll('[name="setting-member"]:checked')].map(input=>input.value);
   if(!members.length)return toast('请至少选择一位值班人员。');
   const data={title:val('setting-title'),standard:val('setting-standard'),start:val('setting-start'),mode:val('setting-mode'),days:Number(val('setting-days')),members,enabled:val('setting-mode')==='batch'||document.getElementById('setting-enabled').checked,revision:Number(form.dataset.revision)};
