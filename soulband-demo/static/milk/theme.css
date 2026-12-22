@@ -319,7 +319,12 @@ progress::-webkit-progress-value{background:#65ac8a}
 .settings-menu button[aria-current]:after{content:"";width:7px;height:7px;margin-left:auto;border-right:2px solid;border-top:2px solid;transform:rotate(45deg)}
 .settings-body,.settings-body .panel,.settings-body .field{min-width:0}
 .settings-body .panel{border:1px solid var(--line-soft);padding:24px 28px}
-.settings-body .settings-grid{align-items:start;grid-template-columns:repeat(2,minmax(0,1fr))}
+.settings-body .settings-grid{align-items:stretch;grid-template-columns:repeat(2,minmax(0,1fr))}
+.settings-body .settings-remind-panel{grid-column:1/-1}
+.settings-body #identity-select{
+  display:block;width:100%;max-width:260px;height:42px;margin:6px 0 10px;padding:0 12px;
+  border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink);font-size:14px
+}
 .settings-body .member-overview{align-items:stretch;margin-bottom:20px}
 .settings-body .member-overview #member-add-form{gap:8px}
 .settings-body .member-overview #member-add-form .field{flex-basis:130px}
@@ -334,7 +339,18 @@ progress::-webkit-progress-value{background:#65ac8a}
 .settings-body .radio-group{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .settings-body .radio-group button{padding:13px 4px}
 .settings-body .radio-group button.selected:before{content:"✓";margin-right:6px}
-.settings-body #participation-form .check-row{display:flex;gap:22px;flex-wrap:wrap}
+.settings-body #participation-form .check-row{display:flex;flex-direction:row;gap:12px;flex-wrap:wrap;margin:10px 0 14px}
+.settings-body #participation-form .check-row label{
+  padding:8px 14px;border-radius:12px;background:#fcfbf3;border:1px solid #e7e5d2;font-weight:500
+}
+.frog-avatars{
+  display:grid !important;grid-template-columns:repeat(auto-fill,minmax(142px,1fr));gap:10px;align-items:stretch
+}
+.frog-avatars legend{grid-column:1/-1;margin-bottom:2px}
+.frog-avatars label{
+  width:100%;height:48px;justify-content:flex-start;box-sizing:border-box;margin:0
+}
+.avatar-upload-row{margin-top:8px}
 @media(max-width:1060px){
  .settings-layout{grid-template-columns:184px minmax(0,1fr);gap:16px}
  .settings-menu{padding:10px}
@@ -541,14 +557,14 @@ body:has(#practice-shade){overflow-anchor:none}
  .settings-body .member-overview{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
 }
 .settings-body .member-panel{padding:22px}
-.member-panel .resident-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:18px}
-.member-panel .resident-card{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding:10px 11px;border-radius:16px;background:#fffaf0;border:1px solid #ece3cf}
-.member-panel .resident-person{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
-.member-panel .resident-person .avatar{flex:none;width:34px;height:34px;border-radius:50%;font-size:14px}
+.member-panel .resident-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:1fr;gap:12px;margin-bottom:18px}
+.member-panel .resident-card{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;padding:11px 12px;border-radius:16px;background:#fffaf0;border:1px solid #ece3cf}
+.member-panel .resident-person{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+.member-panel .resident-person .avatar{flex:none;width:36px;height:36px;border-radius:50%;font-size:14px}
 .member-panel .resident-meta{min-width:0;flex:1}
-.member-panel .resident-name{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;font-size:14px;line-height:1.4}
+.member-panel .resident-name{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;min-width:0;font-size:14px;line-height:1.4}
 .member-panel .resident-name strong{overflow-wrap:anywhere}
-.member-panel .resident-name .title-capsule{margin-left:0}
+.member-panel .resident-name .title-capsule{margin-left:0;max-width:100%;font-size:11.5px;padding:1px 7px}
 .member-panel .resident-me{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;background:#eef5ee;border:1px solid #cfe0cf;color:#21594c;font-size:12px;font-weight:700;line-height:1.5;white-space:nowrap}
 .member-panel .resident-devices{flex:none;min-height:32px;padding:4px 10px;margin:0;font-size:13px;white-space:nowrap;border:1px solid var(--brand-line);background:#eef5ee;color:var(--brand-strong)}
 .member-panel .resident-reason{margin:0}
@@ -653,12 +669,13 @@ body:has(#practice-shade){overflow-anchor:none}
   background:#21594c;color:#fff;box-shadow:0 3px 10px rgba(33,89,76,.22)
 }
 .bill-member-checks{
-  display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:1fr;gap:10px
 }
 .bill-member-checks label{
-  display:flex;align-items:center;gap:8px;padding:7px 10px;
-  background:#fcfbf3;border:1px solid #e7e5d2;border-radius:12px
+  display:flex;align-items:center;gap:8px;min-height:46px;padding:8px 12px;box-sizing:border-box;
+  background:#fcfbf3;border:1px solid #e7e5d2;border-radius:12px;min-width:0
 }
+.bill-member-checks .bill-member-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bill-member-checks .avatar,.bill-share-person .avatar{width:28px;height:28px;font-size:12px;flex:none}
 .bill-manual-list{
   display:flex;flex-direction:column;gap:8px;padding:10px 12px;

@@ -143,10 +143,10 @@ function clauseSource(clause){
 function memberSettings(s){
   if(!s.identity?.local_demo)return '';
   const limit=s.room_limits.max;
-  const reason=s.members.length>=limit?'寝室人数已达上限。':s.active_id?'添加成员前，请先在「寝室公约 → 调整与协商」中由全员同意撤销公约。':'';
+  const reason=s.members.length>=limit?'寝室人数已达上限。':s.active_id?'添加成员前，请先在「寝室公约」中由全员同意撤销当前公约。':'';
   const cards=s.members.map(m=>`<article class="resident-card">
     <div class="resident-person">${avatar(m)}<div class="resident-meta">
-      <div class="resident-name"><strong>${esc(m.name)}</strong>${titleBadge(m)}${m.id===ui.member?'<span class="resident-me">我</span>':''}</div>
+      <div class="resident-name"><strong>${esc(m.name)}</strong>${m.id===ui.member?'<span class="resident-me">我</span>':''}</div>
     </div></div>
     ${button('管理设备','member-devices','small secondary resident-devices','',`data-member="${esc(m.id)}"`)}
   </article>`).join('');
@@ -1081,7 +1081,7 @@ function settings(){
         <p class="fineprint">本机可切换成员并以该身份操作。切换后会关闭当前聊天，并暂停原成员的电脑采集。</p>
         <details id="seat-tools"><summary>同机演示</summary><div class="seat-links">${s.members.map(m=>`<a class="btn small secondary" href="/?seat=${encodeURIComponent(m.id)}" target="_blank" rel="noopener">${esc(m.name)}</a>`).join('')}</div>
         ${s.simulate_devices?button('电脑切回模拟','simulate-pc','secondary small'):''}</details></section>`:''}
-      <section class="panel"><div class="panel-title">提醒与判断</div>
+      <section class="panel settings-remind-panel"><div class="panel-title">提醒与判断</div>
         ${button('按公约检查提醒','analyze','secondary','bell')}
         <p class="fineprint">符合已生效公约的提醒条件时，相关成员可能收到通知。</p>
         ${s.analysis?`<p>${esc(s.analysis.source)} · ${esc(s.analysis.elapsed)} 秒</p><p>${esc(s.analysis.summary)}</p><p>${esc(s.analysis.blocked.join('；'))}</p>`:''}

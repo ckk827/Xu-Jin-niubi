@@ -558,7 +558,7 @@ function billFormHtml(){
     <button type="button" class="${manual?'active':''}" data-action="bill-mode" data-mode="manual">手动记账</button>
   </div>`;
   const equalFields=`<div class="field"><label for="bill-amount">总金额（元）</label><input id="bill-amount" value="${esc(draft.amount)}" inputmode="decimal" pattern="[0-9]{1,6}([.][0-9]{1,2})?" placeholder="例如：39.90" required></div>
-    <div class="field"><label>参与分账成员</label><div class="check-row bill-member-checks">${ui.state.members.map(m=>`<label><input name="bill-member" type="checkbox" value="${m.id}" ${draft.participants===null||draft.participants.includes(m.id)?'checked':''}> ${avatar(m)}<span>${esc(m.name)}${titleBadge(m)}</span></label>`).join('')}</div></div>`;
+    <div class="field"><label>参与分账成员</label><div class="check-row bill-member-checks">${ui.state.members.map(m=>`<label><input name="bill-member" type="checkbox" value="${m.id}" ${draft.participants===null||draft.participants.includes(m.id)?'checked':''}> ${avatar(m)}<span class="bill-member-name">${esc(m.name)}</span></label>`).join('')}</div></div>`;
   const manualFields=`<div class="field"><label>手动填写每人应付金额（不参与可留空或填 0）</label>
     <div class="bill-manual-list">${ui.state.members.map(m=>`<div class="bill-manual-row">
       <div class="bill-share-person">${avatar(m)}<span class="bill-share-name">${esc(m.name)}${titleBadge(m)}</span></div>
