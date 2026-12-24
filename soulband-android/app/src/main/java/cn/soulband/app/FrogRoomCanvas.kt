@@ -34,6 +34,8 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
     private var backgroundImage: Bitmap? = null
     private var sheetA: Bitmap? = null
     private var sheetB: Bitmap? = null
+    private val danceSheets = arrayOfNulls<Bitmap>(5)
+    @Volatile private var danceLoading = false
     private val src = Rect()
     private val cell = RectF(-135f, -261.56f, 135f, 25.31f)
     private val bounds = RectF(0f, 0f, SIDE, SIDE)
@@ -123,11 +125,44 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
         sheetB = decode("hd_${key}_b.webp")
     }
 
+    private fun preloadDance() {
+        if (!frog || danceLoading || danceSheets[0] != null) return
+        danceLoading = true
+        val appCtx = context.applicationContext
+        Thread {
+            val loaded = arrayOfNulls<Bitmap>(5)
+            for (i in 0 until 5) {
+                loaded[i] = runCatching {
+                    appCtx.assets.open("milk/frog_dance_$i.webp").use { BitmapFactory.decodeStream(it) }
+                }.getOrNull()
+            }
+            post {
+                danceLoading = false
+                if (!isAttachedToWindow || !frog) {
+                    loaded.forEach { it?.recycle() }
+                    return@post
+                }
+                for (i in 0 until 5) {
+                    danceSheets[i]?.recycle()
+                    danceSheets[i] = loaded[i]
+                }
+            }
+        }.start()
+    }
+
+    private fun releaseDance() {
+        for (i in danceSheets.indices) {
+            danceSheets[i]?.recycle()
+            danceSheets[i] = null
+        }
+    }
+
     private fun release() {
         sheetA?.recycle()
         sheetA = null
         sheetB?.recycle()
         sheetB = null
+        releaseDance()
         backgroundImage?.recycle()
         backgroundImage = null
     }
@@ -161,7 +196,11 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
     }
 
     private fun begin(next: Phase, ms: Int) {
-        if (phase == Phase.STAGE && next != Phase.STAGE) sound?.stopMusic()
+        if (phase == Phase.STAGE && next != Phase.STAGE) {
+            sound?.stopMusic()
+            if (frog) releaseDance()
+        }
+        if (frog && (next == Phase.PICKUP || next == Phase.CARRY || next == Phase.STAGE)) preloadDance()
         phase = next
         start = SystemClock.uptimeMillis()
         duration = ms
@@ -512,19 +551,33 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
             canvas.skew(ease(min(t,duration-t)/260)*(.12f+.28f*bite),0f)
             canvas.scale(1+.05f*bite,1-.33f*bite)
         }
-        val sprites = if (index < 60) spritesA else spritesB
-        val local = if (index < 60) index else index - 60
-        val left = local % 10 * 320
-        val top = local / 10 * 340
-        src.set(left, top, left + 320, top + 340)
-        canvas.drawBitmap(sprites, src, cell, bitmapPaint)
+        val danceFrame = if (frog && phase == Phase.STAGE) ((t / 23000f) * 460f).toInt().coerceIn(0, 459) else -1
+        val danceSheet = if (danceFrame >= 0) danceSheets[danceFrame / 100] else null
+        if (danceSheet != null) {
+            val local = danceFrame % 100
+            val left = local % 10 * 256
+            val top = local / 10 * 272
+            src.set(left, top, left + 256, top + 272)
+            canvas.drawBitmap(danceSheet, src, cell, bitmapPaint)
+        } else {
+            val sprites = if (index < 60) spritesA else spritesB
+            val local = if (index < 60) index else index - 60
+            val left = local % 10 * 320
+            val top = local / 10 * 340
+            src.set(left, top, left + 320, top + 340)
+            canvas.drawBitmap(sprites, src, cell, bitmapPaint)
+        }
         canvas.restore()
 
         with(fx) {
             if (frog) when (phase) {
                 Phase.PICKUP -> canvas.basketball(px,py,scale*UNIT,ease((t-270)/490),-1f)
                 Phase.CARRY -> canvas.basketball(px,py,scale*UNIT,1f,-1f)
-                Phase.STAGE -> if (t >= duration-1550) canvas.basketball(px,py,scale*UNIT,0f,t-duration+1550)
+                Phase.STAGE -> when {
+                    t < 11000f -> Unit
+                    t <= 12550f -> canvas.basketball(px,py,scale*UNIT,0f,t-11000f)
+                    else -> canvas.basketball(px,py,scale*UNIT,0f,-1f)
+                }
                 else -> canvas.basketball(px,py,scale*UNIT,0f,-1f)
             }
             when (phase) {
