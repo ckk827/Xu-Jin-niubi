@@ -478,21 +478,23 @@ class MainActivity : Activity() {
         val id = task.getString("id")
         box.add(row().apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.TOP
             background = shape(CREAM, 14)
-            pad(10)
+            pad(12, 12)
             addView(column().apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                addView(avatar(member(owner)?.optString("avatar").orEmpty(), name(owner), 32), dp(32), dp(32))
+                addView(avatar(member(owner)?.optString("avatar").orEmpty(), name(owner), 36), dp(36), dp(36))
                 add(label(name(owner), 12).apply {
                     gravity = Gravity.CENTER
                     setSingleLine()
                     ellipsize = android.text.TextUtils.TruncateAt.END
-                }, 3)
-            }, dp(68), -2)
+                }, 4)
+            }, LinearLayout.LayoutParams(dp(64), -2).apply { marginEnd = dp(8) })
             addView(column().apply {
                 add(row().apply {
-                    val check = label(if (done) "✓" else "", 16, CARD, true).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(36)
+                    val check = label(if (done) "✓" else "", 15, CARD, true).apply {
                         gravity = Gravity.CENTER
                         background = shape(if (done) BRAND else CARD, 20, if (mine) BRAND else BRAND_LINE)
                     }
@@ -500,17 +502,17 @@ class MainActivity : Activity() {
                         addView(check, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
                         contentDescription = title + if (done) "，已完成" else "，未完成"
                         if (mine) setOnClickListener { mutate("/tasks/$id/toggle") }
-                    }, dp(40), dp(40))
+                    }, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(6) })
                     addView(label(title, 15, if (done) MUTED else INK, true), flex())
-                })
+                }, 0)
                 if (manage && (mine || actor == task.optString("created_by"))) {
                     add(row().apply {
                         gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                        addView(pill("编辑", CARD) { editTask(task) }.apply { pad(10, 5) })
+                        addView(pill("编辑", CARD) { editTask(task) }.apply { pad(12, 5) })
                         addView(pill("删除", DANGER_SOFT) {
                             confirm("删除任务「$title」？") { mutate("/tasks/$id", JSONObject(), "DELETE") }
-                        }.apply { pad(10, 5) }, spaced(LinearLayout.LayoutParams(-2, -2)))
-                    }, 4)
+                        }.apply { pad(12, 5) }, spaced(LinearLayout.LayoutParams(-2, -2)))
+                    }, 8)
                 }
             }, flex())
         }, 10)
@@ -731,7 +733,7 @@ class MainActivity : Activity() {
         live?.invoke()
         val prefs = panel("通知与感知偏好", me?.let { "设备与提醒" } ?: "待同步")
         if (me != null) preferences(prefs, me) else prefs.add(label("连接寝室后可设置偏好。"))
-        page.add(label("Soulband  ·  Milk Edition  v0.6.4", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
+        page.add(label("Soulband  ·  Milk Edition  v0.6.5", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
     }
 
     private fun preferences(box: LinearLayout, me: JSONObject) = with(ui) {

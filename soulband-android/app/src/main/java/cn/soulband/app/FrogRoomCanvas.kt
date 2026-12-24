@@ -32,11 +32,12 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
     private val frog get() = key == "milk_frog"
     private val mouse get() = key == "milk_mouse"
     private var backgroundImage: Bitmap? = null
-    private var sheet: Bitmap? = null
+    private var sheetA: Bitmap? = null
+    private var sheetB: Bitmap? = null
     private val src = Rect()
-    private val cell = RectF(-135f, -262.5f, 135f, 25.5f)
+    private val cell = RectF(-135f, -261.56f, 135f, 25.31f)
     private val bounds = RectF(0f, 0f, SIDE, SIDE)
-    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val cover = Path()
     private val fx = RoomEffects()
     private var phase = Phase.IDLE
@@ -105,15 +106,18 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
     }
 
     private fun load() {
-        if (!::pet.isInitialized || sheet != null) return
+        if (!::pet.isInitialized || sheetA != null) return
         fun decode(file: String) = context.assets.open("milk/$file").use { requireNotNull(BitmapFactory.decodeStream(it)) }
         backgroundImage = decode("room_$key.jpg")
-        sheet = decode("sheet_$key.webp")
+        sheetA = decode("hd_${key}_a.webp")
+        sheetB = decode("hd_${key}_b.webp")
     }
 
     private fun release() {
-        sheet?.recycle()
-        sheet = null
+        sheetA?.recycle()
+        sheetA = null
+        sheetB?.recycle()
+        sheetB = null
         backgroundImage?.recycle()
         backgroundImage = null
     }
@@ -375,32 +379,33 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
     }
 
     private var clipped = false
+    // 0..59 => sheetA (0..15 idle, 16..39 walk, 40..59 wave); 60..119 => sheetB (60..75 nap, 76..119 sig / frog 76..111 dance, 112 back, 113..119 climb)
     private fun frame(t: Float, u: Float, now: Long): Int {
-        val gait = 8 + (t*8/690).toInt()%8
+        val gait = 16 + (t * 24 / 690).toInt() % 24
         return when (phase) {
             Phase.WALK, Phase.CARRY -> gait
-            Phase.PET, Phase.WAVE -> 16 + (u*8).toInt().coerceAtMost(7)
-            Phase.SLEEP -> 24 + (t/350).toInt()%8
-            Phase.CLIMB, Phase.DESCEND -> 45 + (t/140).toInt()%3
-            Phase.MOUNT, Phase.DISMOUNT -> if (frog) 44 else gait
+            Phase.PET, Phase.WAVE -> 40 + (u * 20).toInt().coerceIn(0, 19)
+            Phase.SLEEP -> 60 + (t / 220).toInt() % 16
+            Phase.CLIMB, Phase.DESCEND -> 113 + (t / 70).toInt() % 7
+            Phase.MOUNT, Phase.DISMOUNT -> if (frog) 112 else gait
             Phase.SETTLE, Phase.WAKE -> if (frog) gait else 0
             Phase.STAGE -> when {
-                mouse -> 8 + (t*14/690).toInt()%8
-                // The 12 dance cells already include the dribble. Release into a wave.
-                frog && t >= duration-1550 -> 16 + ((t-duration+1550)*8/1550).toInt().coerceIn(0,7)
-                frog -> 32 + (t/130).toInt()%12
-                else -> 32 + (u*16).toInt().coerceAtMost(15)
+                mouse -> 16 + (t * 40 / 690).toInt() % 24
+                frog && t >= duration - 1550 -> 40 + ((t - duration + 1550) * 20 / 1550).toInt().coerceIn(0, 19)
+                frog -> 76 + (t / 55).toInt() % 36
+                else -> 76 + (u * 44).toInt().coerceIn(0, 43)
             }
-            Phase.HAPPY -> 32 + (u*16).toInt().coerceAtMost(15)
-            Phase.CRAFT -> if (frog) 44 else if (mouse) 32 + (u*16).toInt().coerceAtMost(15) else 0
-            Phase.WINDOW -> if (frog) 44 else (t/360).toInt()%6
-            else -> if (now%4400 < 240) 6 + (now%4400/120).toInt() else (now/360%6).toInt()
+            Phase.HAPPY -> 76 + (u * 44).toInt().coerceIn(0, 43)
+            Phase.CRAFT -> if (frog) 112 else if (mouse) 76 + (u * 44).toInt().coerceIn(0, 43) else 0
+            Phase.WINDOW -> if (frog) 112 else (t / 200).toInt() % 12
+            else -> if (now % 4400 < 240) 12 + (now % 4400 / 60).toInt().coerceIn(0, 3) else (now / 200 % 12).toInt()
         }
     }
 
 
     override fun onDraw(canvas: Canvas) {
-        val sprites = sheet ?: return
+        val spritesA = sheetA ?: return
+        val spritesB = sheetB ?: return
         val now = SystemClock.uptimeMillis()
         if (now-start >= duration) advance()
         val t = (now-start).coerceAtLeast(0).toFloat()
@@ -437,7 +442,7 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
         canvas.scale(scale*UNIT,scale*UNIT)
         if (!clipped && phase != Phase.CLIMB && phase != Phase.DESCEND) fx.shadow(canvas)
         val index = frame(t,u,now)
-        if (index in 8..15 && (phase == Phase.SETTLE || phase == Phase.WALK && targetX < fromX)) canvas.scale(-1f,1f)
+        if (index in 16..39 && (phase == Phase.SETTLE || phase == Phase.WALK && targetX < fromX)) canvas.scale(-1f,1f)
         canvas.rotate(angle,0f,if (key == "milk_egg") -80f else 0f)
         if (phase == Phase.PICKUP) {
             val dip = sin(PI_F*u)
@@ -449,10 +454,12 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
             canvas.skew(ease(min(t,duration-t)/260)*(.12f+.28f*bite),0f)
             canvas.scale(1+.05f*bite,1-.33f*bite)
         }
-        val left = index%8*180
-        val top = index/8*192
-        src.set(left,top,left+180,top+192)
-        canvas.drawBitmap(sprites,src,cell,bitmapPaint)
+        val sprites = if (index < 60) spritesA else spritesB
+        val local = if (index < 60) index else index - 60
+        val left = local % 10 * 320
+        val top = local / 10 * 340
+        src.set(left, top, left + 320, top + 340)
+        canvas.drawBitmap(sprites, src, cell, bitmapPaint)
         canvas.restore()
 
         with(fx) {
