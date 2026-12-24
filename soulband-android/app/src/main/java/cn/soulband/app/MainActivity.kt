@@ -477,12 +477,12 @@ class MainActivity : Activity() {
                 add(label("今日待办  ${tasks.count { !it.optBoolean("done") }} 项"))
                 add(label(active?.optString("title") ?: "暂无生效公约", 14, BRAND))
             }, flex())
-            addView(picture("pet_${petRoom.active().key}.png").apply {
+            addView(picture("pet_${activePet.key}_idle.png").apply {
                 contentDescription = "去小屋"
                 setOnClickListener { render(1) }
             }, dp(96), dp(100))
         })
-        hero.add(pill("📖 ${activePet.name}修炼手册", CREAM) { openHandbook() }, full = false)
+        hero.add(handbookEntry(activePet) { openHandbook() }, full = false)
         val todo = section(page, "今日待办", "生活", 3)
         if (tasks.isEmpty()) todo.add(label("今天还没有安排。"))
         tasks.forEach { taskRow(todo, it, false) }
@@ -909,7 +909,7 @@ class MainActivity : Activity() {
         live?.invoke()
         val prefs = panel("通知与感知偏好", me?.let { "设备与提醒" } ?: "待同步")
         if (me != null) preferences(prefs, me) else prefs.add(label("连接寝室后可设置偏好。"))
-        page.add(label("Soulband  ·  Milk Edition  v0.7.5", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
+        page.add(label("Soulband  ·  Milk Edition  v0.7.6", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
     }
 
     private fun preferences(box: LinearLayout, me: JSONObject) = with(ui) {

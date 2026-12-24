@@ -38,12 +38,12 @@ internal class PetRoomView(private val host: MainActivity) {
             contentDescription = "音效已开，点按静音"
         }
         scene.addView(soundBtn, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(6), dp(8), 0) })
-        var pet = active()
+        val pet = active()
         scene.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) { refreshChat = null }
         })
-        page.add(pill("📖 ${pet.name}修炼手册", CREAM) { host.openHandbook() }, full = false)
+        page.add(handbookEntry(pet) { host.openHandbook() }, full = false)
         val chat = page.card().apply { pad(12) }
         if (!host.connected) chat.add(label("离线时可查询本机值日、公约和账单。", 12, MUTED))
         else chat.add(label(when (host.state.optString("mode")) {
@@ -132,14 +132,10 @@ internal class PetRoomView(private val host: MainActivity) {
             addView(input, flex().apply { marginEnd = dp(8) })
             addView(pill("发送", BRAND) { send(input.text.toString()) })
         })
-        fun switchPet(next: Pet) {
-            pet = next
-            title.text = pet.title
-            room.select(pet)
-            scene.alpha = .7f
-            scene.animate().alpha(1f).setDuration(240).start()
-            render()
-        }
-        switchPet(active())
+        title.text = pet.title
+        room.select(pet)
+        scene.alpha = .7f
+        scene.animate().alpha(1f).setDuration(240).start()
+        render()
     }
 }
