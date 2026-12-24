@@ -5,7 +5,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.*
 
 internal class PetRoomView(private val host: MainActivity) {
-    private data class Message(val text: String, val mine: Boolean = false, var task: String = "")
+    private class Message(var text: String, val mine: Boolean = false, var task: String = "", var pending: Boolean = false)
     private val history = mutableMapOf<String, MutableList<Message>>()
     private var refreshChat: (() -> Unit)? = null
     private var draft = ""
@@ -45,11 +45,14 @@ internal class PetRoomView(private val host: MainActivity) {
         })
         page.add(handbookEntry(pet) { host.openHandbook() }, full = false)
         val chat = page.card().apply { pad(12) }
-        if (!host.connected) chat.add(label("离线时可查询本机值日、公约和账单。", 12, MUTED))
-        else chat.add(label(when (host.state.optString("mode")) {
-            "demo" -> "宿主处于模拟模式"
-            "external" -> "提问将发送至宿主配置的外部模型"
-            else -> "由寝室宿主回答待办、公约与账单问题"
+        val localLlm = DirectLlm.isConfigured(ctx)
+        val hostMode = host.state.optString("mode")
+        val hostReady = host.connected && hostMode in setOf("external", "ollama", "demo")
+        chat.add(label(when {
+            hostReady && hostMode == "demo" -> "宿主处于模拟模式"
+            hostReady -> "已连接寝室模型：${host.state.optString("model").ifBlank { hostMode }}"
+            localLlm -> "手机直连大模型：${DirectLlm.load(ctx).model}"
+            else -> "未接入大模型，可前往「我的 → 模型与 AI 配置」填写 API Key；当前支持离线查值日、公约与账单。"
         }, 12, MUTED))
         val feed = column()
         val scroll = object : ScrollView(ctx) {
@@ -97,28 +100,40 @@ internal class PetRoomView(private val host: MainActivity) {
             if (question.isEmpty()) return
             host.recordGrowthEvent("chat")
             val log = messages()
-            if (!host.connected) {
-                log.add(Message(question, true))
-                log.add(Message(host.localAnswer(question)))
-                input.setText("")
-                render()
+            val currentPet = active()
+            val recentHistory = log.filterNot { it.pending }.takeLast(6).map { it.mine to it.text }
+            val pending = Message("正在询问宿主…", pending = true)
+            log.add(Message(question, true))
+            log.add(pending)
+            input.setText("")
+            fun finish(reply: String, task: String = "") {
+                pending.text = reply
+                pending.task = task
+                pending.pending = false
+                refreshChat?.invoke()
+            }
+            fun sendDirect(question: String) {
+                pending.text = "正在直连模型…"
+                refreshChat?.invoke()
+                val state = host.state
+                host.runBackground({ DirectLlm.chat(ctx, currentPet, state, recentHistory, question) },
+                    { finish("手机直连失败：$it") }) { finish(it) }
+            }
+            fun fallback(reason: String) {
+                if (DirectLlm.isConfigured(ctx)) sendDirect(question)
+                else finish(if (!host.connected) host.localAnswer(question) else "没有收到回复：$reason")
+            }
+            val mode = host.state.optString("mode")
+            if (!host.connected || mode == "unconfigured" || mode.isBlank()) {
+                if (DirectLlm.isConfigured(ctx)) sendDirect(question) else finish(host.localAnswer(question))
                 return
             }
-            val pending = Message("正在询问宿主…")
-            if (host.request("/assistant", json("text" to question), failed = {
-                log.remove(pending)
-                log.add(Message(if (!host.connected) host.localAnswer(question) else "没有收到回复：$it"))
-                refreshChat?.invoke()
-            }) { result ->
-                log.remove(pending)
-                log.add(Message(result.optString("reply"), task = if (result.isNull("confirm_task_id")) "" else result.optString("confirm_task_id")))
-                refreshChat?.invoke()
-            }) {
-                log.add(Message(question, true))
-                log.add(pending)
-                input.setText("")
-                render()
+            render()
+            val started = host.request("/assistant", json("text" to question), failed = ::fallback) { result ->
+                if (result.isNull("reply") || result.optString("reply").isBlank()) fallback("宿主回复为空")
+                else finish(result.getString("reply"), if (result.isNull("confirm_task_id")) "" else result.optString("confirm_task_id"))
             }
+            if (!started) fallback("请先绑定寝室")
         }
         val chips = row()
         listOf("查值日" to "今天谁值日？", "看公约" to "现在生效的公约是什么？", "查账单" to "还有哪些账单没结清？").forEach { (name, question) ->

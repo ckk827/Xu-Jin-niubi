@@ -325,6 +325,31 @@ class ModelConnectionTests(unittest.TestCase):
             self.assertEqual(self.client.put("/api/settings", json={**self.external, "api_base_url": base}).status_code, 422)
         self.assertEqual(config.normalize_base("https://provider.example/v1/chat/completions/"), "https://provider.example/v1")
 
+    def test_owner_mobile_can_configure_external_only(self):
+        owner_reg = self.client.post("/api/mobile/register", json={
+            "username": "owner_llm", "password": "secret123", "installation_id": "owner-phone-001"
+        }).json()
+        member_reg = self.client.post("/api/mobile/register", json={
+            "username": "member_llm", "password": "secret123", "installation_id": "member-phone-002"
+        }).json()
+        with TestClient(app.app, client=("192.0.2.9", 1234)) as remote:
+            # Non-owner Android cannot configure model
+            self.assertEqual(
+                remote.put("/api/settings", json=self.external,
+                           headers={"Authorization": "Bearer " + member_reg["token"]}).status_code, 403)
+            # Owner Android cannot switch host to local ollama or demo
+            self.assertEqual(
+                remote.put("/api/settings", json={"mode": "ollama", "model": "qwen2.5:7b"},
+                           headers={"Authorization": "Bearer " + owner_reg["token"]}).status_code, 403)
+            # Owner Android CAN configure external HTTPS model
+            ok = remote.put("/api/settings", json=self.external,
+                            headers={"Authorization": "Bearer " + owner_reg["token"]})
+            self.assertEqual(ok.status_code, 200)
+            state = remote.get("/api/state", headers={"Authorization": "Bearer " + owner_reg["token"]}).json()
+            self.assertEqual(state["mode"], "external")
+            self.assertEqual(state["model"], self.external["model"])
+            self.assertTrue(state["api_key_saved"])
+
 
 if __name__ == "__main__":
     unittest.main()

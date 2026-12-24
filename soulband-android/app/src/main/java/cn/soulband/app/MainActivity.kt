@@ -71,6 +71,21 @@ class MainActivity : Activity() {
     internal fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_LONG).show()
     private fun execute(job: () -> JSONObject, failed: (String) -> Unit = ::toast,
                         offline: (() -> Unit)? = null, done: (JSONObject) -> Unit): Boolean {
+        submit(job, { error ->
+            if (error is java.net.SocketException || error is java.net.SocketTimeoutException ||
+                error is java.net.UnknownHostException || error is java.io.EOFException) {
+                connected = false
+                if (offline != null) offline() else failed("暂时无法连接寝室，请检查网络")
+            } else failed(error.message ?: "连接失败，请检查寝室宿主")
+        }, done)
+        return true
+    }
+
+    internal fun <T> runBackground(job: () -> T, failed: (String) -> Unit, done: (T) -> Unit) {
+        submit(job, { failed(it.message ?: "模型请求失败") }, done)
+    }
+
+    private fun <T> submit(job: () -> T, failed: (Throwable) -> Unit, done: (T) -> Unit) {
         val startedIn = session
         inFlight++
         progress.visibility = View.VISIBLE
@@ -80,16 +95,9 @@ class MainActivity : Activity() {
                 if (isDestroyed || isFinishing) return@runOnUiThread
                 if (--inFlight == 0) progress.visibility = View.INVISIBLE
                 if (session != startedIn) return@runOnUiThread
-                result.fold(done) { error ->
-                    if (error is java.net.SocketException || error is java.net.SocketTimeoutException ||
-                        error is java.net.UnknownHostException || error is java.io.EOFException) {
-                        connected = false
-                        if (offline != null) offline() else failed("暂时无法连接寝室，请检查网络")
-                    } else failed(error.message ?: "连接失败，请检查寝室宿主")
-                }
+                result.fold(done, failed)
             }
         }
-        return true
     }
 
     internal fun request(path: String, data: JSONObject? = null, method: String = if (data == null) "GET" else "POST",
@@ -149,6 +157,9 @@ class MainActivity : Activity() {
 
     internal val activePet get() = petRoom.active()
     internal fun navigateToQuest(index: Int) = render(index)
+    internal fun refreshModelPanel() {
+        if (tab == 4) render(4, true)
+    }
     private var lastPlay = -60000L
     private var growthBefore: Pair<String, Int>? = null
 
@@ -610,7 +621,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun confirm(title: String, action: () -> Unit) {
+    internal fun confirm(title: String, action: () -> Unit) {
         AlertDialog.Builder(this).setTitle(title).setNegativeButton("取消", null)
             .setPositiveButton("确定") { _, _ -> action() }.show()
     }
@@ -775,6 +786,7 @@ class MainActivity : Activity() {
         val totalPets = if (chars.any { it.optString("key") == "soy_milk" && it.optBoolean("unlocked") }) 6 else 5
         petRoster(panel("奶家伙伴", "已解锁 $unlockedPets / $totalPets"), identity)
         medalGrid(panel("成就与称号", "已解锁 $count / ${items.size}"), items, identity)
+        modelConfigSection(panel("模型与 AI 配置", DirectLlm.summary(ctx, state, connected).take(24)))
         val pending = OfflineStore.pendingCount(ctx)
         val syncStatus = when {
             !paired -> "离线本地模式（数据已保存在本机）"
@@ -909,7 +921,7 @@ class MainActivity : Activity() {
         live?.invoke()
         val prefs = panel("通知与感知偏好", me?.let { "设备与提醒" } ?: "待同步")
         if (me != null) preferences(prefs, me) else prefs.add(label("连接寝室后可设置偏好。"))
-        page.add(label("Soulband  ·  Milk Edition  v0.7.6", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
+        page.add(label("Soulband  ·  Milk Edition  v0.7.7", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
     }
 
     private fun preferences(box: LinearLayout, me: JSONObject) = with(ui) {

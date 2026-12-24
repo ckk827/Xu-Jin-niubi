@@ -89,7 +89,8 @@ object Api {
         try {
             connection.connectTimeout = 4000
             connection.readTimeout = when {
-                path == "/api/assistant" -> 90000
+                path.startsWith("/api/assistant") || path.startsWith("/api/settings/test") ||
+                    path.startsWith("/api/proposals/generate") || path.startsWith("/api/negotiations/") -> 90000
                 accept == "image/*" -> 6000
                 else -> 10000
             }

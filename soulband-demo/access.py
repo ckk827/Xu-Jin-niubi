@@ -87,8 +87,13 @@ async def protect(request, call_next):
             request.state.platform = account.get("platform", "phone")
         except HTTPException as exc:
             return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    owner_mobile_model = (
+        path in ("/api/settings", "/api/settings/test")
+        and getattr(request.state, "member_id", "") == "m1"
+        and getattr(request.state, "platform", "") == "android"
+    )
     controls = ("/api/settings", "/api/clock", "/api/devices/", "/api/members", "/api/access/code", "/api/access/revoke")
-    if request.method != "GET" and any(path.startswith(p) for p in controls) and not request.state.local_demo:
+    if request.method != "GET" and any(path.startswith(p) for p in controls) and not request.state.local_demo and not owner_mobile_model:
         return JSONResponse({"detail": "演示控制及设备授权管理仅在宿主本机的管理页面操作"}, status_code=403)
     return await call_next(request)
 

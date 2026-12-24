@@ -559,9 +559,15 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
     for bill in state["bills"]:
         bill["archived"] = business.bill_closed(bill)
     state["room_limits"] = {"min": MIN_ROOM_MEMBERS, "max": MAX_ROOM_MEMBERS}
+    owner_mobile = (
+        getattr(request.state, "member_id", "") == "m1"
+        and getattr(request.state, "platform", "") == "android"
+    )
     if request.state.local_demo:
         state["api_key_saved"] = bool(model_connection.saved_key(state.get("api_base_url", "")))
         state["cache_settings"] = cache_settings.view()
+    elif owner_mobile:
+        state["api_key_saved"] = bool(model_connection.saved_key(state.get("api_base_url", "")))
     else:
         state.pop("api_base_url", None)
     state["scheduler"] = scheduling.describe(state)
@@ -874,7 +880,9 @@ async def analyze_now():
 
 
 @app.put("/api/settings")
-def settings(body: SettingsInput):
+def settings(body: SettingsInput, request: Request):
+    if not request.state.local_demo and body.mode != "external":
+        raise HTTPException(403, "远程设备仅支持配置外部 HTTPS 模型")
     if os.getenv("SOULBAND_EDITION")=="user" and body.mode=="demo":
         raise HTTPException(403,"用户版请选择真实模型")
     try:
@@ -886,7 +894,9 @@ def settings(body: SettingsInput):
 
 
 @app.post("/api/settings/test")
-async def test_model_connection(body: SettingsInput):
+async def test_model_connection(body: SettingsInput, request: Request):
+    if not request.state.local_demo and body.mode != "external":
+        raise HTTPException(403, "远程设备仅支持测试外部 HTTPS 模型")
     if body.mode == "demo":
         raise HTTPException(422, "演示模式不调用模型，无需连接测试")
     try:
