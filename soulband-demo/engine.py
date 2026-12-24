@@ -265,6 +265,14 @@ def model_messages(system, task, payload, dialogue):
 
 async def ollama(state, task, payload, schema, *, system_text=None, dialogue=None):
     if state["mode"] == "unconfigured":
+        import cloud_relay
+        if cloud_relay.is_worker_online():
+            content = await cloud_relay.dispatch(
+                model_messages(SYSTEM if system_text is None else system_text, task, payload, dialogue),
+                schema.model_json_schema(),
+                dialogue_mode=(dialogue is not None),
+            )
+            return validate_model_output(schema, content, "电脑本地模型输出校验失败，请检查模型及输出格式；本次没有改用模拟结果。")
         raise RuntimeError("请先在模型连接中选择本地模型或外部 API")
     if state["mode"] == "external":
         return await external_model(state, task, payload, schema, system_text=system_text, dialogue=dialogue)

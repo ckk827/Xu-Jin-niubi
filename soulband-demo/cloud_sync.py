@@ -383,9 +383,11 @@ class CloudAuthInput(BaseModel):
 @router.get("/api/cloud-link/status")
 def pc_cloud_status(request: Request):
     _require_local_pc(request)
+    import cloud_relay
+    relay_info = cloud_relay.client_status()
     link = _read_cloud_link()
     if not link:
-        return {"linked": False, "default_base": DEFAULT_CLOUD_BASE}
+        return {"linked": False, "default_base": DEFAULT_CLOUD_BASE, **relay_info}
     return {
         "linked": True,
         "base_url": link["base_url"],
@@ -395,6 +397,7 @@ def pc_cloud_status(request: Request):
         "auto_sync": link["auto_sync"],
         "last_sync_at": link["last_sync_at"],
         "default_base": DEFAULT_CLOUD_BASE,
+        **relay_info,
     }
 
 

@@ -30,6 +30,7 @@ import local_login
 import sensing
 import mobile_api
 import cloud_sync
+import cloud_relay
 import access
 import business
 import pc_api
@@ -375,17 +376,20 @@ async def lifespan(app):
     worker = asyncio.create_task(watcher())
     collector = asyncio.create_task(sensor_worker())
     ticker = asyncio.create_task(scheduler_worker())
+    relay = asyncio.create_task(cloud_relay.relay_worker_loop())
     yield
     await connection_api.stop()
     worker.cancel()
     collector.cancel()
     ticker.cancel()
-    await asyncio.gather(worker, collector, ticker, return_exceptions=True)
+    relay.cancel()
+    await asyncio.gather(worker, collector, ticker, relay, return_exceptions=True)
 
 
 app = FastAPI(title="宿伴 Soulband Demo", version=sensing.VERSION, lifespan=lifespan)
 app.include_router(mobile_api.router)
 app.include_router(cloud_sync.router)
+app.include_router(cloud_relay.router)
 app.include_router(access.router)
 app.include_router(local_login.router)
 app.include_router(frog_growth.router)
@@ -571,6 +575,7 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
     else:
         state.pop("api_base_url", None)
     state["scheduler"] = scheduling.describe(state)
+    state["relay"] = cloud_relay.status()
     state["feedback_options"] = demand_api.feedback_options(raw, x_member_id)
     for key in ("adjustments", "swaps"):
         state.setdefault(key, [])

@@ -16,6 +16,14 @@ internal fun MainActivity.modelConfigSection(box: LinearLayout) = with(ui) {
             else -> "未配置"
         }
         box.add(label("寝室宿主：$status"))
+        val relay = state.optJSONObject("relay")
+        val relayOnline = relay?.optBoolean("online") == true
+        val relayModel = relay?.optString("model").orEmpty()
+        if (relayOnline) {
+            box.add(label("电脑本地模型中转：在线（${relayModel.ifBlank { "Ollama" }}）· 免费调用电脑算力", 14, BRAND_DARK, true))
+        } else {
+            box.add(label("电脑本地模型中转：离线（在电脑宿伴开启 Ollama 并登录同一云端账号即可自动接入）", 12, MUTED))
+        }
     }
     box.add(label("直连和宿主回答失败后的自动回退会向服务商发送问题、最近对话、寝室名、待办、公约和未结账单。", 12, MUTED))
     val baseInput = field("API 地址（HTTPS，如 https://api.deepseek.com/v1）",

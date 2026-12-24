@@ -33,7 +33,11 @@ internal object DirectLlm {
     fun summary(ctx: Context, state: JSONObject, connected: Boolean): String {
         val local = load(ctx)
         val mode = state.optString("mode")
+        val relay = state.optJSONObject("relay")
+        val relayOnline = connected && relay?.optBoolean("online") == true
+        val relayModel = relay?.optString("model").orEmpty()
         return when {
+            relayOnline -> "电脑本地模型 · ${relayModel.ifBlank { "Ollama" }}"
             local.ready -> "已配置 · ${local.model}"
             connected && mode == "demo" -> "宿主模拟模式"
             connected && mode in setOf("external", "ollama") -> "宿主 · ${state.optString("model").ifBlank { mode }}"

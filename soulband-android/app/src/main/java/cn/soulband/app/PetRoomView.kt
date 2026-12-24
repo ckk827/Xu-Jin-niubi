@@ -48,11 +48,15 @@ internal class PetRoomView(private val host: MainActivity) {
         val localLlm = DirectLlm.isConfigured(ctx)
         val hostMode = host.state.optString("mode")
         val hostReady = host.connected && hostMode in setOf("external", "ollama", "demo")
+        val relay = host.state.optJSONObject("relay")
+        val relayOnline = host.connected && relay?.optBoolean("online") == true
+        val relayModel = relay?.optString("model").orEmpty()
         chat.add(label(when {
             hostReady && hostMode == "demo" -> "宿主处于模拟模式"
             hostReady -> "已连接寝室模型：${host.state.optString("model").ifBlank { hostMode }}"
+            relayOnline -> "已通过云端连接电脑本地模型：${relayModel.ifBlank { "Ollama" }}"
             localLlm -> "手机直连大模型：${DirectLlm.load(ctx).model}"
-            else -> "未接入大模型，可前往「我的 → 模型与 AI 配置」填写 API Key；当前支持离线查值日、公约与账单。"
+            else -> "未接入大模型：可在「我的 → 模型与 AI 配置」填写 API Key，或在电脑宿伴开启本地模型并登录同一云端账号。"
         }, 12, MUTED))
         val feed = column()
         val scroll = object : ScrollView(ctx) {
@@ -124,10 +128,13 @@ internal class PetRoomView(private val host: MainActivity) {
                 else finish(if (!host.connected) host.localAnswer(question) else "没有收到回复：$reason")
             }
             val mode = host.state.optString("mode")
-            if (!host.connected || mode == "unconfigured" || mode.isBlank()) {
+            val relayOnline = host.connected && host.state.optJSONObject("relay")?.optBoolean("online") == true
+            val canUseHost = host.connected && (mode in setOf("external", "ollama", "demo") || relayOnline)
+            if (!canUseHost) {
                 if (DirectLlm.isConfigured(ctx)) sendDirect(question) else finish(host.localAnswer(question))
                 return
             }
+            if (relayOnline && mode == "unconfigured") pending.text = "正在调用电脑本地模型…"
             render()
             val started = host.request("/assistant", json("text" to question), failed = ::fallback) { result ->
                 if (result.isNull("reply") || result.optString("reply").isBlank()) fallback("宿主回复为空")

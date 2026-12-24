@@ -1144,7 +1144,7 @@ async function loadCloudStatus(){
     const r=await fetch('/api/cloud-link/status');
     if(r.ok){
       const d=await r.json();
-      Object.assign(cloudUi,{linked:!!d.linked,base_url:d.base_url||d.default_base||'https://8.148.77.1:8766',username:d.username||'',member_name:d.member_name||'',last_sync_at:d.last_sync_at||0,err:''});
+      Object.assign(cloudUi,{linked:!!d.linked,base_url:d.base_url||d.default_base||'https://8.148.77.1:8766',username:d.username||'',member_name:d.member_name||'',last_sync_at:d.last_sync_at||0,relay_active:!!d.relay_active,relay_model:d.relay_model||'',relay_error:d.relay_error||'',err:''});
       render();
     }
   }catch(_){}
@@ -1158,6 +1158,7 @@ function cloudSyncCard(host){
       <div class="panel-title">云端账号与跨端同步 <span class="badge" style="margin-left:8px;background:#dff0d8;color:#205a49">已连接云端 · ${esc(cloudUi.username)}</span></div>
       <p class="fineprint">电脑端平时离线保存本地数据，联网时与手机端通过阿里云（<code>${esc(cloudUi.base_url)}</code>）实时双向同步；下方局域网联机照常可用。</p>
       <p class="fineprint">最近同步：${esc(ts)}</p>
+      ${cloudUi.relay_active?`<p class="fineprint" style="color:#205a49;margin-top:4px">✦ 本地大模型中继在线：手机端可通过云端直接调用本机 Ollama（<code>${esc(cloudUi.relay_model)}</code>）</p>`:(state?.mode==='ollama'?`<p class="fineprint" style="color:#795013;margin-top:4px">本地模型中继待命：${esc(cloudUi.relay_error||'正在连接云端中继…')}</p>`:`<p class="fineprint" style="margin-top:4px">提示：在「模型与存储」切换为本地 Ollama 模型后，手机端即可自动通过云端免费调用本机模型。</p>`)}
       <div class="inline-actions" style="margin-top:8px">
         <button type="button" class="btn small" data-action="cloud-push" ${cloudUi.busy?'disabled':''}>${cloudUi.busy?'处理中…':'本地同步到云端'}</button>
         <button type="button" class="btn small secondary" data-action="cloud-pull" ${cloudUi.busy?'disabled':''}>云端覆盖本地存档</button>
