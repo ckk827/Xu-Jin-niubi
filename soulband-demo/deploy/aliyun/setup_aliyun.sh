@@ -45,7 +45,12 @@ if [ -f "$DEMO_DIR/data/tls/server.crt" ] && [ ! -f "$TLS_DIR/server.crt" ]; the
   cp -f "$DEMO_DIR/data/tls/"* "$TLS_DIR/"
 fi
 
-echo "[5/5] 注册 systemd 后台常驻服务 (端口 8766)..."
+echo "[5/5] 创建非 root 运行用户并注册 systemd 后台常驻服务 (端口 8766)..."
+id -u soulband >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin soulband
+chown -R soulband:soulband "$APP_DIR"
+chmod 700 "$TLS_DIR"
+chmod 600 "$TLS_DIR"/*.key 2>/dev/null || true
+
 cat >/etc/systemd/system/soulband.service <<EOF
 [Unit]
 Description=Soulband Dorm Companion Cloud Host
@@ -54,11 +59,14 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=soulband
+Group=soulband
 WorkingDirectory=$DEMO_DIR
 Environment=SOULBAND_EDITION=user
 ExecStart=$APP_DIR/.venv/bin/uvicorn app:app --host 0.0.0.0 --port 8766 --ssl-certfile $DEMO_DIR/data/tls/server.crt --ssl-keyfile $DEMO_DIR/data/tls/server.key
 Restart=always
 RestartSec=3
+NoNewPrivileges=true
 
 [Install]
 WantedBy=multi-user.target
