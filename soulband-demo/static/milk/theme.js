@@ -1159,7 +1159,8 @@ function cloudSyncCard(host){
       <p class="fineprint">电脑端平时离线保存本地数据，联网时与手机端通过阿里云（<code>${esc(cloudUi.base_url)}</code>）实时双向同步；下方局域网联机照常可用。</p>
       <p class="fineprint">最近同步：${esc(ts)}</p>
       <div class="inline-actions" style="margin-top:8px">
-        <button type="button" class="btn small" data-action="cloud-sync" ${cloudUi.busy?'disabled':''}>${cloudUi.busy?'同步中…':'立即双向同步'}</button>
+        <button type="button" class="btn small" data-action="cloud-push" ${cloudUi.busy?'disabled':''}>${cloudUi.busy?'处理中…':'本地同步到云端'}</button>
+        <button type="button" class="btn small secondary" data-action="cloud-pull" ${cloudUi.busy?'disabled':''}>云端覆盖本地存档</button>
         <button type="button" class="btn small secondary" data-action="cloud-logout" ${cloudUi.busy?'disabled':''}>退出云端（切回纯离线）</button>
       </div>
       ${cloudUi.err?`<p class="fineprint" style="color:#b43a3a;margin-top:6px">${esc(cloudUi.err)}</p>`:''}
@@ -1174,8 +1175,8 @@ function cloudSyncCard(host){
       <input id="cloud-pass" type="password" placeholder="密码（6 位以上）">
       <input id="cloud-nick" type="text" placeholder="昵称（注册新账号时选填）">
       <div class="inline-actions">
-        <button type="button" class="btn small" data-action="cloud-login" ${cloudUi.busy?'disabled':''}>${cloudUi.busy?'处理中…':'登录并同步'}</button>
-        <button type="button" class="btn small secondary" data-action="cloud-register" ${cloudUi.busy?'disabled':''}>注册新账号并同步</button>
+        <button type="button" class="btn small" data-action="cloud-login" ${cloudUi.busy?'disabled':''}>${cloudUi.busy?'处理中…':'登录云端账号'}</button>
+        <button type="button" class="btn small secondary" data-action="cloud-register" ${cloudUi.busy?'disabled':''}>注册新云端账号</button>
       </div>
     </div>
     ${cloudUi.err?`<p class="fineprint" style="color:#b43a3a;margin-top:6px">${esc(cloudUi.err)}</p>`:''}
@@ -1183,6 +1184,8 @@ function cloudSyncCard(host){
 }
 async function handleCloudAction(action){
   if(cloudUi.busy)return;
+  if(action==='cloud-push'&&!window.confirm('确认将当前电脑本地存档上传为该账号的云端存档吗？云端原有存档将被本机数据覆盖。'))return;
+  if(action==='cloud-pull'&&!window.confirm('确认用该账号的云端存档覆盖当前电脑本地存档吗？本机尚未上传的数据将被替换。'))return;
   let body=null;
   if(action==='cloud-login'||action==='cloud-register'){
     const base_url=(document.getElementById('cloud-base')?.value||'').trim()||cloudUi.base_url;
@@ -1197,8 +1200,10 @@ async function handleCloudAction(action){
   cloudUi.busy=true;cloudUi.err='';render();
   try{
     let resp;
-    if(action==='cloud-sync'){
-      resp=await fetch('/api/cloud-link/sync',{method:'POST'});
+    if(action==='cloud-push'){
+      resp=await fetch('/api/cloud-link/push',{method:'POST'});
+    }else if(action==='cloud-pull'){
+      resp=await fetch('/api/cloud-link/pull',{method:'POST'});
     }else if(action==='cloud-logout'){
       resp=await fetch('/api/cloud-link/logout',{method:'POST'});
     }else{
@@ -1214,8 +1219,9 @@ async function handleCloudAction(action){
       if(data.username)cloudUi.username=data.username;
       if(data.base_url)cloudUi.base_url=data.base_url;
       if(data.synced_at)cloudUi.last_sync_at=data.synced_at;
-      toast(action==='cloud-sync'?'已与云端完成双向同步':'云端账号登录成功，已完成双向同步');
-      if(typeof refresh==='function')await refresh();
+      const msg=action==='cloud-push'?'已将本地存档上传覆盖至云端':action==='cloud-pull'?'已用云端存档覆盖本地存档':'云端账号登录成功，请选择上传或拉取存档';
+      toast(msg);
+      if(action==='cloud-pull'&&typeof refresh==='function')await refresh();
     }
   }catch(e){
     cloudUi.err=String(e.message||e);

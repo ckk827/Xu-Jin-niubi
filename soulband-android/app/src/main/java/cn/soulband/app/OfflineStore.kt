@@ -261,6 +261,38 @@ internal object OfflineStore {
         return payload
     }
 
+    fun buildPushPayload(state: JSONObject, actor: String): JSONObject {
+        val me = state.rows("members").find { it.optString("id") == actor }
+        val identity = state.optJSONObject("identity")
+        val growth = identity?.optJSONObject("growth") ?: state.optJSONObject("growth")
+        val avatar = me?.optString("avatar").orEmpty()
+        val avatarVal: Any = when {
+            avatar.startsWith("custom:") -> JSONObject.NULL
+            avatar.isEmpty() || avatar == "initial" -> ""
+            else -> avatar
+        }
+        val chars = JSONArray()
+        growth?.rows("characters")?.filter { it.optBoolean("unlocked") }?.forEach { ch ->
+            chars.put(json("key" to ch.optString("key"), "xp" to ch.optInt("xp", 0), "active" to ch.optBoolean("active")))
+        }
+        val titleObj = identity?.optJSONObject("equipped_title")
+        val equippedKey = titleObj?.optString("key").orEmpty().ifBlank { growth?.optString("equipped_title").orEmpty() }
+        return json(
+            "mode" to "push",
+            "tasks" to state.array("tasks"),
+            "bills" to state.array("bills"),
+            "demands" to state.array("demands"),
+            "profile" to json("name" to me?.optString("name").orEmpty(), "avatar" to avatarVal),
+            "growth" to json(
+                "characters" to chars,
+                "active_character" to growth?.optString("active_character").orEmpty().ifBlank { "milk_frog" },
+                "equipped_title" to (if (equippedKey.isBlank()) JSONObject.NULL else equippedKey),
+                "profile_ready" to true,
+                "room_setup_pending" to false
+            )
+        )
+    }
+
     fun applySyncSnapshot(state: JSONObject, snapshot: JSONObject) {
         for (key in listOf("tasks", "bills", "demands", "members", "rules", "growth")) {
             if (!snapshot.isNull(key)) state.put(key, snapshot.get(key))

@@ -735,7 +735,16 @@ class MainActivity : Activity() {
         }
         val connect = panel("连接寝室", if (paired) "已登录" else "本地模式", !paired || pending > 0)
         connect.add(badge(syncStatus, if (connected && pending == 0) BRAND_SOFT else BUTTER), full = false)
-        if (paired) connect.add(pill(if (usingLan) "立即同步" else "立即同步到云端", BRAND) { refresh() })
+        if (paired) {
+            connect.add(row().apply {
+                addView(pill("本地同步到云端", BRAND) {
+                    confirm("确认将当前手机本地存档上传覆盖该账号的云端存档？云端原有存档将被本机数据替换。") { pushArchiveToCloud() }
+                }, spaced())
+                addView(pill("云端覆盖本地存档", BRAND_SOFT) {
+                    confirm("确认用该账号的云端存档覆盖当前手机本地存档？本机尚未上传的数据将被替换。") { pullArchiveFromCloud() }
+                }, spaced())
+            })
+        }
         val ascii = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
         val address = field("服务器地址 https://地址:8766", if (lanMode) lanDraft ?: Store.get(ctx, "lan_address").ifBlank { Store.get(ctx, "base") }
             else cloudDraft ?: Store.get(ctx, "cloud_address").ifBlank { if (usingLan) defaultCloudBase else Store.get(ctx, "base").ifBlank { defaultCloudBase } }).apply {
@@ -849,7 +858,7 @@ class MainActivity : Activity() {
         live?.invoke()
         val prefs = panel("通知与感知偏好", me?.let { "设备与提醒" } ?: "待同步")
         if (me != null) preferences(prefs, me) else prefs.add(label("连接寝室后可设置偏好。"))
-        page.add(label("Soulband  ·  Milk Edition  v0.7.3", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
+        page.add(label("Soulband  ·  Milk Edition  v0.7.4", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
     }
 
     private fun preferences(box: LinearLayout, me: JSONObject) = with(ui) {
@@ -911,6 +920,30 @@ class MainActivity : Activity() {
         toast(message)
         render(0)
         refresh()
+    }
+
+    private fun pushArchiveToCloud() {
+        if (!paired) return toast("请先登录云端账号")
+        val payload = OfflineStore.buildPushPayload(state, actor)
+        request("/mobile/sync", payload, failed = { toast("上传失败：$it") }) {
+            OfflineStore.clearPending(this)
+            toast("已将手机本地存档上传覆盖至云端")
+            refresh(automatic = true)
+        }
+    }
+
+    private fun pullArchiveFromCloud() {
+        if (!paired) return toast("请先登录云端账号")
+        request("/mobile/sync", json("mode" to "pull"), failed = { toast("拉取失败：$it") }) {
+            OfflineStore.clearPending(this)
+            request("/state", failed = { toast("刷新存档失败：$it") }) { next ->
+                connected = true
+                state = next
+                OfflineStore.saveState(this, next)
+                toast("已用云端存档覆盖手机本地存档")
+                render(tab)
+            }
+        }
     }
 
     private fun logout() {

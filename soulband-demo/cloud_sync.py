@@ -104,6 +104,7 @@ def _merge_list_by_id(dest: list, incoming: list, deleted_ids: set, *, union_set
 
 
 class SyncPayload(BaseModel):
+    mode: str = "merge"  # "push" | "pull" | "merge"
     tasks: list[dict] = Field(default_factory=list)
     deleted_task_ids: list[str] = Field(default_factory=list)
     bills: list[dict] = Field(default_factory=list)
@@ -111,6 +112,40 @@ class SyncPayload(BaseModel):
     demands: list[dict] = Field(default_factory=list)
     profile: dict | None = None
     growth: dict | None = None
+
+
+def _replace_growth_bundle(state: dict, conn, incoming: dict | None):
+    if not isinstance(incoming, dict):
+        return
+    frog_growth.ensure_characters(conn)
+    state["starter_steps"] = list(incoming.get("starter_steps") or [])
+    chars = [c for c in (incoming.get("characters") or []) if isinstance(c, dict) and str(c.get("key") or "") in frog_growth.CHARACTERS]
+    if chars:
+        conn.execute("DELETE FROM frog_characters")
+        active = str(incoming.get("active_character") or "")
+        for c in chars:
+            k = str(c["key"])
+            xp = max(0, int(c.get("xp") or 0))
+            is_active = 1 if (k == active or (not active and c.get("active"))) else 0
+            conn.execute("INSERT OR REPLACE INTO frog_characters(key, xp, active) VALUES(?, ?, ?)", (k, xp, is_active))
+        if not conn.execute("SELECT 1 FROM frog_characters WHERE active = 1").fetchone():
+            conn.execute("UPDATE frog_characters SET active = 1 WHERE key = 'milk_frog'")
+    elif isinstance(incoming.get("active_character"), str):
+        conn.execute("UPDATE frog_characters SET active = CASE WHEN key = ? THEN 1 ELSE 0 END", (incoming["active_character"],))
+    if "profile_ready" in incoming:
+        state["profile_ready"] = bool(incoming.get("profile_ready"))
+        if state["profile_ready"]:
+            state.setdefault("room_id", "cloud-dorm")
+    if "room_setup_pending" in incoming:
+        state["room_setup_pending"] = bool(incoming.get("room_setup_pending"))
+    if "equipped_title" in incoming:
+        title = incoming.get("equipped_title")
+        conn.execute("""CREATE TABLE IF NOT EXISTS frog_titles (
+            slot INTEGER PRIMARY KEY CHECK(slot=1), key TEXT NOT NULL)""")
+        if isinstance(title, str) and title.strip():
+            conn.execute("INSERT OR REPLACE INTO frog_titles(slot, key) VALUES(1, ?)", (title.strip(),))
+        else:
+            conn.execute("DELETE FROM frog_titles")
 
 
 def _read_growth_bundle(state: dict, conn) -> dict:
@@ -173,25 +208,43 @@ def _merge_growth_bundle(state: dict, conn, incoming: dict | None):
 
 @router.post("/api/mobile/sync")
 def cloud_merge_sync(body: SyncPayload, authorization: str | None = Header(default=None)):
-    """Two-way merge endpoint called by Android and PC cloud-linked clients."""
+    """Cloud archive endpoint supporting push (overwrite cloud), pull (read cloud), and merge."""
     now = time.time()
+    mode = (body.mode or "merge").strip().lower()
+    if mode not in ("push", "pull", "merge"):
+        raise HTTPException(400, "不支持的同步模式")
 
     def change(state, conn):
         session = mobile_api.authorized(state, authorization)
         actor = session["member_id"]
-        _merge_list_by_id(state.setdefault("tasks", []), body.tasks, set(body.deleted_task_ids))
-        _merge_list_by_id(state.setdefault("bills", []), body.bills, set(body.deleted_bill_ids), union_settled=True)
-        _merge_list_by_id(state.setdefault("demands", []), body.demands, set())
-        if isinstance(body.profile, dict):
-            me = person(state, actor)
-            name = str(body.profile.get("name") or "").strip()
-            if name and len(name) <= 20:
-                me["name"] = name
-            avatar = body.profile.get("avatar")
-            if isinstance(avatar, str) and (avatar == "" or avatar.startswith("preset:") or avatar in ("initial", "big", "little", *frog_growth.PET_AVATARS)):
-                me["avatar"] = avatar
-        _merge_growth_bundle(state, conn, body.growth)
-        db.trace(state, "云端双向同步", f"{actor} 完成跨端数据合并", "CloudSync")
+        if mode == "push":
+            state["tasks"] = [dict(x) for x in body.tasks if isinstance(x, dict) and x.get("id")]
+            state["bills"] = [dict(x) for x in body.bills if isinstance(x, dict) and x.get("id")]
+            state["demands"] = [dict(x) for x in body.demands if isinstance(x, dict) and x.get("id")]
+            if isinstance(body.profile, dict):
+                me = person(state, actor)
+                name = str(body.profile.get("name") or "").strip()
+                if name and len(name) <= 20:
+                    me["name"] = name
+                avatar = body.profile.get("avatar")
+                if isinstance(avatar, str) and (avatar == "" or avatar.startswith("preset:") or avatar in ("initial", "big", "little", *frog_growth.PET_AVATARS)):
+                    me["avatar"] = avatar
+            _replace_growth_bundle(state, conn, body.growth)
+            db.trace(state, "本地存档已上传云端", f"{actor} 将本地存档覆盖至云端", "CloudSync")
+        elif mode == "merge":
+            _merge_list_by_id(state.setdefault("tasks", []), body.tasks, set(body.deleted_task_ids))
+            _merge_list_by_id(state.setdefault("bills", []), body.bills, set(body.deleted_bill_ids), union_settled=True)
+            _merge_list_by_id(state.setdefault("demands", []), body.demands, set())
+            if isinstance(body.profile, dict):
+                me = person(state, actor)
+                name = str(body.profile.get("name") or "").strip()
+                if name and len(name) <= 20:
+                    me["name"] = name
+                avatar = body.profile.get("avatar")
+                if isinstance(avatar, str) and (avatar == "" or avatar.startswith("preset:") or avatar in ("initial", "big", "little", *frog_growth.PET_AVATARS)):
+                    me["avatar"] = avatar
+            _merge_growth_bundle(state, conn, body.growth)
+            db.trace(state, "云端双向同步", f"{actor} 完成跨端数据合并", "CloudSync")
         snapshot = {
             "tasks": state.get("tasks", []),
             "bills": state.get("bills", []),
@@ -203,7 +256,7 @@ def cloud_merge_sync(body: SyncPayload, authorization: str | None = Header(defau
             "rules": state.get("rules", []),
             "growth": _read_growth_bundle(state, conn),
         }
-        return {"ok": True, "synced_at": now, "actor": actor, "snapshot": snapshot}
+        return {"ok": True, "mode": mode, "synced_at": now, "actor": actor, "snapshot": snapshot}
 
     return db.transact(change)
 
@@ -224,20 +277,22 @@ def _installation_id() -> str:
     return "pc-desktop-soulband-01"
 
 
-def _perform_pc_sync(link: dict) -> dict:
+def _perform_pc_sync(link: dict, mode: str = "merge") -> dict:
     local_state = db.read()
     with db.connection() as conn:
         local_growth = _read_growth_bundle(local_state, conn)
     me = next((m for m in local_state.get("members", []) if m.get("id") == link["member_id"]), None)
     if me is None and local_state.get("members"):
         me = local_state["members"][0]
-    payload = {
-        "tasks": local_state.get("tasks", []),
-        "bills": local_state.get("bills", []),
-        "demands": local_state.get("demands", []),
-        "profile": {"name": me.get("name", ""), "avatar": me.get("avatar", "")} if me else None,
-        "growth": local_growth,
-    }
+    payload = {"mode": mode}
+    if mode != "pull":
+        payload.update({
+            "tasks": local_state.get("tasks", []),
+            "bills": local_state.get("bills", []),
+            "demands": local_state.get("demands", []),
+            "profile": {"name": me.get("name", ""), "avatar": me.get("avatar", "")} if me else None,
+            "growth": local_growth,
+        })
     try:
         resp = httpx.post(
             f"{link['base_url']}/api/mobile/sync",
@@ -262,25 +317,45 @@ def _perform_pc_sync(link: dict) -> dict:
     synced_at = float(data.get("synced_at") or time.time())
 
     def apply_cloud(state, conn):
-        _merge_list_by_id(state.setdefault("tasks", []), snap.get("tasks", []), set())
-        _merge_list_by_id(state.setdefault("bills", []), snap.get("bills", []), set(), union_settled=True)
-        _merge_list_by_id(state.setdefault("demands", []), snap.get("demands", []), set())
-        cloud_members = {m["id"]: m for m in snap.get("members", []) if isinstance(m, dict) and m.get("id")}
-        for m in state.get("members", []):
-            cm = cloud_members.get(m.get("id"))
-            if cm:
-                if cm.get("name"):
-                    m["name"] = cm["name"]
-                if isinstance(cm.get("avatar"), str):
-                    m["avatar"] = cm["avatar"]
-        _merge_growth_bundle(state, conn, snap.get("growth"))
+        if mode == "pull":
+            state["tasks"] = [dict(x) for x in snap.get("tasks", []) if isinstance(x, dict)]
+            state["bills"] = [dict(x) for x in snap.get("bills", []) if isinstance(x, dict)]
+            state["demands"] = [dict(x) for x in snap.get("demands", []) if isinstance(x, dict)]
+            if isinstance(snap.get("rules"), list):
+                state["rules"] = [dict(x) for x in snap.get("rules", []) if isinstance(x, dict)]
+            cloud_members = {m["id"]: m for m in snap.get("members", []) if isinstance(m, dict) and m.get("id")}
+            for m in state.get("members", []):
+                cm = cloud_members.get(m.get("id"))
+                if cm:
+                    if cm.get("name"):
+                        m["name"] = cm["name"]
+                    if isinstance(cm.get("avatar"), str):
+                        m["avatar"] = cm["avatar"]
+            _replace_growth_bundle(state, conn, snap.get("growth"))
+            db.trace(state, "已用云端存档覆盖本地", f"账号 {link['username']} · {link['base_url']}", "CloudSync")
+        elif mode == "merge":
+            _merge_list_by_id(state.setdefault("tasks", []), snap.get("tasks", []), set())
+            _merge_list_by_id(state.setdefault("bills", []), snap.get("bills", []), set(), union_settled=True)
+            _merge_list_by_id(state.setdefault("demands", []), snap.get("demands", []), set())
+            cloud_members = {m["id"]: m for m in snap.get("members", []) if isinstance(m, dict) and m.get("id")}
+            for m in state.get("members", []):
+                cm = cloud_members.get(m.get("id"))
+                if cm:
+                    if cm.get("name"):
+                        m["name"] = cm["name"]
+                    if isinstance(cm.get("avatar"), str):
+                        m["avatar"] = cm["avatar"]
+            _merge_growth_bundle(state, conn, snap.get("growth"))
+            db.trace(state, "已与云端同步", f"账号 {link['username']} · {link['base_url']}", "CloudSync")
+        else:
+            db.trace(state, "本地存档已同步到云端", f"账号 {link['username']} · {link['base_url']}", "CloudSync")
         _ensure_cloud_link_table(conn)
         conn.execute("UPDATE cloud_link SET last_sync_at = ? WHERE slot = 1", (synced_at,))
-        db.trace(state, "已与云端同步", f"账号 {link['username']} · {link['base_url']}", "CloudSync")
 
     db.transact(apply_cloud)
     return {
         "ok": True,
+        "mode": mode,
         "synced_at": synced_at,
         "tasks": len(snap.get("tasks", [])),
         "bills": len(snap.get("bills", [])),
@@ -343,8 +418,6 @@ def _pc_cloud_auth(body: CloudAuthInput, register: bool):
         auto_sync=True,
         last_sync_at=0.0,
     )
-    link = _read_cloud_link()
-    sync_res = _perform_pc_sync(link)
     return {
         "ok": True,
         "linked": True,
@@ -352,7 +425,7 @@ def _pc_cloud_auth(body: CloudAuthInput, register: bool):
         "username": body.username.strip(),
         "member_id": result["member_id"],
         "member_name": result["member_name"],
-        "synced_at": sync_res["synced_at"],
+        "synced_at": 0.0,
     }
 
 
@@ -374,7 +447,25 @@ def pc_cloud_sync(request: Request):
     link = _read_cloud_link()
     if not link:
         raise HTTPException(409, "尚未登录云端账号，当前处于纯离线模式")
-    return _perform_pc_sync(link)
+    return _perform_pc_sync(link, mode="merge")
+
+
+@router.post("/api/cloud-link/push")
+def pc_cloud_push(request: Request):
+    _require_local_pc(request)
+    link = _read_cloud_link()
+    if not link:
+        raise HTTPException(409, "尚未登录云端账号，当前处于纯离线模式")
+    return _perform_pc_sync(link, mode="push")
+
+
+@router.post("/api/cloud-link/pull")
+def pc_cloud_pull(request: Request):
+    _require_local_pc(request)
+    link = _read_cloud_link()
+    if not link:
+        raise HTTPException(409, "尚未登录云端账号，当前处于纯离线模式")
+    return _perform_pc_sync(link, mode="pull")
 
 
 @router.post("/api/cloud-link/logout")
