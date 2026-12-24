@@ -1,199 +1,658 @@
 package cn.soulband.app
 
 import android.Manifest
-import android.app.Activity
+import android.app.*
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.os.Build
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.os.*
 import android.provider.Settings
-import android.view.View
+import android.text.InputFilter
+import android.text.InputType
+import android.view.*
 import android.widget.*
-import org.json.JSONObject
+import org.json.*
+import java.time.LocalTime
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
+    internal val ui = MilkTheme(this)
+    internal var state = JSONObject()
+        private set
+    internal val paired get() = Store.get(this, "token").isNotBlank()
+    private val actor get() = state.optJSONObject("identity")?.optString("member_id") ?: Store.get(this, "member_id")
+    private val people get() = state.rows("members")
+    private fun member(id: String) = people.find { it.optString("id") == id }
+    private fun name(id: String) = member(id)?.optString("name") ?: id
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
-    private lateinit var root: LinearLayout
-    private lateinit var host: EditText
-    private lateinit var code: EditText
-    private lateinit var allowHttp: CheckBox
-    private lateinit var status: TextView
-    private lateinit var binding: TextView
-    private lateinit var permissions: TextView
-    private lateinit var inbox: LinearLayout
-    private val purple = Color.rgb(123, 101, 206)
-    private val muted = Color.rgb(125, 118, 144)
-    private var loadingInbox = false
+    private var busy = false
+    private var petRoom = PetRoomView(this)
+    private var tab = 0
+    private lateinit var header: TextView
+    private lateinit var unread: TextView
+    private lateinit var content: FrameLayout
+    private lateinit var nav: LinearLayout
+    private lateinit var progress: ProgressBar
+    private var inbox = emptyList<JSONObject>()
+    private var live: (() -> Unit)? = null
+    private var hostDraft: String? = null
+    private var codeDraft = ""
+    private var httpDraft: Boolean? = null
+    private var saveConnection: (() -> Unit)? = null
     private val ticker = object : Runnable {
-        override fun run() { updateStatus(); handler.postDelayed(this, 3000) }
+        override fun run() {
+            live?.invoke()
+            handler.postDelayed(this, 3000)
+        }
     }
 
-    private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
-    private fun text(value: String, size: Float = 14f, color: Int = muted) = TextView(this).apply {
-        text = value; textSize = size; setTextColor(color); setLineSpacing(dp(4).toFloat(), 1f)
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
-    }
-    private fun shape(color: Int, radius: Int = 18) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
-    private fun card(title: String): LinearLayout {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = shape(Color.WHITE)
-            setPadding(dp(20), dp(20), dp(20), dp(14))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) }
+    private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_LONG).show()
+    private fun execute(job: () -> JSONObject, failed: (String) -> Unit = ::toast, done: (JSONObject) -> Unit): Boolean {
+        if (busy) {
+            toast("正在等待宿主回复，请稍后再试")
+            return false
         }
-        box.addView(text(title, 18f, Color.rgb(68, 57, 88)).apply { setTypeface(null, Typeface.BOLD) })
-        root.addView(box)
-        return box
+        busy = true
+        progress.visibility = View.VISIBLE
+        worker.execute {
+            val result = runCatching(job)
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                busy = false
+                progress.visibility = View.INVISIBLE
+                result.fold(done) { failed(it.message ?: "连接失败，请检查寝室宿主") }
+            }
+        }
+        return true
     }
-    private fun button(box: LinearLayout, title: String, secondary: Boolean = false, action: () -> Unit) {
-        box.addView(Button(this).apply {
-            text = title; textSize = 14f; isAllCaps = false
-            setTextColor(if (secondary) purple else Color.WHITE)
-            background = shape(if (secondary) Color.rgb(242, 237, 251) else purple, 12)
-            layoutParams = LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(12) }
-            setOnClickListener { action() }
-        })
+
+    internal fun request(path: String, data: JSONObject? = null, method: String = if (data == null) "GET" else "POST",
+                         failed: (String) -> Unit = ::toast, done: (JSONObject) -> Unit): Boolean {
+        if (!paired) {
+            toast("请先到「我的」绑定寝室")
+            return false
+        }
+        val base = Store.get(this, "base")
+        val token = Store.get(this, "token")
+        return execute({ Api.request(base, "/api$path", token, data, method) }, failed, done)
     }
-    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
+    internal fun mutate(path: String, data: JSONObject = JSONObject(), method: String = "POST", saved: () -> Unit = {}) =
+        request(path, data, method) {
+            saved()
+            refresh()
+        }
+
+    private fun refresh() {
+        if (!paired) {
+            live?.invoke()
+            toast("绑定寝室后即可同步")
+            return
+        }
+        request("/state") {
+            state = it
+            member(actor)?.let { person -> Store.put(this, "member_name", person.optString("name")) }
+            render(tab, true)
+            loadInbox()
+        }
+    }
+
+    private fun loadInbox(open: Boolean = false) {
+        request("/mobile/inbox") {
+            inbox = it.rows("items").asReversed()
+            val count = inbox.count { item -> !item.optBoolean("read") }
+            unread.text = getString(R.string.unread_count, count)
+            unread.visibility = if (count == 0) View.GONE else View.VISIBLE
+            if (open) showInbox()
+        }
+    }
+
+    private fun modal(title: String, body: View): AlertDialog = AlertDialog.Builder(this)
+        .setTitle(title).setView(ScrollView(this).apply { addView(body) }).create().also {
+            it.window?.setBackgroundDrawable(ui.shape(CARD))
+            it.show()
+        }
+
+    private fun showInbox() = with(ui) {
+        val box = column().apply { pad(18) }
+        lateinit var dialog: AlertDialog
+        if (inbox.isEmpty()) box.add(label("暂时没有发给手机的提醒。"))
+        inbox.forEach { item ->
+            val read = item.optBoolean("read")
+            val card = box.card(fill = if (read) BG else CREAM)
+            card.add(label(item.optString("time") + if (read) "  ·  已读" else "  ·  未读", 12, MUTED))
+            card.add(label(item.optString("message"), 15, INK))
+            if (!read) card.add(pill("我已读到") {
+                request("/mobile/inbox/${item.optString("id")}/read", JSONObject()) {
+                    dialog.dismiss()
+                    loadInbox(true)
+                }
+            })
+        }
+        box.add(pill("关闭", BRAND) { dialog.dismiss() })
+        dialog = modal("留言与提醒", box)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(246, 247, 251)
-        val scroll = ScrollView(this).apply { setBackgroundColor(Color.rgb(246, 247, 251)); isFillViewport = true }
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(24), dp(20), dp(24)) }
-        scroll.addView(root)
-        setContentView(scroll)
-        scroll.setOnApplyWindowInsetsListener { _, inset ->
-            root.setPadding(dp(20), dp(20) + inset.systemWindowInsetTop, dp(20), dp(24) + inset.systemWindowInsetBottom)
-            inset
-        }
-        root.addView(text("SOULBAND · ANDROID", 11f, purple))
-        root.addView(text("宿伴，随身的一点默契。", 27f, Color.rgb(58, 48, 78)).apply { setTypeface(null, Typeface.BOLD) })
-        root.addView(text("原生业务与采集测试版 v0.5.2\n在你授权后，只传达必要的设备状态。"))
-        val business = card("寝室业务")
-        button(business, "进入公约、协商与公共事务") {
-            if (Store.get(this, "token").isBlank()) toast("请先用电脑提供的配对码绑定本人身份")
-            else startActivity(Intent(this, BusinessActivity::class.java))
-        }
-
-        val connect = card("01  连接我们的寝室")
-        connect.addView(text("手机与电脑连接同一局域网，在电脑为你的身份生成一次性配对码。"))
-        host = EditText(this).apply { hint = "宿主地址，如 http://局域网IP:8765"; setText(Store.get(this@MainActivity, "base")); inputType = 17; setSingleLine() }
-        connect.addView(host, LinearLayout.LayoutParams(-1, dp(58)))
-        allowHttp = CheckBox(this).apply { text = "允许局域网 HTTP 测试（传输未加密，仅用于样例）"; textSize = 12f; isChecked = Store.prefs(this@MainActivity).getBoolean("allow_http", false) }
-        connect.addView(allowHttp)
-        code = EditText(this).apply { hint = "电脑显示的 10 位配对码"; setSingleLine(); filters = arrayOf(android.text.InputFilter.LengthFilter(10)) }
-        connect.addView(code, LinearLayout.LayoutParams(-1, dp(58)))
-        button(connect, "使用配对码绑定这台手机") { pair() }
-        binding = text(""); connect.addView(binding)
-
-        val access = card("02  由你决定是否授权")
-        access.addView(text("使用情况访问权限用于读取必要交互事件。不会上传应用名称、使用明细、屏幕或按键内容。单纯亮屏不会被当作明确操作。"))
-        permissions = text(""); access.addView(permissions)
-        button(access, "打开使用情况访问权限", true) {
-            runCatching { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:$packageName"))) }
-                .onFailure { toast("请到系统设置中为宿伴开启使用情况访问权限") }
-        }
-        button(access, "允许提醒通知", true) {
-            if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 12)
-            else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-        }
-
-        val collection = card("03  手机状态，由你掌控")
-        collection.addView(text("采集开启时显示常驻服务通知，可从这里或通知栏暂停。每次上报新采样，过期数据不补装成当前状态。"))
-        status = text(""); collection.addView(status)
-        button(collection, "开始采集并接收提醒") {
-            if (Store.get(this, "token").isBlank()) toast("请先连接并配对")
-            else runCatching { startForegroundService(Intent(this, CollectorService::class.java)) }.onFailure { toast(it.message ?: "无法启动采集服务") }
-        }
-        button(collection, "仅接收留言与提醒（不采集）", true) {
-            if (Store.get(this, "token").isBlank()) toast("请先连接并配对")
-            else runCatching { startForegroundService(Intent(this, CollectorService::class.java).putExtra("notifications_only", true)) }.onFailure { toast(it.message ?: "无法启动接收服务") }
-        }
-        button(collection, "暂停采集", true) {
-            val stopped = stopService(Intent(this, CollectorService::class.java))
-            if (!stopped) Store.put(this, "running", "false")
-            updateStatus()
-            toast("已请求暂停；离线时电脑端会在数据过期后显示未知")
-        }
-        collection.addView(text("后台定时会受系统省电与网络影响，不能保证屏幕关闭时每次即时上报。最近上报时间可供检查。", 12f))
-
-        val messages = card("04  我的留言与公约提醒")
-        messages.addView(text("接收本人的成员留言与公约提醒。成员留言会投递两端；公约提醒受通知偏好控制。可开启仅接收模式，无需采集手机状态。"))
-        button(messages, "刷新我的提醒", true) { loadInbox() }
-        inbox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        messages.addView(inbox)
-        root.addView(text("公约、诉求、审批、事务和私密表达可从顶部寝室业务进入。\n设备活动是提示依据，不是已经睡着或违反公约的证据。", 12f))
-    }
-
-    private fun pair() {
-        val address = host.text.toString()
-        val pairing = code.text.toString().trim().uppercase()
-        val allow = allowHttp.isChecked
-        if (pairing.length != 10) { toast("请输入电脑显示的 10 位配对码"); return }
-        stopService(Intent(this, CollectorService::class.java))
-        binding.text = "正在验证连接与配对码…"
-        worker.execute {
-            try {
-                val base = Api.validateBase(address, allow)
-                val result = Api.request(base, "/api/mobile/pair", body = JSONObject().put("code", pairing).put("installation_id", Store.installation(this)))
-                val saved = Store.prefs(this).edit().putString("base", base).putString("token", result.getString("token"))
-                    .putString("member_name", result.getString("member_name")).putString("member_id", result.getString("member_id"))
-                    .putBoolean("allow_http", allow).putLong("sequence", 0).putStringSet("shown", emptySet()).commit()
-                check(saved) { "无法保存配对凭据，请重新配对" }
-                runOnUiThread { code.setText(""); updateStatus(); toast("配对成功，请授权并主动开启采集") }
-            } catch (e: Exception) { runOnUiThread { binding.text = "配对失败：${e.message}" } }
-        }
-    }
-
-    private fun updateStatus() {
-        if (!::status.isInitialized) return
-        binding.text = if (Store.get(this, "token").isEmpty()) "尚未配对" else "已绑定：${Store.get(this, "member_name")}\n${Store.get(this, "base")}"
-        val notify = getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
-        permissions.text = "使用情况访问：${if (PhoneEvidence.hasAccess(this)) "已授权" else "未授权"}\n通知：${if (notify) "已允许" else "未允许，无法显示提醒通知"}"
-        status.text = "${if (CollectorService.collecting) "采集服务已请求开启" else "采集未开启 / 已暂停"}\n${Store.get(this, "status").ifEmpty { "开启后显示最近上报与设备状态。" }}"
-    }
-
-    private fun loadInbox() {
-        if (loadingInbox || Store.get(this, "token").isEmpty()) return
-        loadingInbox = true
-        val base = Store.get(this, "base")
-        val token = Store.get(this, "token")
-        worker.execute {
-            try {
-                val items = Api.request(base, "/api/mobile/inbox", token).getJSONArray("items")
-                runOnUiThread {
-                    inbox.removeAllViews()
-                    if (items.length() == 0) inbox.addView(text("暂时没有发给手机的提醒。"))
-                    for (i in items.length()-1 downTo 0) {
-                        val item = items.getJSONObject(i)
-                        inbox.addView(text("${item.getString("time")} · ${if (item.getBoolean("read")) "已读" else "未读"}\n${item.getString("message")}", 14f, Color.rgb(103, 84, 136)))
-                        if (!item.getBoolean("read")) button(inbox, "我已读到", true) {
-                            worker.execute {
-                                runCatching { Api.request(base, "/api/mobile/inbox/${item.getString("id")}/read", token, JSONObject()) }
-                                    .onSuccess { runOnUiThread { loadInbox() } }
-                                    .onFailure { runOnUiThread { toast(it.message ?: "标记失败") } }
-                            }
-                        }
-                    }
-                    loadingInbox = false
+        @Suppress("DEPRECATION")
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        with(ui) {
+            val root = column().apply { setBackgroundColor(CARD); safeInsets() }
+            val top = row().apply { pad(14, 6) }
+            top.addView(avatar("big", "奶蛙", 38))
+            header = label("", 18, BRAND_DARK, true).apply { maxLines = 2 }
+            top.addView(header, flex())
+            val bell = FrameLayout(ctx)
+            bell.addView(pill("🔔", CARD) { loadInbox(true) }.apply { contentDescription = "留言与提醒" }, dp(52), dp(48))
+            unread = badge("", DANGER, CARD).apply { visibility = View.GONE; pad(5, 1) }
+            bell.addView(unread, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP))
+            top.addView(bell)
+            top.addView(pill("↻", CARD) { refresh() }.apply { textSize = 24f; contentDescription = "刷新" }, dp(48), dp(48))
+            root.addView(top, -1, -2)
+            val border = FrameLayout(ctx).apply { setBackgroundColor(CARD_STROKE) }
+            progress = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+                isIndeterminate = true
+                indeterminateTintList = android.content.res.ColorStateList.valueOf(BRAND)
+                visibility = View.INVISIBLE
+            }
+            border.addView(progress, -1, -1)
+            root.addView(border, -1, dp(2))
+            content = FrameLayout(ctx).apply { setBackgroundColor(BG) }
+            root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+            root.addView(View(ctx).apply { setBackgroundColor(CARD_STROKE) }, -1, dp(1))
+            nav = row().apply { pad(8, 6) }
+            root.addView(nav, -1, -2)
+            setContentView(root)
+            if (Build.VERSION.SDK_INT >= 30) {
+                if (Build.VERSION.SDK_INT < 35) {
+                    @Suppress("DEPRECATION")
+                    window.setDecorFitsSystemWindows(false)
                 }
-            } catch (e: Exception) { runOnUiThread { inbox.removeAllViews(); inbox.addView(text("获取失败：${e.message}")); loadingInbox = false } }
+                window.decorView.post {
+                    val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    window.insetsController?.setSystemBarsAppearance(light, light)
+                }
+            }
         }
+        render(if (paired) savedInstanceState?.getInt("tab") ?: 0 else 4)
+        if (paired) refresh()
+    }
+
+    private fun render(index: Int, preserve: Boolean = false): Unit = with(ui) {
+        saveConnection?.invoke()
+        saveConnection = null
+        live = null
+        val offset = if (preserve) content.getChildAt(0)?.scrollY ?: 0 else 0
+        tab = index
+        header.text = state.optString("room_name").ifBlank { "我们的寝室" }
+        nav.removeAllViews()
+        listOf("⌂\n寝室", "♧\n小屋", "▤\n公约", "☷\n生活", "♙\n我的").forEachIndexed { i, title ->
+            val active = i == tab
+            nav.addView(label(title, 14, if (active) BRAND else MUTED, active).apply {
+                gravity = Gravity.CENTER
+                pad(0, 5)
+                minHeight = dp(52)
+                if (active) background = shape(BRAND_SOFT, 24)
+                setOnClickListener { if (i != tab) render(i) }
+            }, flex())
+        }
+        content.removeAllViews()
+        val page = column().apply { pad(14) }
+        val scroll = ScrollView(ctx).apply { isFillViewport = true; addView(page) }
+        content.addView(scroll, -1, -1)
+        when {
+            tab == 4 -> settings(page)
+            tab == 1 -> petRoom.show(page)
+            !paired -> page.card("欢迎回到宿伴", BUTTER).add(pill("去绑定寝室", BRAND) { render(4) })
+            people.isEmpty() -> page.card("等待同步寝室信息").add(pill("重新连接") { refresh() })
+            tab == 0 -> overview(page)
+            tab == 2 -> covenant(page)
+            else -> life(page)
+        }
+        if (offset > 0) scroll.post { scroll.scrollTo(0, offset) }
+        Unit
+    }
+
+    private val active get() = state.rows("proposals").lastOrNull { it.optString("status") == "active" }
+    // Older versions may still be marked draft, but only the newest can be approved.
+    private val draft get() = state.rows("proposals").lastOrNull()?.takeIf { it.optString("status") == "draft" }
+    private val bills get() = state.rows("bills").filterNot { it.optBoolean("archived") || !it.isNull("cancelled_at") }.asReversed()
+    private val today get() = state.optJSONObject("clock")?.optString("date").orEmpty()
+    private fun money(cents: Long) = String.format(Locale.US, "¥%.2f", cents / 100.0)
+
+    private fun section(page: LinearLayout, title: String, link: String, index: Int) = with(ui) {
+        val box = page.card()
+        box.add(row().apply {
+            addView(label(title, 18, INK, true), flex())
+            addView(pill("$link  ›", CARD) { render(index) })
+        })
+        box
+    }
+
+    private fun overview(page: LinearLayout) = with(ui) {
+        val tasks = state.rows("tasks").filter { it.optString("due") == today }
+        val greeting = when (LocalTime.now().hour) {
+            in 5..11 -> "早上好"
+            in 12..17 -> "下午好"
+            else -> "晚上好"
+        }
+        val hero = page.card(fill = BUTTER, border = BUTTER)
+        hero.add(row().apply {
+            addView(column().apply {
+                add(label("$greeting，${name(actor)}", 21, BRAND_DARK, true))
+                add(label("今日待办  ${tasks.count { !it.optBoolean("done") }} 项"))
+                add(label(active?.optString("title") ?: "暂无生效公约", 14, BRAND))
+            }, flex())
+            addView(picture("pet_${petRoom.active().key}.png").apply {
+                contentDescription = "去小屋"
+                setOnClickListener { render(1) }
+            }, dp(96), dp(100))
+        })
+        val todo = section(page, "今日待办", "生活", 3)
+        if (tasks.isEmpty()) todo.add(label("今天还没有安排。"))
+        tasks.forEach { taskRow(todo, it, false) }
+        val pact = section(page, "生效公约", "公约", 2)
+        if (active == null && draft == null) pact.add(label("还没有公约，去提交第一条诉求吧。"))
+        listOfNotNull(active, draft).forEach { proposal(pact, it, false) }
+        val team = page.card("室友此刻")
+        val analyses = state.optJSONObject("analysis")?.rows("states").orEmpty()
+        if (state.optString("mode") == "demo") team.add(badge("模拟模式", BUTTER), full = false)
+        people.forEach { person ->
+            val manual = person.optJSONObject("manual")?.takeIf { it.optDouble("expires") > System.currentTimeMillis() / 1000.0 }
+            val status = manual ?: analyses.find { it.optString("member_id") == person.optString("id") }
+            val value = when (status?.optString("status")) {
+                "active" -> "有活动"
+                "resting" -> if (manual == null) "可能休息" else "休息中"
+                else -> "未知"
+            }
+            team.add(row().apply {
+                addView(avatar(person.optString("avatar"), person.optString("name")))
+                addView(label(person.optString("name"), 15, INK), flex())
+                addView(badge(if (manual == null) value else "自报 · $value", if (value == "未知") BG else BRAND_SOFT))
+            }, 12)
+        }
+        team.add(pill("更新我的状态") {
+            val options = arrayOf("有活动", "休息中", "未知", "清除本人设置")
+            AlertDialog.Builder(ctx).setTitle("更新我的状态").setItems(options) { _, i ->
+                mutate("/manual", json("status" to listOf("active", "resting", "unknown", "clear")[i]), "PUT")
+            }.show()
+        }, 14)
+        val ledger = section(page, "公共账本", "生活", 3)
+        val bill = bills.firstOrNull()
+        if (bill == null) ledger.add(label("没有待结清的账单。"))
+        else {
+            ledger.add(label("${bill.optString("title")}  ·  ${money(bill.getLong("total_cents"))}", 16, INK, true))
+            val share = bill.rows("shares").find { it.optString("member_id") == actor }
+            ledger.add(label(if (share == null) "本人未参与" else "我的份额  ${money(share.getLong("cents"))}"))
+        }
+    }
+
+    private fun covenant(page: LinearLayout) = with(ui) {
+        val box = page.card("公开诉求")
+        val demands = state.rows("demands").filter { it.optString("visibility", "public") == "public" }
+        if (demands.isEmpty()) box.add(label("把希望室友一起遵守的小约定写下来吧。"))
+        demands.forEach {
+            box.add(label(name(it.optString("member_id")), 13, BRAND, true), 14)
+            box.add(label(it.optString("text"), 15), 3)
+        }
+        box.add(pill("+ 提交诉求", BRAND) {
+            val input = field("希望大家一起做到…").apply { setSingleLine(false); minLines = 3 }
+            val form = column().apply { pad(18); add(input) }
+            val dialog = modal("提交公开诉求", form)
+            form.add(pill("公开提交", BRAND) {
+                val value = input.text.toString().trim()
+                if (value.length < 2) toast("请输入具体诉求")
+                else mutate("/demands", json("text" to value)) { dialog.dismiss() }
+            })
+        }, 14)
+        state.rows("proposal_questions").forEach { box.add(label(it.optString("question"), 14, DANGER)) }
+        box.add(pill("生成公约草案") { mutate("/proposals/generate") })
+        if (draft == null && active == null) page.card("公约").add(label("暂无草案或生效公约。"))
+        listOfNotNull(draft, active).forEach { proposal(page.card(), it, true) }
+    }
+
+    private fun proposal(box: LinearLayout, p: JSONObject, details: Boolean) = with(ui) {
+        val pending = p.optString("status") == "draft"
+        val approved = p.strings("approvals")
+        val version = p.optInt("version")
+        box.add(label("${if (pending) "草案" else "生效中"}  ·  v$version  ${p.optString("title")}", 16, INK, true))
+        box.add(badge("${approved.size} / ${people.size} 已确认", if (pending) BUTTER else BRAND_SOFT), full = false)
+        val clauses = p.rows("clauses")
+        if (details) {
+            clauses.forEachIndexed { index, clause ->
+                box.add(label("${index + 1}.  ${clause.optString("title")}", 15, BRAND, true), 16)
+                box.add(label(clause.optString("text"), 15), 4)
+                if (clause.optString("kind") == "quiet") {
+                    val scope = clause.optJSONObject("execution_scope") ?: clause
+                    val days = scope.strings("weekdays").mapNotNull { it.toIntOrNull()?.let { n -> "一二三四五六日".getOrNull(n) } }
+                    val who = scope.strings("member_ids").joinToString("、") { name(it) }.ifBlank { "全体" }
+                    val whenText = if (days.isEmpty() || days.size == 7) "每天" else "周" + days.joinToString("、")
+                    box.add(label("$whenText  ${clause.optString("start")} – ${clause.optString("end")}  ·  $who", 13, MUTED))
+                    listOf("starts_on" to "开始", "ends_on" to "结束").forEach { (key, title) ->
+                        if (!clause.isNull(key)) box.add(label("$title  ${clause.optString(key)}"))
+                    }
+                    clause.strings("exceptions").forEach { box.add(label("例外  $it")) }
+                    if (clause.optString("automation") == "manual") box.add(label("仅文字约定"))
+                }
+            }
+            if (!p.isNull("valid_until")) box.add(label("有效至 ${p.optString("valid_until")}"))
+            val conflicts = p.strings("conflicts")
+            conflicts.forEach { box.add(label(it, 14, DANGER)) }
+            if (pending && actor !in approved && conflicts.isEmpty()) {
+                box.add(pill("本人确认此版本", BRAND) { mutate("/proposals/${p.getString("id")}/approve") }, 16)
+            } else if (pending && actor in approved) box.add(label("你已确认此版本"))
+        } else box.add(label(clauses.joinToString(" · ") { it.optString("title") }))
+    }
+
+    private fun life(page: LinearLayout) = with(ui) {
+        val todo = page.card("公共待办")
+        todo.add(pill("+ 新增任务", BRAND) { editTask(null) })
+        state.rows("tasks").forEach { taskRow(todo, it, true) }
+        val ledger = page.card("公共记账")
+        ledger.add(pill("+ 新增账单", BRAND) { newBill() })
+        if (bills.isEmpty()) ledger.add(label("暂无待结清账单。"))
+        bills.forEach { bill ->
+            val box = ledger.card(bill.optString("title"), CREAM, CREAM_BORDER)
+            val id = bill.getString("id")
+            val settled = bill.strings("settled")
+            val shares = bill.rows("shares")
+            box.add(label(money(bill.getLong("total_cents")), 21, BRAND, true))
+            shares.forEach { share ->
+                val who = share.getString("member_id")
+                val paid = who in settled
+                box.add(row().apply {
+                    addView(avatar(member(who)?.optString("avatar").orEmpty(), name(who), 32))
+                    addView(label("${name(who)}\n${money(share.getLong("cents"))}", 14, INK), flex())
+                    addView(badge(if (paid) "已结清" else "待结清", if (paid) BRAND_SOFT else BUTTER))
+                }, 12)
+            }
+            if (actor !in settled && shares.any { it.optString("member_id") == actor })
+                box.add(pill("确认本人已结清") { mutate("/bills/$id/settle") })
+            if (actor == bill.optString("created_by"))
+                box.add(pill("撤销账单", DANGER_SOFT) {
+                    confirm("撤销账单「${bill.optString("title")}」？") { mutate("/bills/$id/cancel") }
+                })
+        }
+    }
+
+    private fun confirm(title: String, action: () -> Unit) {
+        AlertDialog.Builder(this).setTitle(title).setNegativeButton("取消", null)
+            .setPositiveButton("确定") { _, _ -> action() }.show()
+    }
+
+    private fun taskRow(box: LinearLayout, task: JSONObject, manage: Boolean) = with(ui) {
+        val owner = task.getString("owner")
+        val mine = actor == owner
+        val done = task.optBoolean("done")
+        val title = task.getString("title")
+        val id = task.getString("id")
+        box.add(row().apply {
+            val check = label(if (done) "✓" else "", 16, CARD, true).apply {
+                gravity = Gravity.CENTER
+                background = shape(if (done) BRAND else CARD, 20, if (mine) BRAND else BRAND_LINE)
+            }
+            addView(FrameLayout(ctx).apply {
+                addView(check, FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER))
+                contentDescription = title + if (done) "，已完成" else "，未完成"
+                if (mine) setOnClickListener { mutate("/tasks/$id/toggle") }
+            }, dp(42), dp(48))
+            addView(column().apply {
+                add(label(title, 15, if (done) MUTED else INK, true))
+                add(label(name(owner), 13, MUTED), 1)
+            }, flex())
+            if (manage && (mine || actor == task.optString("created_by"))) {
+                addView(pill("编辑", CARD) { editTask(task) })
+                addView(pill("删除", DANGER_SOFT) {
+                    confirm("删除任务「$title」？") { mutate("/tasks/$id", JSONObject(), "DELETE") }
+                })
+            }
+        }, 12)
+    }
+
+    private fun editTask(task: JSONObject?) = with(ui) {
+        val form = column().apply { pad(18) }
+        val title = field("任务名称", task?.optString("title").orEmpty())
+        form.add(title)
+        form.add(label("负责人"))
+        val members = people
+        val owner = Spinner(ctx).apply {
+            adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, members.map { it.optString("name") })
+            setSelection(members.indexOfFirst { it.optString("id") == (task?.optString("owner") ?: actor) }.coerceAtLeast(0))
+        }
+        form.addView(owner, -1, dp(52))
+        val dialog = modal(if (task == null) "新增任务" else "编辑任务", form)
+        form.add(pill("保存", BRAND) {
+            val value = title.text.toString().trim()
+            if (value.isBlank()) toast("请输入任务名称")
+            else {
+                val data = json("title" to value, "owner" to members[owner.selectedItemPosition].getString("id"),
+                    "due" to (task?.optString("due") ?: today), "standard" to task?.optString("standard").orEmpty())
+                if (task == null) mutate("/tasks", data) { dialog.dismiss() }
+                else mutate("/tasks/${task.getString("id")}", data, "PUT") { dialog.dismiss() }
+            }
+        })
+    }
+
+    private fun newBill() = with(ui) {
+        val form = column().apply { pad(18) }
+        val members = people
+        val title = field("账单名称")
+        val segment = row()
+        val fields = column()
+        form.add(segment)
+        form.add(title)
+        form.add(fields)
+        fun amount(hint: String) = field(hint).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val total = amount("总金额（元）")
+        val checks = members.map { CheckBox(ctx).apply { text = it.optString("name"); isChecked = true } }
+        val amounts = members.map { amount("${it.optString("name")} 应付（元）") }
+        var manual = false
+        fun selectMode(custom: Boolean) {
+            manual = custom
+            segment.removeAllViews()
+            fields.removeAllViews()
+            listOf("按人数均分", "手动记账").forEachIndexed { i, text ->
+                segment.addView(pill(text, if (manual == (i == 1)) BRAND else BG) { selectMode(i == 1) }, flex())
+            }
+            if (manual) {
+                fields.add(label("不参与的成员请留空。"))
+                amounts.forEach { fields.add(it) }
+            } else {
+                fields.add(total)
+                checks.forEach { fields.add(it, 0) }
+            }
+        }
+        selectMode(false)
+        val dialog = modal("新增账单", form)
+        form.add(pill("保存账单", BRAND) {
+            val body = json("title" to title.text.toString().trim(), "split_mode" to if (manual) "manual" else "equal")
+            if (manual) {
+                val shares = JSONArray()
+                amounts.forEachIndexed { i, input ->
+                    if (input.text.isNotBlank()) shares.put(json("member_id" to members[i].getString("id"), "amount" to input.text.toString()))
+                }
+                body.put("custom_shares", shares)
+            } else {
+                body.put("amount", total.text.toString())
+                body.put("participants", JSONArray(members.filterIndexed { i, _ -> checks[i].isChecked }.map { it.getString("id") }))
+            }
+            mutate("/bills", body) { dialog.dismiss() }
+        })
+    }
+
+    private fun settings(page: LinearLayout) = with(ui) {
+        if (!paired) {
+            page.card(fill = BUTTER, border = BUTTER).add(row().apply {
+                addView(column().apply {
+                    add(label("欢迎来到宿伴", 22, BRAND_DARK, true))
+                    add(label("我叫奶蛙，陪你一起打理寝室。"))
+                }, flex())
+                addView(picture("pet_milk_frog.png"), dp(92), dp(94))
+            })
+        }
+        val connect = page.card("01  连接寝室")
+        connect.add(badge(if (paired) "已绑定 · ${Store.get(ctx, "member_name")}" else "尚未配对", if (paired) BRAND_SOFT else BUTTER), full = false)
+        connect.add(label("连接同一局域网，在电脑上为本人生成一次性配对码。"))
+        val ascii = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        val address = field("宿主地址 https://地址:8766", hostDraft ?: Store.get(ctx, "base")).apply {
+            inputType = ascii
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII
+        }
+        val allow = CheckBox(ctx).apply {
+            setText(R.string.allow_http_test)
+            textSize = 13f
+            setTextColor(INK2)
+            buttonTintList = android.content.res.ColorStateList.valueOf(BRAND)
+            isChecked = httpDraft ?: Store.prefs(ctx).getBoolean("allow_http", false)
+        }
+        val code = field("电脑显示的 10 位配对码", codeDraft).apply {
+            inputType = ascii or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            filters = arrayOf(InputFilter.LengthFilter(10))
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII
+        }
+        saveConnection = {
+            hostDraft = address.text.toString()
+            codeDraft = code.text.toString()
+            httpDraft = allow.isChecked
+        }
+        connect.add(address)
+        connect.add(allow, 0)
+        connect.add(code, 0)
+        connect.add(pill("使用配对码绑定这台手机", BRAND) {
+            pair(address.text.toString(), code.text.toString().trim().uppercase(), allow.isChecked)
+        })
+        val access = page.card("02  设备采集与权限")
+        access.add(label("使用情况访问用于判断设备交互，不上传应用名称、屏幕或按键内容。设备活动不能证明睡眠或违规。"))
+        val permissions = label("", 14, BRAND, true)
+        access.add(permissions)
+        access.add(pill("打开使用情况访问权限") {
+            runCatching { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:$packageName"))) }
+                .onFailure { toast("请在系统设置中开启宿伴的使用情况访问权限") }
+        })
+        access.add(pill("允许提醒通知") {
+            if (Build.VERSION.SDK_INT >= 33 && !getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+                && !Store.prefs(ctx).getBoolean("notification_requested", false)) {
+                Store.prefs(ctx).edit().putBoolean("notification_requested", true).apply()
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 12)
+            } else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        })
+        access.add(pill("开始采集并接收提醒", BRAND) { startCollector(false) }, 16)
+        access.add(pill("仅接收留言与提醒") { startCollector(true) })
+        access.add(pill("暂停采集", DANGER_SOFT) {
+            if (!stopService(Intent(ctx, CollectorService::class.java))) Store.put(ctx, "running", "false")
+            toast("已请求暂停，后台提醒也将停止")
+        })
+        val status = label("", 13, MUTED)
+        access.add(status)
+        live = {
+            val usage = PhoneEvidence.hasAccess(ctx)
+            val notify = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+            permissions.text = getString(R.string.permission_status,
+                if (usage) "已授权" else "未授权", if (notify) "已允许" else "未允许")
+            status.text = getString(R.string.collection_status,
+                if (CollectorService.collecting) "正在采集" else "未采集", Store.get(ctx, "status"))
+        }
+        live?.invoke()
+        if (paired) profile(page)
+        page.add(label("Soulband  ·  Milk Edition  v0.6.0", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
+    }
+
+    private fun profile(page: LinearLayout) = with(ui) {
+        val box = page.card("03  个人与通知设置")
+        val me = member(actor)
+        val nick = field("昵称", me?.optString("name") ?: Store.get(ctx, "member_name"))
+        box.add(nick)
+        box.add(pill("保存昵称", BRAND) {
+            val value = nick.text.toString().trim()
+            if (value.isEmpty()) toast("昵称不能为空")
+            else mutate("/profile", json("name" to value), "PUT")
+        })
+        fun choices(title: String, labels: List<String>, selected: Int, action: (Int) -> Unit) {
+            box.add(label(title, 15, INK, true), 18)
+            labels.indices.chunked(2).forEach { pair ->
+                box.add(row().apply {
+                    pair.forEach { i ->
+                        addView(pill(labels[i], if (i == selected) BRAND else BRAND_SOFT) { action(i) },
+                            flex().apply { marginEnd = dp(4) })
+                    }
+                })
+            }
+        }
+        val policies = listOf("active", "all", "pc", "phone")
+        choices("通知偏好", listOf("优先活动设备", "两端", "仅电脑", "仅手机"), policies.indexOf(me?.optString("notify"))) {
+            mutate("/notification-preference", json("strategy" to policies[it]), "PUT")
+        }
+        val sets = listOf(setOf("pc", "phone"), setOf("pc"), setOf("phone"), emptySet())
+        val current = me?.rows("devices")?.filter { it.optBoolean("participating", true) }?.map { it.optString("id") }?.toSet()
+        choices("参与活动判断的设备", listOf("电脑和手机", "仅电脑", "仅手机", "均不参与"), sets.indexOf(current)) {
+            mutate("/participation", json("devices" to JSONArray(sets[it])), "PUT")
+        }
+    }
+
+    private fun startCollector(notificationsOnly: Boolean) {
+        if (!paired || pairing) return toast("请先完成配对")
+        runCatching {
+            startForegroundService(Intent(this, CollectorService::class.java).putExtra("notifications_only", notificationsOnly))
+        }.onFailure { toast(it.message ?: "无法启动服务") }
+    }
+
+    private var pairing = false
+    private fun pair(address: String, code: String, allow: Boolean) {
+        if (code.length != 10) return toast("请输入电脑显示的 10 位配对码")
+        if (busy) return toast("请等待当前请求完成")
+        pairing = true
+        stopService(Intent(this, CollectorService::class.java))
+        execute({
+            val base = Api.validateBase(address, allow)
+            val result = Api.request(base, "/api/mobile/pair", body = json("code" to code, "installation_id" to Store.installation(this)))
+            val saved = Store.prefs(this).edit().putString("base", base).putString("token", result.getString("token"))
+                .putString("member_name", result.getString("member_name")).putString("member_id", result.getString("member_id"))
+                .putBoolean("allow_http", allow).putLong("sequence", 0).putStringSet("shown", emptySet()).commit()
+            check(saved) { "无法保存配对凭据，请重新配对" }
+            result
+        }, failed = {
+            pairing = false
+            toast("配对失败：$it")
+        }) {
+            pairing = false
+            saveConnection = null
+            hostDraft = null
+            codeDraft = ""
+            httpDraft = null
+            state = JSONObject()
+            petRoom = PetRoomView(this)
+            inbox = emptyList()
+            unread.visibility = View.GONE
+            toast("绑定成功，可在「我的」开启采集或接收提醒")
+            render(0)
+            refresh()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("tab", tab)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onUserInteraction() {
         super.onUserInteraction()
         Store.prefs(this).edit().putLong("own_touch", System.currentTimeMillis()).apply()
     }
-    override fun onResume() { super.onResume(); handler.post(ticker); loadInbox() }
-    override fun onPause() { handler.removeCallbacks(ticker); super.onPause() }
-    override fun onDestroy() { handler.removeCallbacks(ticker); worker.shutdown(); super.onDestroy() }
+    override fun onResume() {
+        super.onResume()
+        handler.post(ticker)
+        if (paired && !busy) loadInbox()
+    }
+    override fun onPause() {
+        handler.removeCallbacks(ticker)
+        super.onPause()
+    }
+    override fun onDestroy() {
+        worker.shutdown()
+        super.onDestroy()
+    }
 }

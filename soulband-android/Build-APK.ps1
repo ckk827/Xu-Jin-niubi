@@ -8,7 +8,7 @@ if (-not $SdkRoot -or -not (Test-Path -LiteralPath (Join-Path $SdkRoot 'platform
 $env:JAVA_HOME = $JdkHome
 $project = Split-Path -Parent $PSScriptRoot
 $apkOutput = Join-Path $project 'output\apk'
-$apkTarget = Join-Path $apkOutput 'Soulband-v0.5.2-debug.apk'
+$apkTarget = Join-Path $apkOutput 'Soulband-v0.6.0-debug.apk'
 if (Test-Path -LiteralPath $apkTarget) { throw "APK already exists: $apkTarget. Archive it or change the version before building." }
 $apkProjectCa = Join-Path $project 'soulband-demo\data\editions\user\tls\ca.pem'
 if (-not (Test-Path -LiteralPath $apkProjectCa -PathType Leaf)) { throw 'Enable LAN hosting in the user edition to prepare data/editions/user/tls/ca.pem. Legacy and developer CAs are not used.' }

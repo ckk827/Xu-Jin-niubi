@@ -44,7 +44,13 @@ object Store {
 
 object Api {
     fun validateBase(value: String, allowHttp: Boolean): String {
-        val uri = URI(value.trim().trimEnd('/'))
+        val normalized = value.trim()
+            .replace('：', ':')
+            .replace('。', '.')
+            .replace('／', '/')
+            .replace('、', '/')
+            .trimEnd('/')
+        val uri = URI(normalized)
         require(uri.scheme in listOf("http", "https") && !uri.host.isNullOrEmpty() && uri.userInfo == null && uri.query == null && uri.fragment == null && uri.path.orEmpty() in listOf("", "/")) { "请输入 http(s)://宿主机地址:端口，不要附带路径或凭据" }
         if (uri.scheme == "http") {
             require(Store.debugHttpEnabled()) { "发行版仅支持 HTTPS" }
