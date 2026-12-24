@@ -43,6 +43,7 @@ object Store {
 }
 
 object Api {
+    class HttpError(val status: Int, detail: String) : IllegalStateException(detail)
     fun validateBase(value: String, allowHttp: Boolean): String {
         val normalized = value.trim()
             .replace('：', ':')
@@ -105,7 +106,7 @@ object Api {
             if (code in 200..299) return connection.inputStream.use(read)
             val text = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
             val detail = runCatching { JSONObject(text).optString("detail", "HTTP $code") }.getOrDefault("HTTP $code")
-            throw IllegalStateException(detail.take(200))
+            throw HttpError(code, detail.take(200))
         } finally { connection.disconnect() }
     }
 }

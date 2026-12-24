@@ -26,7 +26,13 @@ class MainActivity : Activity() {
     private fun name(id: String) = member(id)?.optString("name") ?: id
     private val worker = Executors.newFixedThreadPool(3)
     private val handler = Handler(Looper.getMainLooper())
-    private var connected = false
+    internal var connected = false
+        private set
+    private var legacyHost = false
+    private var localRevision = 0
+    private var pendingChanges = false
+    private var nextRetry = 0L
+    private val usingLan get() = Store.get(this, "connection_mode") == "lan"
     private val expanded = mutableMapOf<String, Boolean>()
     private var collectionSummary: TextView? = null
     private var inFlight = 0
@@ -42,7 +48,8 @@ class MainActivity : Activity() {
     private lateinit var progress: ProgressBar
     private var inbox = emptyList<JSONObject>()
     private var live: (() -> Unit)? = null
-    private var hostDraft: String? = null
+    private var cloudDraft: String? = null
+    private var lanDraft: String? = null
     private var codeDraft = ""
     private var userDraft = ""
     private var nickDraft = ""
@@ -53,12 +60,17 @@ class MainActivity : Activity() {
     private val ticker = object : Runnable {
         override fun run() {
             live?.invoke()
+            if (paired && !pairing && !refreshing && inFlight == 0 &&
+                SystemClock.elapsedRealtime() >= nextRetry && (!connected || (!legacyHost && pendingChanges))) {
+                refresh(automatic = true)
+            }
             handler.postDelayed(this, 3000)
         }
     }
 
     internal fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_LONG).show()
-    private fun execute(job: () -> JSONObject, failed: (String) -> Unit = ::toast, done: (JSONObject) -> Unit): Boolean {
+    private fun execute(job: () -> JSONObject, failed: (String) -> Unit = ::toast,
+                        offline: (() -> Unit)? = null, done: (JSONObject) -> Unit): Boolean {
         val startedIn = session
         inFlight++
         progress.visibility = View.VISIBLE
@@ -69,11 +81,11 @@ class MainActivity : Activity() {
                 if (--inFlight == 0) progress.visibility = View.INVISIBLE
                 if (session != startedIn) return@runOnUiThread
                 result.fold(done) { error ->
-                    failed(when (error) {
-                        is java.net.ConnectException, is java.net.SocketTimeoutException, is java.net.UnknownHostException ->
-                            "连不上电脑宿主，请确认电脑端宿伴已启动并保持连接"
-                        else -> error.message ?: "连接失败，请检查寝室宿主"
-                    })
+                    if (error is java.net.SocketException || error is java.net.SocketTimeoutException ||
+                        error is java.net.UnknownHostException || error is java.io.EOFException) {
+                        connected = false
+                        if (offline != null) offline() else failed("暂时无法连接寝室，请检查网络")
+                    } else failed(error.message ?: "连接失败，请检查寝室宿主")
                 }
             }
         }
@@ -88,14 +100,37 @@ class MainActivity : Activity() {
         }
         val base = Store.get(this, "base")
         val token = Store.get(this, "token")
-        return execute({ Api.request(base, "/api$path", token, data, method) }, failed, done)
+        return execute({ Api.request(base, "/api$path", token, data, method) }, failed, done = done)
     }
 
-    internal fun mutate(path: String, data: JSONObject = JSONObject(), method: String = "POST", saved: () -> Unit = {}) =
-        request(path, data, method) {
+    internal fun mutate(path: String, data: JSONObject = JSONObject(), method: String = "POST", saved: () -> Unit = {}): Boolean {
+        fun local(): Boolean {
+            val result = runCatching { OfflineStore.mutate(this, state, actor, path, data, method) }
+            state = result.getOrElse {
+                toast(it.message ?: "本地保存失败")
+                return false
+            }
+            localRevision++
+            pendingChanges = true
+            saved()
+            render(tab, true)
+            Toast.makeText(this, "已保存在本地，联网后将自动同步云端", Toast.LENGTH_SHORT).show()
+            return true
+        }
+        val supported = path.trimStart('/').substringBefore('/') in setOf("tasks", "bills", "demands") ||
+            path in setOf("/profile", "/growth/title", "/growth/character/select")
+        if (!supported) return request(path, data, method) {
             saved()
             refresh(afterWrite = true)
         }
+        if (!paired || !connected || (pendingChanges && (!legacyHost || OfflineStore.isPending(this, path)))) return local()
+        val base = Store.get(this, "base")
+        val token = Store.get(this, "token")
+        return execute({ Api.request(base, "/api$path", token, data, method) }, offline = { local() }) {
+            saved()
+            refresh(afterWrite = true)
+        }
+    }
 
     private val images = Executors.newFixedThreadPool(2)
     internal fun fetchAvatar(file: String, show: (android.graphics.Bitmap?) -> Unit) {
@@ -108,12 +143,7 @@ class MainActivity : Activity() {
     }
 
     internal fun selectCharacter(key: String) {
-        if (!paired || actor != "m1" || pairing) return
-        val base = Store.get(this, "base")
-        val token = Store.get(this, "token")
-        worker.execute {
-            runCatching { Api.request(base, "/api/growth/character/select", token, json("key" to key)) }
-        }
+        if (actor == "m1" && !pairing) mutate("/growth/character/select", json("key" to key))
     }
 
     internal fun uploadAvatar() {
@@ -149,42 +179,80 @@ class MainActivity : Activity() {
         }) { refresh(afterWrite = true) }
     }
 
-    private fun refresh(afterWrite: Boolean = false) {
+    private fun refresh(afterWrite: Boolean = false, automatic: Boolean = false) {
+        if (pairing) return
         if (refreshing) {
-            // A write can finish after the host has already read the old snapshot.
             if (afterWrite) refreshPending = true
             return
         }
         if (!paired) {
-            live?.invoke()
-            toast("绑定寝室后即可同步")
+            render(tab, true)
             return
         }
         refreshing = true
+        val wasConnected = connected
+        val revision = localRevision
+        val base = Store.get(this, "base")
+        val token = Store.get(this, "token")
+        val payload = if (OfflineStore.isDirty(this)) OfflineStore.buildSyncPayload(this, state, actor) else null
         fun superseded(): Boolean {
             refreshing = false
-            if (!refreshPending) return false
+            nextRetry = SystemClock.elapsedRealtime() + 15000
+            if (!refreshPending && localRevision == revision) return false
             refreshPending = false
-            refresh()
+            refresh(automatic = true)
             return true
         }
-        request("/state", failed = {
-            if (superseded()) return@request
-            connected = false
-            if (tab == 4) render(tab, true)
-            toast(it)
-        }) {
-            if (superseded()) return@request
+        var snapshot: JSONObject? = null
+        var legacy = false
+        execute({
+            if (payload != null) {
+                try {
+                    val result = Api.request(base, "/api/mobile/sync", token, payload)
+                    check(result.optBoolean("ok")) { "未收到同步确认" }
+                    snapshot = result.getJSONObject("snapshot")
+                } catch (e: Api.HttpError) {
+                    if (e.status != 404) throw e
+                    legacy = true
+                }
+            }
+            Api.request(base, "/api/state", token).also {
+                check(it.rows("members").isNotEmpty() && it.has("identity")) { "寝室数据不完整" }
+            }
+        }, failed = {
+            if (!superseded()) {
+                connected = false
+                snapshot?.let { merged ->
+                    OfflineStore.applySyncSnapshot(state, merged)
+                    OfflineStore.saveState(this, state)
+                    OfflineStore.clearPending(this)
+                    pendingChanges = false
+                }
+                if (wasConnected || !automatic || snapshot != null) render(tab, true)
+                if (!automatic) toast(it)
+            }
+        }) { latest ->
+            if (superseded()) return@execute
             connected = true
-            state = it
+            legacyHost = legacy
+            snapshot?.let { OfflineStore.applySyncSnapshot(state, it) }
+            OfflineStore.normalize(latest)
+            if (legacy) OfflineStore.overlayPending(this, latest, state, actor)
+            OfflineStore.saveState(this, latest)
+            if (snapshot != null) {
+                OfflineStore.clearPending(this)
+                pendingChanges = false
+            }
+            state = latest
             member(actor)?.let { person -> Store.put(this, "member_name", person.optString("name")) }
             render(tab, true)
+            if (legacy && !automatic) toast("宿主暂不支持合并，待同步修改仍保存在本机")
             loadInbox()
         }
     }
 
     private fun loadInbox(open: Boolean = false) {
-        request("/mobile/inbox") {
+        request("/mobile/inbox", failed = { if (open) toast(it) }) {
             inbox = it.rows("items").asReversed()
             val count = inbox.count { item -> !item.optBoolean("read") }
             unread.text = getString(R.string.unread_count, count)
@@ -221,6 +289,10 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        state = OfflineStore.loadState(this)
+        lanMode = usingLan
+        if (paired) restoreAccount()
+        else pendingChanges = OfflineStore.isDirty(this)
         @Suppress("DEPRECATION")
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         with(ui) {
@@ -262,8 +334,8 @@ class MainActivity : Activity() {
                 }
             }
         }
-        render(if (paired) savedInstanceState?.getInt("tab") ?: 0 else 4)
-        if (paired) refresh()
+        render(savedInstanceState?.getInt("tab") ?: 0)
+        if (paired) refresh(automatic = true)
     }
 
     private fun render(index: Int, preserve: Boolean = false): Unit = with(ui) {
@@ -293,7 +365,6 @@ class MainActivity : Activity() {
         when {
             tab == 4 -> settings(page)
             tab == 1 -> petRoom.show(page)
-            !paired -> page.card("欢迎回到宿伴", BUTTER).add(pill("去绑定寝室", BRAND) { render(4) })
             people.isEmpty() -> page.card("等待同步寝室信息").add(pill("重新连接") { refresh() })
             tab == 0 -> overview(page)
             tab == 2 -> covenant(page)
@@ -307,8 +378,31 @@ class MainActivity : Activity() {
     // Older versions may still be marked draft, but only the newest can be approved.
     private val draft get() = state.rows("proposals").lastOrNull()?.takeIf { it.optString("status") == "draft" }
     private val bills get() = state.rows("bills").filterNot { it.optBoolean("archived") || !it.isNull("cancelled_at") }.asReversed()
-    private val today get() = state.optJSONObject("clock")?.optString("date").orEmpty()
+    private val today get() = if (connected) state.optJSONObject("clock")?.optString("date").orEmpty()
+        .ifBlank { java.time.LocalDate.now().toString() } else java.time.LocalDate.now().toString()
     private fun money(cents: Long) = String.format(Locale.US, "¥%.2f", cents / 100.0)
+
+    internal fun localAnswer(question: String): String {
+        val answer = when {
+            "值日" in question || "任务" in question -> state.rows("tasks")
+                .filter { it.optString("due") == today }.joinToString("\n") {
+                    val status = if (it.optBoolean("done")) "已完成" else "待完成"
+                    "${name(it.optString("owner"))} · ${it.optString("title")}（$status）"
+                }.ifBlank { "今天还没有安排。" }
+            "公约" in question -> {
+                val clauses = active?.rows("clauses").orEmpty().ifEmpty { state.rows("rules") }
+                clauses.joinToString("\n") { it.optString("text").ifBlank { it.optString("title") } }
+                    .ifBlank { active?.optString("title") ?: "暂无生效公约。" }
+            }
+            "账单" in question -> bills.mapNotNull { bill ->
+                val unpaid = bill.rows("shares").filterNot { it.optString("member_id") in bill.strings("settled") }
+                if (unpaid.isEmpty()) null else bill.optString("title") + " · " +
+                    unpaid.joinToString("、") { name(it.optString("member_id")) + money(it.getLong("cents")) }
+            }.joinToString("\n").ifBlank { "没有待结清的账单。" }
+            else -> "离线时可以查值日、看公约或查账单。"
+        }
+        return "本机记录 · $answer"
+    }
 
     private fun section(page: LinearLayout, title: String, link: String, index: Int) = with(ui) {
         val box = page.card()
@@ -345,7 +439,7 @@ class MainActivity : Activity() {
         if (active == null && draft == null) pact.add(label("还没有公约，去提交第一条诉求吧。"))
         listOfNotNull(active, draft).forEach { proposal(pact, it, false) }
         val team = page.card("室友此刻")
-        val analyses = state.optJSONObject("analysis")?.rows("states").orEmpty()
+        val analyses = if (connected) state.optJSONObject("analysis")?.rows("states").orEmpty() else emptyList()
         if (state.optString("mode") == "demo") team.add(badge("模拟模式", BUTTER), full = false)
         people.forEach { person ->
             val manual = person.optJSONObject("manual")?.takeIf { it.optDouble("expires") > System.currentTimeMillis() / 1000.0 }
@@ -626,10 +720,21 @@ class MainActivity : Activity() {
         }
         profilePicker(panel("个人资料与头像", "修改资料"), me)
         medalGrid(panel("成就与称号", "已解锁 $count / ${items.size}"), items, identity)
-        val connect = panel("连接寝室", if (paired) "已登录" else "待登录", !paired)
-        connect.add(badge(if (paired) "已登录 · ${Store.get(ctx, "member_name")}" else "未登录", if (paired) BRAND_SOFT else BUTTER), full = false)
+        val pending = OfflineStore.pendingCount(ctx)
+        val syncStatus = when {
+            !paired -> "离线本地模式（数据已保存在本机）"
+            legacyHost && pending > 0 -> "宿主不支持同步（待同步 $pending 项）"
+            pending > 0 -> "离线模式（待同步 $pending 项）"
+            !connected -> "离线模式（暂无待同步项）"
+            usingLan -> "局域网已连接"
+            else -> "云端已同步 · ${name(actor)}"
+        }
+        val connect = panel("连接寝室", if (paired) "已登录" else "本地模式", !paired || pending > 0)
+        connect.add(badge(syncStatus, if (connected && pending == 0) BRAND_SOFT else BUTTER), full = false)
+        if (paired) connect.add(pill(if (usingLan) "立即同步" else "立即同步到云端", BRAND) { refresh() })
         val ascii = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-        val address = field("服务器地址 https://地址:8766", hostDraft ?: Store.get(ctx, "base").ifBlank { defaultCloudBase }).apply {
+        val address = field("服务器地址 https://地址:8766", if (lanMode) lanDraft ?: Store.get(ctx, "lan_address").ifBlank { Store.get(ctx, "base") }
+            else cloudDraft ?: Store.get(ctx, "cloud_address").ifBlank { if (usingLan) defaultCloudBase else Store.get(ctx, "base").ifBlank { defaultCloudBase } }).apply {
             inputType = ascii
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII
         }
@@ -656,17 +761,24 @@ class MainActivity : Activity() {
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII
         }
         saveConnection = {
-            hostDraft = address.text.toString()
+            if (lanMode) lanDraft = address.text.toString() else cloudDraft = address.text.toString()
             codeDraft = code.text.toString()
             userDraft = userInput.text.toString()
             nickDraft = nickInput.text.toString()
             httpDraft = allow.isChecked
         }
+        fun switchMode(lan: Boolean) {
+            if (lan == lanMode) return
+            saveConnection?.invoke()
+            lanMode = lan
+            address.setText(if (lan) lanDraft ?: Store.get(ctx, "lan_address")
+                else cloudDraft ?: Store.get(ctx, "cloud_address").ifBlank { defaultCloudBase })
+        }
         fun renderConnectMode() {
             modeRow.removeAllViews()
             modeBody.removeAllViews()
-            modeRow.addView(pill("账号密码登录", if (!lanMode) BRAND else BG) { lanMode = false; renderConnectMode() }, modeRow.spaced())
-            modeRow.addView(pill("局域网配对码", if (lanMode) BRAND else BG) { lanMode = true; renderConnectMode() }, modeRow.spaced())
+            modeRow.addView(pill("账号密码登录", if (!lanMode) BRAND else BG) { switchMode(false); renderConnectMode() }, modeRow.spaced())
+            modeRow.addView(pill("局域网配对码", if (lanMode) BRAND else BG) { switchMode(true); renderConnectMode() }, modeRow.spaced())
             if (!lanMode) {
                 modeBody.add(label("无需打开电脑，使用账号密码直连云端寝室，与电脑端实时互通。"))
                 modeBody.add(userInput)
@@ -689,8 +801,8 @@ class MainActivity : Activity() {
                 })
             }
             if (paired) {
-                modeBody.add(pill("退出当前账号", DANGER_SOFT) {
-                    confirm("退出当前账号？") { logout() }
+                modeBody.add(pill("退出登录（切回离线本地模式）", DANGER_SOFT) {
+                    confirm("退出登录并保留本机数据？") { logout() }
                 }, 12)
             }
         }
@@ -733,7 +845,7 @@ class MainActivity : Activity() {
         live?.invoke()
         val prefs = panel("通知与感知偏好", me?.let { "设备与提醒" } ?: "待同步")
         if (me != null) preferences(prefs, me) else prefs.add(label("连接寝室后可设置偏好。"))
-        page.add(label("Soulband  ·  Milk Edition  v0.6.5", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
+        page.add(label("Soulband  ·  Milk Edition  v0.7.0", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
     }
 
     private fun preferences(box: LinearLayout, me: JSONObject) = with(ui) {
@@ -767,20 +879,28 @@ class MainActivity : Activity() {
     }
 
     private var pairing = false
+    private fun restoreAccount() {
+        state = OfflineStore.forAccount(this, state)
+        pendingChanges = OfflineStore.isDirty(this)
+        OfflineStore.bindActor(this, state, Store.get(this, "member_id"), Store.get(this, "member_name"))
+    }
+
     private fun finishAuth(message: String) {
         pairing = false
         session++
         refreshing = false
         refreshPending = false
         saveConnection = null
-        hostDraft = null
+        cloudDraft = null
+        lanDraft = null
         codeDraft = ""
         userDraft = ""
         nickDraft = ""
         httpDraft = null
         connected = false
         expanded.clear()
-        state = JSONObject()
+        legacyHost = false
+        restoreAccount()
         petRoom = PetRoomView(this)
         inbox = emptyList()
         unread.visibility = View.GONE
@@ -790,11 +910,14 @@ class MainActivity : Activity() {
     }
 
     private fun logout() {
+        if (pairing) return
         stopService(Intent(this, CollectorService::class.java))
         Store.prefs(this).edit().remove("token").remove("member_name").remove("member_id").apply()
         session++
         connected = false
-        state = JSONObject()
+        refreshing = false
+        refreshPending = false
+        legacyHost = false
         inbox = emptyList()
         unread.visibility = View.GONE
         expanded["连接寝室"] = true
@@ -817,7 +940,8 @@ class MainActivity : Activity() {
             val result = Api.request(base, endpoint, body = payload)
             val saved = Store.prefs(this).edit().putString("base", base).putString("token", result.getString("token"))
                 .putString("member_name", result.getString("member_name")).putString("member_id", result.getString("member_id"))
-                .putBoolean("allow_http", allow).putLong("sequence", 0).putStringSet("shown", emptySet()).commit()
+                .putString("connection_mode", "cloud").putString("cloud_address", base).putBoolean("allow_http", allow)
+                .putLong("sequence", 0).putStringSet("shown", emptySet()).commit()
             check(saved) { "无法保存登录凭据，请重试" }
             result
         }, failed = {
@@ -838,7 +962,8 @@ class MainActivity : Activity() {
             val result = Api.request(base, "/api/mobile/pair", body = json("code" to code, "installation_id" to Store.installation(this)))
             val saved = Store.prefs(this).edit().putString("base", base).putString("token", result.getString("token"))
                 .putString("member_name", result.getString("member_name")).putString("member_id", result.getString("member_id"))
-                .putBoolean("allow_http", allow).putLong("sequence", 0).putStringSet("shown", emptySet()).commit()
+                .putString("connection_mode", "lan").putString("lan_address", base).putBoolean("allow_http", allow)
+                .putLong("sequence", 0).putStringSet("shown", emptySet()).commit()
             check(saved) { "无法保存配对凭据，请重新配对" }
             result
         }, failed = {
@@ -861,7 +986,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         handler.post(ticker)
-        if (paired && !refreshing) loadInbox()
+        if (paired && !refreshing) refresh(automatic = true)
     }
     override fun onPause() {
         handler.removeCallbacks(ticker)

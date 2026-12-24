@@ -29,6 +29,7 @@ import frog_growth
 import local_login
 import sensing
 import mobile_api
+import cloud_sync
 import access
 import business
 import pc_api
@@ -384,6 +385,7 @@ async def lifespan(app):
 
 app = FastAPI(title="宿伴 Soulband Demo", version=sensing.VERSION, lifespan=lifespan)
 app.include_router(mobile_api.router)
+app.include_router(cloud_sync.router)
 app.include_router(access.router)
 app.include_router(local_login.router)
 app.include_router(frog_growth.router)

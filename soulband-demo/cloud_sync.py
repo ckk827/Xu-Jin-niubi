@@ -1,0 +1,336 @@
+"""Cloud account sync: server-side merge endpoint + PC local-to-cloud sync client."""
+from pathlib import Path
+import time
+
+import httpx
+from fastapi import APIRouter, Header, HTTPException, Request
+from pydantic import BaseModel, Field, SecretStr
+
+import frog_growth
+import mobile_api
+import storage as db
+from members import require_member as person
+
+DEFAULT_CLOUD_BASE = "https://8.148.77.1:8766"
+ROOT = Path(__file__).resolve().parent
+
+router = APIRouter(tags=["CloudSync"])
+
+
+def _ca_verify():
+    for candidate in (
+        ROOT / "data/editions/user/tls/ca.pem",
+        ROOT / "data/editions/user/tls/soulband-ca.crt",
+        ROOT / "data/tls/ca.pem",
+        ROOT / "data/tls/soulband-ca.crt",
+    ):
+        if candidate.exists():
+            return str(candidate)
+    return True
+
+
+def _ensure_cloud_link_table(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS cloud_link (
+        slot INTEGER PRIMARY KEY CHECK(slot=1),
+        base_url TEXT NOT NULL,
+        username TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        member_name TEXT NOT NULL,
+        token TEXT NOT NULL,
+        auto_sync INTEGER NOT NULL DEFAULT 1,
+        last_sync_at REAL NOT NULL DEFAULT 0
+    )""")
+
+
+def _read_cloud_link():
+    with db.connection() as conn:
+        _ensure_cloud_link_table(conn)
+        row = conn.execute(
+            "SELECT base_url, username, member_id, member_name, token, auto_sync, last_sync_at FROM cloud_link WHERE slot=1"
+        ).fetchone()
+    if not row:
+        return None
+    return {
+        "base_url": row[0],
+        "username": row[1],
+        "member_id": row[2],
+        "member_name": row[3],
+        "token": row[4],
+        "auto_sync": bool(row[5]),
+        "last_sync_at": row[6],
+    }
+
+
+def _save_cloud_link(base_url, username, member_id, member_name, token, auto_sync=True, last_sync_at=0.0):
+    def change(_state, conn):
+        _ensure_cloud_link_table(conn)
+        conn.execute(
+            """INSERT OR REPLACE INTO cloud_link(slot, base_url, username, member_id, member_name, token, auto_sync, last_sync_at)
+               VALUES(1, ?, ?, ?, ?, ?, ?, ?)""",
+            (base_url, username, member_id, member_name, token, 1 if auto_sync else 0, float(last_sync_at)),
+        )
+    db.transact(change, bump=False)
+
+
+def _merge_list_by_id(dest: list, incoming: list, deleted_ids: set, *, union_settled=False):
+    existing = {item.get("id"): item for item in dest if isinstance(item, dict) and item.get("id")}
+    if deleted_ids:
+        dest[:] = [item for item in dest if item.get("id") not in deleted_ids]
+        for did in deleted_ids:
+            existing.pop(did, None)
+    for item in incoming or []:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        iid = item["id"]
+        if iid in deleted_ids:
+            continue
+        cur = existing.get(iid)
+        if cur is None:
+            copy = dict(item)
+            dest.append(copy)
+            existing[iid] = copy
+        else:
+            if union_settled:
+                merged_settled = list(dict.fromkeys([*(cur.get("settled") or []), *(item.get("settled") or [])]))
+                cur["settled"] = merged_settled
+            else:
+                # For tasks/demands, preserve completion or newer title/owner
+                if item.get("done") and not cur.get("done"):
+                    cur["done"] = True
+                if item.get("title"):
+                    cur["title"] = item["title"]
+                if item.get("owner"):
+                    cur["owner"] = item["owner"]
+
+
+class SyncPayload(BaseModel):
+    tasks: list[dict] = Field(default_factory=list)
+    deleted_task_ids: list[str] = Field(default_factory=list)
+    bills: list[dict] = Field(default_factory=list)
+    deleted_bill_ids: list[str] = Field(default_factory=list)
+    demands: list[dict] = Field(default_factory=list)
+    profile: dict | None = None
+    growth: dict | None = None
+
+
+@router.post("/api/mobile/sync")
+def cloud_merge_sync(body: SyncPayload, authorization: str | None = Header(default=None)):
+    """Two-way merge endpoint called by Android and PC cloud-linked clients."""
+    now = time.time()
+
+    def change(state, conn):
+        session = mobile_api.authorized(state, authorization)
+        actor = session["member_id"]
+        _merge_list_by_id(state.setdefault("tasks", []), body.tasks, set(body.deleted_task_ids))
+        _merge_list_by_id(state.setdefault("bills", []), body.bills, set(body.deleted_bill_ids), union_settled=True)
+        _merge_list_by_id(state.setdefault("demands", []), body.demands, set())
+        if isinstance(body.profile, dict):
+            me = person(state, actor)
+            name = str(body.profile.get("name") or "").strip()
+            if name and len(name) <= 20:
+                me["name"] = name
+            avatar = body.profile.get("avatar")
+            if isinstance(avatar, str) and (avatar == "" or avatar.startswith("preset:")):
+                me["avatar"] = avatar
+        if isinstance(body.growth, dict):
+            g = state.setdefault("growth", {})
+            if isinstance(body.growth.get("active_character"), str):
+                g["active_character"] = body.growth["active_character"]
+            if isinstance(body.growth.get("equipped_title"), str):
+                g["equipped_title"] = body.growth["equipped_title"]
+        db.trace(state, "云端双向同步", f"{actor} 完成跨端数据合并", "CloudSync")
+        snapshot = {
+            "tasks": state.get("tasks", []),
+            "bills": state.get("bills", []),
+            "demands": state.get("demands", []),
+            "members": [
+                {k: m.get(k) for k in ("id", "name", "avatar", "notify")}
+                for m in state.get("members", [])
+            ],
+            "rules": state.get("rules", []),
+            "growth": state.get("growth", {}),
+        }
+        return {"ok": True, "synced_at": now, "actor": actor, "snapshot": snapshot}
+
+    return db.transact(change)
+
+
+def _require_local_pc(request: Request):
+    if not getattr(request.state, "local_demo", False):
+        raise HTTPException(403, "仅限本机桌面端操作云端同步")
+
+
+def _clean_base(url: str) -> str:
+    cleaned = (url or DEFAULT_CLOUD_BASE).strip().rstrip("/")
+    if not cleaned.startswith(("https://", "http://")):
+        raise HTTPException(400, "云端地址需要以 https:// 或 http:// 开头")
+    return cleaned
+
+
+def _installation_id() -> str:
+    return "pc-desktop-soulband-01"
+
+
+def _perform_pc_sync(link: dict) -> dict:
+    local_state = db.read()
+    me = next((m for m in local_state.get("members", []) if m.get("id") == link["member_id"]), None)
+    if me is None and local_state.get("members"):
+        me = local_state["members"][0]
+    payload = {
+        "tasks": local_state.get("tasks", []),
+        "bills": local_state.get("bills", []),
+        "demands": local_state.get("demands", []),
+        "profile": {"name": me.get("name", ""), "avatar": me.get("avatar", "")} if me else None,
+        "growth": local_state.get("growth", {}),
+    }
+    try:
+        resp = httpx.post(
+            f"{link['base_url']}/api/mobile/sync",
+            json=payload,
+            headers={"Authorization": f"Bearer {link['token']}"},
+            verify=_ca_verify(),
+            timeout=12.0,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"连接云端服务器失败：{exc}") from exc
+    if resp.status_code == 401:
+        raise HTTPException(401, "云端登录凭据已失效，请重新登录")
+    if resp.status_code >= 400:
+        detail = resp.text[:160]
+        try:
+            detail = resp.json().get("detail", detail)
+        except Exception:
+            pass
+        raise HTTPException(resp.status_code, detail)
+    data = resp.json()
+    snap = data.get("snapshot") or {}
+    synced_at = float(data.get("synced_at") or time.time())
+
+    def apply_cloud(state, conn):
+        _merge_list_by_id(state.setdefault("tasks", []), snap.get("tasks", []), set())
+        _merge_list_by_id(state.setdefault("bills", []), snap.get("bills", []), set(), union_settled=True)
+        _merge_list_by_id(state.setdefault("demands", []), snap.get("demands", []), set())
+        cloud_members = {m["id"]: m for m in snap.get("members", []) if isinstance(m, dict) and m.get("id")}
+        for m in state.get("members", []):
+            cm = cloud_members.get(m.get("id"))
+            if cm:
+                if cm.get("name"):
+                    m["name"] = cm["name"]
+                if isinstance(cm.get("avatar"), str):
+                    m["avatar"] = cm["avatar"]
+        if isinstance(snap.get("growth"), dict) and snap["growth"]:
+            g = state.setdefault("growth", {})
+            for k in ("active_character", "equipped_title"):
+                if isinstance(snap["growth"].get(k), str):
+                    g[k] = snap["growth"][k]
+        _ensure_cloud_link_table(conn)
+        conn.execute("UPDATE cloud_link SET last_sync_at = ? WHERE slot = 1", (synced_at,))
+        db.trace(state, "已与云端同步", f"账号 {link['username']} · {link['base_url']}", "CloudSync")
+
+    db.transact(apply_cloud)
+    return {
+        "ok": True,
+        "synced_at": synced_at,
+        "tasks": len(snap.get("tasks", [])),
+        "bills": len(snap.get("bills", [])),
+    }
+
+
+class CloudAuthInput(BaseModel):
+    base_url: str = DEFAULT_CLOUD_BASE
+    username: str = Field(min_length=1, max_length=20)
+    password: SecretStr
+    nickname: str | None = Field(default=None, max_length=20)
+
+
+@router.get("/api/cloud-link/status")
+def pc_cloud_status(request: Request):
+    _require_local_pc(request)
+    link = _read_cloud_link()
+    if not link:
+        return {"linked": False, "default_base": DEFAULT_CLOUD_BASE}
+    return {
+        "linked": True,
+        "base_url": link["base_url"],
+        "username": link["username"],
+        "member_id": link["member_id"],
+        "member_name": link["member_name"],
+        "auto_sync": link["auto_sync"],
+        "last_sync_at": link["last_sync_at"],
+        "default_base": DEFAULT_CLOUD_BASE,
+    }
+
+
+def _pc_cloud_auth(body: CloudAuthInput, register: bool):
+    base = _clean_base(body.base_url)
+    endpoint = "/api/mobile/register" if register else "/api/mobile/login"
+    payload = {
+        "username": body.username.strip(),
+        "password": body.password.get_secret_value(),
+        "installation_id": _installation_id(),
+    }
+    if register and body.nickname and body.nickname.strip():
+        payload["nickname"] = body.nickname.strip()
+    try:
+        resp = httpx.post(f"{base}{endpoint}", json=payload, verify=_ca_verify(), timeout=12.0)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"连不上云端服务器（{base}）：{exc}") from exc
+    if resp.status_code >= 400:
+        detail = resp.text[:160]
+        try:
+            detail = resp.json().get("detail", detail)
+        except Exception:
+            pass
+        raise HTTPException(resp.status_code, detail)
+    result = resp.json()
+    _save_cloud_link(
+        base_url=base,
+        username=body.username.strip(),
+        member_id=result["member_id"],
+        member_name=result["member_name"],
+        token=result["token"],
+        auto_sync=True,
+        last_sync_at=0.0,
+    )
+    link = _read_cloud_link()
+    sync_res = _perform_pc_sync(link)
+    return {
+        "ok": True,
+        "linked": True,
+        "base_url": base,
+        "username": body.username.strip(),
+        "member_id": result["member_id"],
+        "member_name": result["member_name"],
+        "synced_at": sync_res["synced_at"],
+    }
+
+
+@router.post("/api/cloud-link/register")
+def pc_cloud_register(body: CloudAuthInput, request: Request):
+    _require_local_pc(request)
+    return _pc_cloud_auth(body, register=True)
+
+
+@router.post("/api/cloud-link/login")
+def pc_cloud_login(body: CloudAuthInput, request: Request):
+    _require_local_pc(request)
+    return _pc_cloud_auth(body, register=False)
+
+
+@router.post("/api/cloud-link/sync")
+def pc_cloud_sync(request: Request):
+    _require_local_pc(request)
+    link = _read_cloud_link()
+    if not link:
+        raise HTTPException(409, "尚未登录云端账号，当前处于纯离线模式")
+    return _perform_pc_sync(link)
+
+
+@router.post("/api/cloud-link/logout")
+def pc_cloud_logout(request: Request):
+    _require_local_pc(request)
+    def change(_state, conn):
+        _ensure_cloud_link_table(conn)
+        conn.execute("DELETE FROM cloud_link WHERE slot = 1")
+    db.transact(change, bump=False)
+    return {"ok": True, "linked": False}

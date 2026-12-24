@@ -9,8 +9,8 @@ android {
         applicationId = "cn.soulband.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.6.5"
+        versionCode = 14
+        versionName = "0.7.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

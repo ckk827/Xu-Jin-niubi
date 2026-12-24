@@ -66,11 +66,13 @@ internal fun MainActivity.profilePicker(box: LinearLayout, me: JSONObject?) = wi
     })
 }
 
-internal fun MainActivity.achievements(identity: JSONObject?): List<JSONObject> {
-    if (paired) return identity?.rows("achievement_items").orEmpty().filter {
+internal fun MainActivity.achievements(identity: JSONObject?) =
+    identity?.rows("achievement_items").orEmpty().filter {
         !it.optBoolean("hidden") || it.optBoolean("unlocked")
     }
-    fun item(key: String, title: String, desc: String) = json("key" to key, "title" to title, "desc" to desc)
+
+internal fun defaultAchievements(): List<JSONObject> {
+    fun item(key: String, title: String, desc: String) = json("key" to key, "title" to title, "desc" to desc, "unlocked" to (key == "milk_frog"))
     return listOf(
         item("warm_home", "温暖的家", "注册本机账户并创建寝室"),
         item("not_alone", "并不孤单", "邀请其他成员加入寝室"),

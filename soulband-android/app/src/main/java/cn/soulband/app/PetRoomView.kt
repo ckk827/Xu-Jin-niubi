@@ -53,7 +53,7 @@ internal class PetRoomView(private val host: MainActivity) {
         val rail = row()
         page.add(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(rail) })
         val chat = page.card().apply { pad(12) }
-        if (!host.paired) chat.add(label("先到「我的」绑定寝室，就能向伙伴提问啦。"))
+        if (!host.connected) chat.add(label("离线时可查询本机值日、公约和账单。", 12, MUTED))
         else chat.add(label(when (host.state.optString("mode")) {
             "demo" -> "宿主处于模拟模式"
             "external" -> "提问将发送至宿主配置的外部模型"
@@ -104,10 +104,17 @@ internal class PetRoomView(private val host: MainActivity) {
             val question = raw.trim()
             if (question.isEmpty()) return
             val log = messages()
+            if (!host.connected) {
+                log.add(Message(question, true))
+                log.add(Message(host.localAnswer(question)))
+                input.setText("")
+                render()
+                return
+            }
             val pending = Message("正在询问宿主…")
             if (host.request("/assistant", json("text" to question), failed = {
                 log.remove(pending)
-                log.add(Message("没有收到回复：$it"))
+                log.add(Message(if (!host.connected) host.localAnswer(question) else "没有收到回复：$it"))
                 refreshChat?.invoke()
             }) { result ->
                 log.remove(pending)

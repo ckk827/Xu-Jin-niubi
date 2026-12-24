@@ -1067,7 +1067,7 @@ function settings(){
     sensors:()=>`<section class="panel"><div class="panel-title">参与状态判断的设备</div>
       ${participationForm()}</section>`+
       sensingPanel()+(s.identity?.edition==='developer'?`<section class="panel milk-people"><div class="panel-title">成员设备 ${hostSensingButton()}</div>${s.members.map(memberCard).join('')}</section>`:''),
-    connection:()=>connectionPage(true,memberSettings(s)),
+    connection:()=>cloudSyncCard(host)+connectionPage(true,memberSettings(s)),
     models:()=>'<div class="settings-caption">模型与存储</div>'+modelPanel(),
     advanced:()=>`<div class="settings-grid">
       ${s.identity?.edition==='developer'||s.clock.mode!=='real'?`<section class="panel"><div class="panel-title">寝室时间</div>
@@ -1128,7 +1128,96 @@ document.addEventListener('click',event=>{
     openBossBattle();
     return;
   }
+  const cloudBtn=event.target.closest('[data-action^="cloud-"]');
+  if(cloudBtn){
+    event.preventDefault();
+    handleCloudAction(cloudBtn.dataset.action);
+    return;
+  }
 });
+
+const cloudUi={loaded:false,linked:false,busy:false,base_url:'https://8.148.77.1:8766',username:'',member_name:'',last_sync_at:0,err:''};
+async function loadCloudStatus(){
+  if(cloudUi.loaded||cloudUi.busy)return;
+  cloudUi.loaded=true;
+  try{
+    const r=await fetch('/api/cloud-link/status');
+    if(r.ok){
+      const d=await r.json();
+      Object.assign(cloudUi,{linked:!!d.linked,base_url:d.base_url||d.default_base||'https://8.148.77.1:8766',username:d.username||'',member_name:d.member_name||'',last_sync_at:d.last_sync_at||0,err:''});
+      render();
+    }
+  }catch(_){}
+}
+function cloudSyncCard(host){
+  if(!host)return '';
+  if(!cloudUi.loaded)setTimeout(loadCloudStatus,0);
+  const ts=cloudUi.last_sync_at?new Date(cloudUi.last_sync_at*1000).toLocaleString('zh-CN',{hour12:false}):'尚未同步';
+  if(cloudUi.linked){
+    return `<section class="panel" style="margin-bottom:14px">
+      <div class="panel-title">云端账号与跨端同步 <span class="badge" style="margin-left:8px;background:#dff0d8;color:#205a49">已连接云端 · ${esc(cloudUi.username)}</span></div>
+      <p class="fineprint">电脑端平时离线保存本地数据，联网时与手机端通过阿里云（<code>${esc(cloudUi.base_url)}</code>）实时双向同步；下方局域网联机照常可用。</p>
+      <p class="fineprint">最近同步：${esc(ts)}</p>
+      <div class="inline-actions" style="margin-top:8px">
+        <button type="button" class="btn small" data-action="cloud-sync" ${cloudUi.busy?'disabled':''}>${cloudUi.busy?'同步中…':'立即双向同步'}</button>
+        <button type="button" class="btn small secondary" data-action="cloud-logout" ${cloudUi.busy?'disabled':''}>退出云端（切回纯离线）</button>
+      </div>
+      ${cloudUi.err?`<p class="fineprint" style="color:#b43a3a;margin-top:6px">${esc(cloudUi.err)}</p>`:''}
+    </section>`;
+  }
+  return `<section class="panel" style="margin-bottom:14px">
+    <div class="panel-title">云端账号与跨端同步 <span class="badge" style="margin-left:8px;background:#fff4cc;color:#6c5310">当前离线本地模式</span></div>
+    <p class="fineprint">断网可照常离线使用并保存本地数据；登录或注册同一云端账号后，可与手机端随时双向同步（局域网联机完整保留）。</p>
+    <div style="display:grid;gap:8px;margin-top:10px;max-width:460px">
+      <input id="cloud-base" type="text" value="${esc(cloudUi.base_url)}" placeholder="云端地址 https://8.148.77.1:8766">
+      <input id="cloud-user" type="text" value="${esc(cloudUi.username)}" placeholder="账号（1-20 个字符）">
+      <input id="cloud-pass" type="password" placeholder="密码（6 位以上）">
+      <input id="cloud-nick" type="text" placeholder="昵称（注册新账号时选填）">
+      <div class="inline-actions">
+        <button type="button" class="btn small" data-action="cloud-login" ${cloudUi.busy?'disabled':''}>${cloudUi.busy?'处理中…':'登录并同步'}</button>
+        <button type="button" class="btn small secondary" data-action="cloud-register" ${cloudUi.busy?'disabled':''}>注册新账号并同步</button>
+      </div>
+    </div>
+    ${cloudUi.err?`<p class="fineprint" style="color:#b43a3a;margin-top:6px">${esc(cloudUi.err)}</p>`:''}
+  </section>`;
+}
+async function handleCloudAction(action){
+  if(cloudUi.busy)return;
+  cloudUi.busy=true;cloudUi.err='';render();
+  try{
+    let resp;
+    if(action==='cloud-sync'){
+      resp=await fetch('/api/cloud-link/sync',{method:'POST'});
+    }else if(action==='cloud-logout'){
+      resp=await fetch('/api/cloud-link/logout',{method:'POST'});
+    }else{
+      const base_url=(document.getElementById('cloud-base')?.value||'').trim();
+      const username=(document.getElementById('cloud-user')?.value||'').trim();
+      const password=document.getElementById('cloud-pass')?.value||'';
+      const nickname=(document.getElementById('cloud-nick')?.value||'').trim();
+      cloudUi.base_url=base_url||cloudUi.base_url;cloudUi.username=username;
+      const url=action==='cloud-register'?'/api/cloud-link/register':'/api/cloud-link/login';
+      resp=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({base_url,username,password,nickname})});
+    }
+    const data=await resp.json().catch(()=>({}));
+    if(!resp.ok)throw new Error(data.detail||('请求失败 HTTP '+resp.status));
+    if(action==='cloud-logout'){
+      cloudUi.linked=false;cloudUi.last_sync_at=0;toast('已切回纯离线本地模式，本地数据已保留');
+    }else{
+      cloudUi.linked=true;
+      if(data.username)cloudUi.username=data.username;
+      if(data.base_url)cloudUi.base_url=data.base_url;
+      if(data.synced_at)cloudUi.last_sync_at=data.synced_at;
+      toast(action==='cloud-sync'?'已与云端完成双向同步':'云端账号登录成功，已完成双向同步');
+      if(typeof refresh==='function')await refresh();
+    }
+  }catch(e){
+    cloudUi.err=String(e.message||e);
+    toast(cloudUi.err);
+  }finally{
+    cloudUi.busy=false;render();
+  }
+}
 document.addEventListener('change',async event=>{
   if(event.target?.id!=='backup-import-file')return;
   const file=event.target.files?.[0];
