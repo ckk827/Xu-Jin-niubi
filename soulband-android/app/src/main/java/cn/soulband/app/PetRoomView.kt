@@ -1,8 +1,5 @@
 package cn.soulband.app
 
-import kotlin.math.*
-import android.view.animation.LinearInterpolator
-import android.animation.ValueAnimator
 import android.view.*
 import android.view.inputmethod.EditorInfo
 import android.widget.*
@@ -27,149 +24,20 @@ internal class PetRoomView(private val host: MainActivity) {
             background = shape(BUTTER)
             clipToOutline = true
         }
-        page.addView(scene, -1, dp(230))
-        val room = ImageView(ctx).apply { scaleType = ImageView.ScaleType.MATRIX }
+        page.addView(scene, LinearLayout.LayoutParams(dp(286), dp(286)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        val room = FrogRoomCanvasView(ctx)
         scene.addView(room, -1, -1)
         val title = badge("", CREAM)
         scene.addView(title, FrameLayout.LayoutParams(-2, -2).apply { setMargins(dp(8), dp(6), 0, 0) })
-        val sprite = ImageView(ctx)
-        scene.addView(sprite, FrameLayout.LayoutParams(dp(104), dp(104), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = dp(12)
-        })
-        val bubble = label("", 13, BRAND_DARK, true).apply {
-            background = shape(CREAM, 16, CREAM_BORDER)
-            pad(12, 6)
-            visibility = View.GONE
-        }
-        val particle = label("", 21, BRAND_DARK, true).apply {
-            setShadowLayer(4f, 0f, 0f, CARD)
-        }
         val actions = row()
         page.add(actions)
         var pet = active()
-        var pose = "idle"
-        var signature = false
-        var offset = 0f
-        val cycle = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 2400
-            interpolator = LinearInterpolator()
-            repeatCount = ValueAnimator.INFINITE
-            addUpdateListener {
-                val t = it.animatedFraction
-                val phase = t * 2f * PI.toFloat()
-                val envelope = minOf(1f, t * 6, (1 - t) * 6)
-                val bounce = max(0f, -cos(phase * 2)) * envelope
-                val stretch = when (pose) {
-                    "happy" -> -cos(phase * 2) * envelope * .12f
-                    "nap" -> -.08f * envelope
-                    else -> .025f * sin(phase)
-                }
-                sprite.pivotY = sprite.height.toFloat()
-                sprite.scaleX = 1f - stretch * .7f
-                sprite.scaleY = 1f + stretch
-                sprite.translationX = scene.width * offset * envelope
-                sprite.translationY = when (pose) {
-                    "happy" -> -dp(if (signature) 34 else 18) * bounce
-                    "nap" -> dp(8) * envelope
-                    else -> 0f
-                }
-                sprite.rotation = when {
-                    signature && pet.key == "milk_mouse" -> 360f * ((t - .14f) / .27f).coerceIn(0f, 1f)
-                    signature -> 16f * sin(phase * 3) * envelope
-                    pose == "wave" -> 9f * sin(phase * 2) * envelope
-                    else -> 0f
-                }
-                particle.translationX = sprite.translationX + dp(52) + dp(6) * sin(phase * 2)
-                particle.translationY = -dp(53) * t
-                particle.alpha = envelope
-            }
-        }
-        fun setPose(next: String) {
-            pose = next
-            sprite.setImageDrawable(picture("pet_${pet.key}_$pose.png").drawable)
-            sprite.alpha = .65f
-            sprite.animate().alpha(1f).setDuration(150).start()
-            cycle.currentPlayTime = 0
-        }
-        val idle = Runnable {
-            signature = false
-            offset = 0f
-            bubble.visibility = View.GONE
-            particle.visibility = View.GONE
-            setPose("idle")
-        }
-        fun play(next: String, symbol: String, line: String, dx: Float = 0f, special: Boolean = false) {
-            scene.removeCallbacks(idle)
-            signature = special
-            offset = dx
-            setPose(next)
-            bubble.text = line
-            bubble.visibility = View.VISIBLE
-            particle.text = symbol
-            particle.setTextColor(if (symbol == "♥") DANGER else BRAND_DARK)
-            particle.visibility = View.VISIBLE
-            scene.postDelayed(idle, 2400)
-        }
-        fun touch() = play(if (pose == "wave") "happy" else "wave", "♥", pet.taps.filter { it != bubble.text }.random())
-        sprite.setOnClickListener { touch() }
         scene.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) { cycle.start() }
-            override fun onViewDetachedFromWindow(v: View) {
-                cycle.cancel()
-                scene.removeCallbacks(idle)
-                refreshChat = null
-            }
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) { refreshChat = null }
         })
-        val targets = List(4) {
-            FrameLayout(ctx).apply {
-                addView(label("✦", 13, BRAND, true).apply {
-                    gravity = Gravity.CENTER
-                    background = shape(0xE6FFF9EC.toInt(), 20, CREAM_BORDER)
-                }, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
-                scene.addView(this, dp(48), dp(48))
-            }
-        }
-        val toy = View(ctx)
-        scene.addView(toy, dp(54), dp(48))
-        scene.addView(particle, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-        scene.addView(bubble, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(36) })
-        // Crop the same vertical slice from each square illustration. Use its matrix for touch targets too.
-        fun position() {
-            val image = room.drawable ?: return
-            if (scene.width == 0) return
-            val matrix = android.graphics.Matrix().apply {
-                setScale(scene.width.toFloat() / image.intrinsicWidth, scene.height / (.86f * image.intrinsicHeight))
-                postTranslate(0f, -scene.height * .10f / .86f)
-            }
-            room.imageMatrix = matrix
-            fun place(view: View, x: Float, y: Float) {
-                val pt = floatArrayOf(x * image.intrinsicWidth, y * image.intrinsicHeight)
-                matrix.mapPoints(pt)
-                view.x = pt[0] - view.layoutParams.width / 2f
-                view.y = pt[1] - view.layoutParams.height / 2f
-            }
-            val a = roomActions.getValue(pet.key)
-            listOf(a.bed, a.craft, a.stage, a.window).forEachIndexed { i, spot ->
-                place(targets[i], spot.x, spot.y)
-            }
-            place(toy, .13f, if (pet.key == "milk_mouse") .69f else .61f)
-        }
-        scene.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> position() }
         fun bindActions() {
             val a = roomActions.getValue(pet.key)
-            fun nap() = play("nap", "Zzz", a.bed.line, -.23f)
-            fun move() = play("happy", "★", a.stage.line, .10f, true)
-            fun greet() = play("wave", "♪", a.window.line)
-            fun bind(view: View, spot: Spot, action: () -> Unit) {
-                view.contentDescription = spot.name
-                view.setOnClickListener { action() }
-            }
-            bind(targets[0], a.bed, ::nap)
-            bind(targets[1], a.craft) { play("happy", "✨", a.craft.line, -.09f) }
-            bind(targets[2], a.stage, ::move)
-            bind(targets[3], a.window, ::greet)
-            toy.visibility = if (pet.key == "milk_frog") View.GONE else View.VISIBLE
-            bind(toy, a.stage, ::move)
             actions.removeAllViews()
             fun action(name: String, weight: Float, click: () -> Unit) {
                 actions.addView(pill(name, if (weight > 1) BUTTER else BRAND_SOFT, click).apply {
@@ -177,11 +45,10 @@ internal class PetRoomView(private val host: MainActivity) {
                     pad(2, 10)
                 }, actions.spaced(LinearLayout.LayoutParams(0, -2, weight)))
             }
-            action("打招呼", 1f, ::greet)
-            action(a.stage.name, 1.55f, ::move)
-            action("小憩", .78f, ::nap)
-            action("摸摸头", 1f, ::touch)
-            position()
+            action("打招呼", 1f, room::greet)
+            action(a.signature.name, 1.55f, room::signature)
+            action("小憩", .78f, room::nap)
+            action("摸摸头", 1f, room::petHead)
         }
         val rail = row()
         page.add(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(rail) })
@@ -268,10 +135,7 @@ internal class PetRoomView(private val host: MainActivity) {
         fun switchPet(next: Pet) {
             pet = next
             title.text = pet.title
-            scene.removeCallbacks(idle)
-            idle.run()
-            room.setImageDrawable(picture("room_${pet.key}.jpg").drawable)
-            sprite.contentDescription = "摸摸${pet.name}"
+            room.select(pet)
             bindActions()
             scene.alpha = .7f
             scene.animate().alpha(1f).setDuration(240).start()

@@ -24,12 +24,15 @@ class MainActivity : Activity() {
     private val people get() = state.rows("members")
     internal fun member(id: String) = people.find { it.optString("id") == id }
     private fun name(id: String) = member(id)?.optString("name") ?: id
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = Executors.newFixedThreadPool(3)
     private val handler = Handler(Looper.getMainLooper())
     private var connected = false
     private val expanded = mutableMapOf<String, Boolean>()
     private var collectionSummary: TextView? = null
-    private var busy = false
+    private var inFlight = 0
+    private var refreshing = false
+    private var refreshPending = false
+    private var session = 0
     private var petRoom = PetRoomView(this)
     private var tab = 0
     private lateinit var header: TextView
@@ -52,19 +55,22 @@ class MainActivity : Activity() {
 
     internal fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_LONG).show()
     private fun execute(job: () -> JSONObject, failed: (String) -> Unit = ::toast, done: (JSONObject) -> Unit): Boolean {
-        if (busy) {
-            toast("正在等待宿主回复，请稍后再试")
-            return false
-        }
-        busy = true
+        val startedIn = session
+        inFlight++
         progress.visibility = View.VISIBLE
         worker.execute {
             val result = runCatching(job)
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
-                busy = false
-                progress.visibility = View.INVISIBLE
-                result.fold(done) { failed(it.message ?: "连接失败，请检查寝室宿主") }
+                if (--inFlight == 0) progress.visibility = View.INVISIBLE
+                if (session != startedIn) return@runOnUiThread
+                result.fold(done) { error ->
+                    failed(when (error) {
+                        is java.net.ConnectException, is java.net.SocketTimeoutException, is java.net.UnknownHostException ->
+                            "连不上电脑宿主，请确认电脑端宿伴已启动并保持连接"
+                        else -> error.message ?: "连接失败，请检查寝室宿主"
+                    })
+                }
             }
         }
         return true
@@ -84,7 +90,7 @@ class MainActivity : Activity() {
     internal fun mutate(path: String, data: JSONObject = JSONObject(), method: String = "POST", saved: () -> Unit = {}) =
         request(path, data, method) {
             saved()
-            refresh()
+            refresh(afterWrite = true)
         }
 
     private val images = Executors.newFixedThreadPool(2)
@@ -136,20 +142,35 @@ class MainActivity : Activity() {
                 if (e.message != "头像无效或文件不存在") throw e
                 Api.request(base, "/api/profile/avatar", token, json("data_url" to url))
             }
-        }) { refresh() }
+        }) { refresh(afterWrite = true) }
     }
 
-    private fun refresh() {
+    private fun refresh(afterWrite: Boolean = false) {
+        if (refreshing) {
+            // A write can finish after the host has already read the old snapshot.
+            if (afterWrite) refreshPending = true
+            return
+        }
         if (!paired) {
             live?.invoke()
             toast("绑定寝室后即可同步")
             return
         }
+        refreshing = true
+        fun superseded(): Boolean {
+            refreshing = false
+            if (!refreshPending) return false
+            refreshPending = false
+            refresh()
+            return true
+        }
         request("/state", failed = {
+            if (superseded()) return@request
             connected = false
             if (tab == 4) render(tab, true)
             toast(it)
         }) {
+            if (superseded()) return@request
             connected = true
             state = it
             member(actor)?.let { person -> Store.put(this, "member_name", person.optString("name")) }
@@ -452,28 +473,43 @@ class MainActivity : Activity() {
         val title = task.getString("title")
         val id = task.getString("id")
         box.add(row().apply {
-            val check = label(if (done) "✓" else "", 16, CARD, true).apply {
-                gravity = Gravity.CENTER
-                background = shape(if (done) BRAND else CARD, 20, if (mine) BRAND else BRAND_LINE)
-            }
-            addView(FrameLayout(ctx).apply {
-                addView(check, FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER))
-                contentDescription = title + if (done) "，已完成" else "，未完成"
-                if (mine) setOnClickListener { mutate("/tasks/$id/toggle") }
-            }, dp(42), dp(48))
-            addView(label(title, 15, if (done) MUTED else INK, true), flex())
-            if (manage && (mine || actor == task.optString("created_by"))) {
-                addView(pill("编辑", CARD) { editTask(task) })
-                addView(pill("删除", DANGER_SOFT) {
-                    confirm("删除任务「$title」？") { mutate("/tasks/$id", JSONObject(), "DELETE") }
-                }, spaced(LinearLayout.LayoutParams(-2, -2)))
-            }
-        }, 12)
-        box.add(row().apply {
-            val person = member(owner)
-            addView(avatar(person?.optString("avatar").orEmpty(), name(owner), 28))
-            addView(memberLabel(person, name(owner)), flex())
-        }, 0)
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = shape(CREAM, 14)
+            pad(10)
+            addView(column().apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(avatar(member(owner)?.optString("avatar").orEmpty(), name(owner), 32), dp(32), dp(32))
+                add(label(name(owner), 12).apply {
+                    gravity = Gravity.CENTER
+                    setSingleLine()
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }, 3)
+            }, dp(68), -2)
+            addView(column().apply {
+                add(row().apply {
+                    val check = label(if (done) "✓" else "", 16, CARD, true).apply {
+                        gravity = Gravity.CENTER
+                        background = shape(if (done) BRAND else CARD, 20, if (mine) BRAND else BRAND_LINE)
+                    }
+                    addView(FrameLayout(ctx).apply {
+                        addView(check, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+                        contentDescription = title + if (done) "，已完成" else "，未完成"
+                        if (mine) setOnClickListener { mutate("/tasks/$id/toggle") }
+                    }, dp(40), dp(40))
+                    addView(label(title, 15, if (done) MUTED else INK, true), flex())
+                })
+                if (manage && (mine || actor == task.optString("created_by"))) {
+                    add(row().apply {
+                        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                        addView(pill("编辑", CARD) { editTask(task) }.apply { pad(10, 5) })
+                        addView(pill("删除", DANGER_SOFT) {
+                            confirm("删除任务「$title」？") { mutate("/tasks/$id", JSONObject(), "DELETE") }
+                        }.apply { pad(10, 5) }, spaced(LinearLayout.LayoutParams(-2, -2)))
+                    }, 4)
+                }
+            }, flex())
+        }, 10)
     }
 
     private fun editTask(task: JSONObject?) = with(ui) {
@@ -686,7 +722,7 @@ class MainActivity : Activity() {
     private var pairing = false
     private fun pair(address: String, code: String, allow: Boolean) {
         if (code.length != 10) return toast("请输入电脑显示的 10 位配对码")
-        if (busy) return toast("请等待当前请求完成")
+        if (pairing) return
         pairing = true
         stopService(Intent(this, CollectorService::class.java))
         execute({
@@ -702,6 +738,9 @@ class MainActivity : Activity() {
             toast("配对失败：$it")
         }) {
             pairing = false
+            session++
+            refreshing = false
+            refreshPending = false
             saveConnection = null
             hostDraft = null
             codeDraft = ""
@@ -730,7 +769,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         handler.post(ticker)
-        if (paired && !busy) loadInbox()
+        if (paired && !refreshing) loadInbox()
     }
     override fun onPause() {
         handler.removeCallbacks(ticker)

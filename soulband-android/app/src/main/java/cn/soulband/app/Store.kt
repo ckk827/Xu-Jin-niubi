@@ -86,8 +86,12 @@ object Api {
         val checkedBase = validateBase(base, pairing || Store.savedHttpConsent(base))
         val connection = URI(checkedBase + path).toURL().openConnection() as HttpURLConnection
         try {
-            connection.connectTimeout = 6000
-            connection.readTimeout = if (accept == "image/*") 6000 else 180000
+            connection.connectTimeout = 4000
+            connection.readTimeout = when {
+                path == "/api/assistant" -> 90000
+                accept == "image/*" -> 6000
+                else -> 10000
+            }
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Accept", accept)
             if (token.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer $token")
