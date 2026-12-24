@@ -224,7 +224,7 @@ def complete_boss(request: Request):
 def change_character(request, action, key):
     owner_mobile = (request.state.member_id == "m1"
                     and getattr(request.state, "platform", None) == "android"
-                    and action == "select")
+                    and action in ("select", "unlock"))
     if (not request.state.local_demo and not owner_mobile) or request.state.member_id != "m1":
         raise HTTPException(403, "仅限本机账户")
 
@@ -315,7 +315,9 @@ def duty_done(state, conn, item, owner, now=None):
 @router.put("/starter/{step}")
 def local_starter(step: Literal["agreement", "affairs", "settings"], request: Request):
     """Invited members keep their starter progress in their own local database."""
-    if not request.state.local_demo or request.state.member_id != "m1":
+    owner_mobile = (request.state.member_id == "m1"
+                    and getattr(request.state, "platform", None) == "android")
+    if (not request.state.local_demo and not owner_mobile) or request.state.member_id != "m1":
         raise HTTPException(403, "仅限本机账户")
     changed = False
 
@@ -340,11 +342,14 @@ class GrowthEvent(BaseModel):
 
 @router.post("/event")
 def interaction(body: GrowthEvent, request: Request):
-    if not request.state.local_demo or request.state.member_id != "m1":
+    owner_mobile = (request.state.member_id == "m1"
+                    and getattr(request.state, "platform", None) == "android")
+    if (not request.state.local_demo and not owner_mobile) or request.state.member_id != "m1":
         raise HTTPException(403, "仅限本机账户")
     with db.read_snapshot() as (state, conn):
+        room_ok = (body.room == (state.get("room_id") or "initial")) or (owner_mobile and body.room in ("mobile", "cloud-dorm", "initial"))
         if ("starter_steps" not in state or state.get("room_setup_pending")
-                or body.room != (state.get("room_id") or "initial")):
+                or not room_ok):
             raise HTTPException(409, "请先完成本机寝室配置")
         now = datetime.now(LOCAL_TZ)
         items = progress(state["starter_steps"], conn, now, state=state)

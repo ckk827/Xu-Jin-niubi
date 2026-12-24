@@ -118,7 +118,7 @@ class MainActivity : Activity() {
             return true
         }
         val supported = path.trimStart('/').substringBefore('/') in setOf("tasks", "bills", "demands") ||
-            path in setOf("/profile", "/growth/title", "/growth/character/select")
+            path in setOf("/profile", "/growth/title", "/growth/character/select", "/growth/character/unlock", "/room/name")
         if (!supported) return request(path, data, method) {
             saved()
             refresh(afterWrite = true)
@@ -127,6 +127,11 @@ class MainActivity : Activity() {
         val base = Store.get(this, "base")
         val token = Store.get(this, "token")
         return execute({ Api.request(base, "/api$path", token, data, method) }, offline = { local() }) {
+            if (path == "/room/name") {
+                state.put("room_name", it.optString("room_name", data.getString("name")))
+                header.text = state.optString("room_name").ifBlank { "我们的寝室" }
+                OfflineStore.saveState(this, state)
+            }
             saved()
             refresh(afterWrite = true)
         }
@@ -139,6 +144,41 @@ class MainActivity : Activity() {
         images.execute {
             val result = runCatching { Api.avatar(base, token, file) }.getOrNull()
             runOnUiThread { if (!isDestroyed) show(result) }
+        }
+    }
+
+    internal val activePet get() = petRoom.active()
+    internal fun navigateToQuest(index: Int) = render(index)
+    private var lastPlay = -60000L
+    private var growthBefore: Pair<String, Int>? = null
+
+    internal fun recordGrowthEvent(kind: String) {
+        if (actor != "m1" || pairing) return
+        if (kind == "play") {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastPlay < 60000L) return
+            lastPlay = now
+        }
+        val data = json("kind" to kind, "event_id" to java.util.UUID.randomUUID().toString(),
+            "room" to state.optString("room_id").ifBlank { "mobile" })
+        fun local() {
+            val next = runCatching { OfflineStore.mutate(this, state, actor, "/growth/event", data, "POST") }
+                .getOrElse { return toast(it.message ?: "本地保存失败") }
+            if (next === state) return
+            state = next
+            localRevision++
+            pendingChanges = true
+            toast("+10 伙伴经验！")
+        }
+        if (!paired || !connected) return local()
+        val base = Store.get(this, "base")
+        val token = Store.get(this, "token")
+        execute({ Api.request(base, "/api/growth/event", token, data) }, offline = ::local) {
+            if (it.optBoolean("changed")) {
+                if (growthBefore == null) growthBefore = activePet.key to
+                    (state.optJSONObject("identity")?.optJSONObject("growth")?.optInt("xp") ?: 0)
+                refresh(afterWrite = true)
+            }
         }
     }
 
@@ -236,6 +276,7 @@ class MainActivity : Activity() {
             connected = true
             legacyHost = legacy
             snapshot?.let { OfflineStore.applySyncSnapshot(state, it) }
+            OfflineStore.retainRewards(state, latest)
             OfflineStore.normalize(latest)
             if (legacy) OfflineStore.overlayPending(this, latest, state, actor)
             OfflineStore.saveState(this, latest)
@@ -243,9 +284,18 @@ class MainActivity : Activity() {
                 OfflineStore.clearPending(this)
                 pendingChanges = false
             }
+            val before = growthBefore
+            growthBefore = null
             state = latest
+            if (before != null && activePet.key == before.first) {
+                val gained = (state.optJSONObject("identity")?.optJSONObject("growth")?.optInt("xp") ?: 0) - before.second
+                if (gained > 0) toast("+$gained 伙伴经验！")
+            }
             member(actor)?.let { person -> Store.put(this, "member_name", person.optString("name")) }
-            render(tab, true)
+            // A growth refresh must not detach the animated canvas or interrupt a chat draft.
+            if (tab == 1 && before?.first == activePet.key && wasConnected) {
+                header.text = state.optString("room_name").ifBlank { "我们的寝室" }
+            } else render(tab, true)
             if (legacy && !automatic) toast("宿主暂不支持合并，待同步修改仍保存在本机")
             loadInbox()
         }
@@ -432,6 +482,7 @@ class MainActivity : Activity() {
                 setOnClickListener { render(1) }
             }, dp(96), dp(100))
         })
+        hero.add(pill("📖 ${activePet.name}修炼手册", CREAM) { openHandbook() }, full = false)
         val todo = section(page, "今日待办", "生活", 3)
         if (tasks.isEmpty()) todo.add(label("今天还没有安排。"))
         tasks.forEach { taskRow(todo, it, false) }
@@ -858,7 +909,7 @@ class MainActivity : Activity() {
         live?.invoke()
         val prefs = panel("通知与感知偏好", me?.let { "设备与提醒" } ?: "待同步")
         if (me != null) preferences(prefs, me) else prefs.add(label("连接寝室后可设置偏好。"))
-        page.add(label("Soulband  ·  Milk Edition  v0.7.4", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
+        page.add(label("Soulband  ·  Milk Edition  v0.7.5", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
     }
 
     private fun preferences(box: LinearLayout, me: JSONObject) = with(ui) {
@@ -914,6 +965,8 @@ class MainActivity : Activity() {
         expanded.clear()
         legacyHost = false
         restoreAccount()
+        growthBefore = null
+        lastPlay = -60000L
         petRoom = PetRoomView(this)
         inbox = emptyList()
         unread.visibility = View.GONE

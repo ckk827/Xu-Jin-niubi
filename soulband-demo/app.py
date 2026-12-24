@@ -465,7 +465,9 @@ class RoomNameInput(BaseModel):
 
 @app.put("/api/room/name")
 def rename_room(body: RoomNameInput, request: Request):
-    if not request.state.local_demo or request.state.member_id != "m1":
+    owner_mobile = (request.state.member_id == "m1"
+                    and getattr(request.state, "platform", None) == "android")
+    if (not request.state.local_demo and not owner_mobile) or request.state.member_id != "m1":
         raise HTTPException(403, "仅限本机房主修改寝室名称")
     name = body.name.strip()
     if not 1 <= len(name) <= 24:
@@ -1037,7 +1039,9 @@ def toggle_task(task_id: str, request: Request, x_member_id: str = Header(defaul
         if item["owner"] != x_member_id:
             raise HTTPException(403, "仅任务负责人可修改完成状态")
         item["done"] = not item["done"]
-        if item["done"] and request.state.local_demo:
+        owner_mobile = (x_member_id == "m1"
+                        and getattr(request.state, "platform", None) == "android")
+        if item["done"] and (request.state.local_demo or owner_mobile):
             frog_growth.duty_done(state, conn, item, x_member_id)
         return item
     return db.transact(change)

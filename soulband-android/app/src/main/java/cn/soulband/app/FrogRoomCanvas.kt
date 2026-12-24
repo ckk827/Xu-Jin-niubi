@@ -339,6 +339,7 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
     }
 
 
+    var onInteract: (() -> Unit)? = null
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
@@ -356,10 +357,13 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
                 val marker = room.spots.firstOrNull { hypot(tx-it.x,ty-it.y) < 70f }
                 val spot = if (room.stage.contains(tx,ty)) room.stage else room.spots.firstOrNull { it.contains(tx,ty) }
                 when {
-                    phase == Phase.IDLE && marker != null -> visit(marker)
-                    phase == Phase.SLEEP && (spot == room.bed || spot == null && ty < 800) -> interrupt()
-                    abs(tx-px) < 85*scale*UNIT && ty in (py-202*scale*UNIT)..(py+18*scale*UNIT) -> petHead()
-                    spot != null -> interrupt { visit(spot) }
+                    phase == Phase.IDLE && marker != null -> { visit(marker); onInteract?.invoke() }
+                    phase == Phase.SLEEP && (spot == room.bed || spot == null && ty < 800) -> {
+                        interrupt()
+                        if (spot == room.bed) onInteract?.invoke()
+                    }
+                    abs(tx-px) < 85*scale*UNIT && ty in (py-202*scale*UNIT)..(py+18*scale*UNIT) -> { petHead(); onInteract?.invoke() }
+                    spot != null -> { interrupt { visit(spot) }; onInteract?.invoke() }
                     ty > SIDE*.64f -> interrupt { walk((tx/UNIT).coerceIn(100f,500f), (ty/UNIT).coerceIn(392f,540f)) }
                     else -> interrupt { idle() }
                 }
@@ -371,6 +375,7 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
     override fun performClick(): Boolean {
         super.performClick()
         petHead()
+        onInteract?.invoke()
         return true
     }
 

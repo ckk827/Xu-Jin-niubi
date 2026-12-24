@@ -105,6 +105,7 @@ def _merge_list_by_id(dest: list, incoming: list, deleted_ids: set, *, union_set
 
 class SyncPayload(BaseModel):
     mode: str = "merge"  # "push" | "pull" | "merge"
+    room_name: str | None = None
     tasks: list[dict] = Field(default_factory=list)
     deleted_task_ids: list[str] = Field(default_factory=list)
     bills: list[dict] = Field(default_factory=list)
@@ -218,6 +219,8 @@ def cloud_merge_sync(body: SyncPayload, authorization: str | None = Header(defau
         session = mobile_api.authorized(state, authorization)
         actor = session["member_id"]
         if mode == "push":
+            if isinstance(body.room_name, str) and body.room_name.strip():
+                state["room_name"] = body.room_name.strip()[:24]
             state["tasks"] = [dict(x) for x in body.tasks if isinstance(x, dict) and x.get("id")]
             state["bills"] = [dict(x) for x in body.bills if isinstance(x, dict) and x.get("id")]
             state["demands"] = [dict(x) for x in body.demands if isinstance(x, dict) and x.get("id")]
@@ -232,6 +235,8 @@ def cloud_merge_sync(body: SyncPayload, authorization: str | None = Header(defau
             _replace_growth_bundle(state, conn, body.growth)
             db.trace(state, "本地存档已上传云端", f"{actor} 将本地存档覆盖至云端", "CloudSync")
         elif mode == "merge":
+            if isinstance(body.room_name, str) and body.room_name.strip():
+                state["room_name"] = body.room_name.strip()[:24]
             _merge_list_by_id(state.setdefault("tasks", []), body.tasks, set(body.deleted_task_ids))
             _merge_list_by_id(state.setdefault("bills", []), body.bills, set(body.deleted_bill_ids), union_settled=True)
             _merge_list_by_id(state.setdefault("demands", []), body.demands, set())
@@ -246,6 +251,7 @@ def cloud_merge_sync(body: SyncPayload, authorization: str | None = Header(defau
             _merge_growth_bundle(state, conn, body.growth)
             db.trace(state, "云端双向同步", f"{actor} 完成跨端数据合并", "CloudSync")
         snapshot = {
+            "room_name": state.get("room_name") or "我们的寝室",
             "tasks": state.get("tasks", []),
             "bills": state.get("bills", []),
             "demands": state.get("demands", []),
@@ -287,6 +293,7 @@ def _perform_pc_sync(link: dict, mode: str = "merge") -> dict:
     payload = {"mode": mode}
     if mode != "pull":
         payload.update({
+            "room_name": local_state.get("room_name") or "我们的寝室",
             "tasks": local_state.get("tasks", []),
             "bills": local_state.get("bills", []),
             "demands": local_state.get("demands", []),
@@ -318,6 +325,8 @@ def _perform_pc_sync(link: dict, mode: str = "merge") -> dict:
 
     def apply_cloud(state, conn):
         if mode == "pull":
+            if isinstance(snap.get("room_name"), str) and snap["room_name"].strip():
+                state["room_name"] = snap["room_name"].strip()[:24]
             state["tasks"] = [dict(x) for x in snap.get("tasks", []) if isinstance(x, dict)]
             state["bills"] = [dict(x) for x in snap.get("bills", []) if isinstance(x, dict)]
             state["demands"] = [dict(x) for x in snap.get("demands", []) if isinstance(x, dict)]
@@ -334,6 +343,8 @@ def _perform_pc_sync(link: dict, mode: str = "merge") -> dict:
             _replace_growth_bundle(state, conn, snap.get("growth"))
             db.trace(state, "已用云端存档覆盖本地", f"账号 {link['username']} · {link['base_url']}", "CloudSync")
         elif mode == "merge":
+            if isinstance(snap.get("room_name"), str) and snap["room_name"].strip():
+                state["room_name"] = snap["room_name"].strip()[:24]
             _merge_list_by_id(state.setdefault("tasks", []), snap.get("tasks", []), set())
             _merge_list_by_id(state.setdefault("bills", []), snap.get("bills", []), set(), union_settled=True)
             _merge_list_by_id(state.setdefault("demands", []), snap.get("demands", []), set())

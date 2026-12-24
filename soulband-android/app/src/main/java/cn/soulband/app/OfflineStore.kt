@@ -8,6 +8,8 @@ import java.io.File
 import java.time.LocalDate
 import java.util.UUID
 
+internal val levelThresholds = listOf(0, 20, 50, 90)
+
 internal object OfflineStore {
     private const val STATE = "offline_state.json"
     private const val SYNC = "offline_sync.json"
@@ -29,8 +31,88 @@ internal object OfflineStore {
         }
     }
 
+    private fun dailyQuests() = JSONArray(listOf(
+        json("key" to "play", "title" to "陪伙伴玩耍", "xp" to 10),
+        json("key" to "chat", "title" to "和伙伴聊一句", "xp" to 10),
+        json("key" to "duty", "title" to "完成今日值日", "xp" to 15)
+    ))
+
+    fun handbookGrowth(state: JSONObject, offline: Boolean): JSONObject {
+        val source = state.optJSONObject("identity")?.optJSONObject("growth") ?: state.optJSONObject("growth")
+        val growth = JSONObject(source?.toString() ?: "{}")
+        val periods = growth.optJSONObject("periods") ?: JSONObject().also { growth.put("periods", it) }
+        val today = LocalDate.now()
+        val day = periods.optString("daily")
+        if (growth.rows("daily").isEmpty() || (offline && day != today.toString())) {
+            growth.put("daily", dailyQuests())
+            periods.put("daily", today.toString())
+        }
+        if (offline) growth.rows("daily").forEach { quest ->
+            if (state.optString("_paid_${quest.optString("key")}") == today.toString())
+                quest.put("done", true).put("count", quest.optInt("target", 1))
+        }
+        if (offline && periods.optString("weekly") != today.with(java.time.DayOfWeek.MONDAY).toString())
+            growth.remove("weekly")
+        if (growth.rows("starter").isEmpty()) growth.optJSONObject("available")?.let { available ->
+            val titles = mapOf("agreement" to "查看寝室公约", "affairs" to "查看公共事务", "settings" to "查看个人设置")
+            growth.put("starter", JSONArray(titles.filterKeys { available.has(it) }.map { (key, title) ->
+                json("key" to key, "title" to title, "xp" to available.optInt(key))
+            }))
+        }
+        return growth
+    }
+
+    private fun updateRoster(state: JSONObject, growth: JSONObject) {
+        val byKey = growth.rows("characters").associateBy { it.optString("key") }
+        val selected = growth.optString("active_character").ifBlank { "milk_frog" }
+        var previousMax = false
+        val roster = JSONArray()
+        for (pet in pets) {
+            val item = byKey[pet.key] ?: json("key" to pet.key)
+            val unlocked = pet.key == "milk_frog" || item.optBoolean("unlocked")
+            val active = selected == pet.key
+            val xp = item.optInt("xp")
+            val level = levelThresholds.count { xp >= it }.coerceAtLeast(1)
+            item.put("unlocked", unlocked).put("active", active)
+                .put("can_unlock", !unlocked && previousMax && pet.key != "soy_milk")
+                .put("level", level).put("max_level", 4).put("next_level", levelThresholds.getOrNull(level))
+            previousMax = unlocked && xp >= levelThresholds.last()
+            if (active) growth.put("xp", xp).put("level", level).put("level_start", levelThresholds[level - 1])
+                .put("next_level", levelThresholds.getOrNull(level)).put("active_character", selected)
+            roster.put(item)
+        }
+        growth.put("characters", roster)
+        state.getJSONObject("identity").put("growth", growth)
+        state.put("growth", growth)
+    }
+
+    private fun award(state: JSONObject, sync: JSONObject, kind: String, taskId: String? = null): Boolean {
+        val growth = handbookGrowth(state, true)
+        val quest = growth.rows("daily").find { it.optString("key") == kind }
+        val today = LocalDate.now().toString()
+        if (taskId != null) {
+            if (taskId in state.strings("_rewardedTasks")) return false
+            state.record("_rewardedTasks", taskId)
+        } else if (quest?.optBoolean("done") == true || state.optString("_paid_$kind") == today) return false
+        state.put("_paid_$kind", today)
+        quest?.put("done", true)?.put("count", quest.optInt("target", 1))
+        updateRoster(state, growth)
+        growth.rows("characters").first { it.optBoolean("active") }.apply {
+            put("xp", optInt("xp") + if (taskId == null) 10 else 15)
+        }
+        updateRoster(state, growth)
+        sync.put("characters", true)
+        return true
+    }
+
+    fun retainRewards(local: JSONObject, latest: JSONObject) {
+        for (key in listOf("_rewardedTasks", "_paid_play", "_paid_chat", "_paid_duty"))
+            if (local.has(key)) latest.put(key, local.get(key))
+    }
+
     fun defaultState(): JSONObject {
-        val growth = json("active_character" to "milk_frog", "equipped_title" to "",
+        val growth = json("active_character" to "milk_frog", "equipped_title" to "", "daily" to dailyQuests(),
+            "periods" to json("daily" to LocalDate.now().toString()),
             "characters" to JSONArray(pets.map { json("key" to it.key, "unlocked" to (it.key == "milk_frog")) }))
         val identity = json("member_id" to "m1", "growth" to growth,
             "achievement_items" to JSONArray(defaultAchievements()))
@@ -52,7 +134,8 @@ internal object OfflineStore {
         val parts = path.trim('/').split('/')
         return when (parts.first()) {
             "profile" -> sync.optBoolean("profile")
-            "growth" -> sync.optBoolean("active_character") || sync.optBoolean("equipped_title")
+            "room" -> sync.optBoolean("room_name")
+            "growth" -> sync.optBoolean("characters") || sync.optBoolean("active_character") || sync.optBoolean("equipped_title")
             else -> parts.getOrNull(1) in sync.strings(parts.first())
         }
     }
@@ -140,7 +223,9 @@ internal object OfflineStore {
                     method == "PUT" -> task.put("title", data.getString("title")).put("owner", data.getString("owner"))
                     action == "toggle" || action == "complete" -> {
                         require(task.optString("owner") == actor) { "仅负责人可确认" }
-                        task.put("done", action == "complete" || !task.optBoolean("done"))
+                        val wasDone = task.optBoolean("done")
+                        task.put("done", action == "complete" || !wasDone)
+                        if (!wasDone && task.optBoolean("done") && actor == "m1") award(state, sync, "duty", id)
                     }
                     else -> error("此操作需要连接寝室")
                 }
@@ -164,6 +249,28 @@ internal object OfflineStore {
             }
             path == "/demands" -> add("demands", json("id" to "d_${UUID.randomUUID()}",
                 "text" to data.getString("text"), "member_id" to actor))
+            path == "/room/name" && method == "PUT" -> {
+                require(actor == "m1") { "仅限房主修改寝室名称" }
+                val name = data.getString("name").trim()
+                require(name.codePointCount(0, name.length) in 1..24) { "寝室名称须为 1–24 个字符" }
+                state.put("room_name", name)
+                sync.put("room_name", true)
+            }
+            path == "/growth/event" -> {
+                val kind = data.getString("kind")
+                require(actor == "m1" && kind in setOf("play", "chat"))
+                if (!award(state, sync, kind)) return original
+            }
+            path == "/growth/character/unlock" && method in setOf("POST", "PUT") -> {
+                require(actor == "m1") { "仅限房主解锁" }
+                val growth = handbookGrowth(state, true)
+                updateRoster(state, growth)
+                val pet = growth.rows("characters").first { it.optString("key") == data.getString("key") }
+                require(pet.optBoolean("can_unlock")) { "上一伙伴满级后才能解锁" }
+                pet.put("unlocked", true).put("xp", 0)
+                updateRoster(state, growth)
+                sync.put("characters", true)
+            }
             path == "/profile" -> {
                 val name = data.getString("name").trim()
                 require(name.length in 1..20) { "昵称需要 1 到 20 个字符" }
@@ -178,6 +285,11 @@ internal object OfflineStore {
                 for (obj in listOf(state, state.getJSONObject("identity"))) {
                     val growth = obj.optJSONObject("growth") ?: JSONObject().also { obj.put("growth", it) }
                     growth.put(field, key)
+                }
+                if (field == "active_character") {
+                    val growth = state.getJSONObject("identity").getJSONObject("growth")
+                    require(growth.rows("characters").any { it.optString("key") == key && it.optBoolean("unlocked") })
+                    updateRoster(state, growth)
                 }
                 sync.put(field, true)
             }
@@ -253,12 +365,29 @@ internal object OfflineStore {
         val payload = json("profile" to json("name" to (if (profileChanged) me?.optString("name").orEmpty() else JSONObject.NULL),
             "avatar" to preset), "growth" to json("active_character" to field("active_character"),
             "equipped_title" to field("equipped_title")))
+        // A null equipped_title explicitly clears the title on the cloud.
+        if (!sync.optBoolean("equipped_title")) payload.getJSONObject("growth").remove("equipped_title")
+        if (actor == "m1" && sync.optBoolean("room_name"))
+            payload.put("room_name", state.optString("room_name").ifBlank { "我们的寝室" })
+        if (sync.optBoolean("characters") && actor == "m1")
+            payload.getJSONObject("growth").put("characters", characterBalances(growth))
         for (key in listOf("tasks", "bills", "demands")) {
             val ids = sync.strings(key).toSet()
             payload.put(key, JSONArray(state.rows(key).filter { it.optString("id") in ids }))
         }
         for (key in listOf("deleted_task_ids", "deleted_bill_ids")) payload.put(key, sync.array(key))
         return payload
+    }
+
+    // PC stores starter XP separately from the frog's character balance.
+    private fun characterBalances(growth: JSONObject?): JSONArray {
+        val available = growth?.optJSONObject("available")
+        val bonus = if (available == null) 0 else (3 - available.length()).coerceIn(0, 3) * 30
+        return JSONArray(growth?.rows("characters").orEmpty().filter { it.optBoolean("unlocked") }.map {
+            val key = it.optString("key")
+            val xp = it.optInt("xp") - if (key == "milk_frog") bonus else 0
+            json("key" to key, "xp" to xp.coerceAtLeast(0), "active" to it.optBoolean("active"))
+        })
     }
 
     fun buildPushPayload(state: JSONObject, actor: String): JSONObject {
@@ -271,20 +400,17 @@ internal object OfflineStore {
             avatar.isEmpty() || avatar == "initial" -> ""
             else -> avatar
         }
-        val chars = JSONArray()
-        growth?.rows("characters")?.filter { it.optBoolean("unlocked") }?.forEach { ch ->
-            chars.put(json("key" to ch.optString("key"), "xp" to ch.optInt("xp", 0), "active" to ch.optBoolean("active")))
-        }
         val titleObj = identity?.optJSONObject("equipped_title")
         val equippedKey = titleObj?.optString("key").orEmpty().ifBlank { growth?.optString("equipped_title").orEmpty() }
         return json(
             "mode" to "push",
+            "room_name" to state.optString("room_name").ifBlank { "我们的寝室" },
             "tasks" to state.array("tasks"),
             "bills" to state.array("bills"),
             "demands" to state.array("demands"),
             "profile" to json("name" to me?.optString("name").orEmpty(), "avatar" to avatarVal),
             "growth" to json(
-                "characters" to chars,
+                "characters" to characterBalances(growth),
                 "active_character" to growth?.optString("active_character").orEmpty().ifBlank { "milk_frog" },
                 "equipped_title" to (if (equippedKey.isBlank()) JSONObject.NULL else equippedKey),
                 "profile_ready" to true,
@@ -294,10 +420,26 @@ internal object OfflineStore {
     }
 
     fun applySyncSnapshot(state: JSONObject, snapshot: JSONObject) {
+        if (!snapshot.isNull("room_name"))
+            state.put("room_name", snapshot.optString("room_name").ifBlank { "我们的寝室" })
         for (key in listOf("tasks", "bills", "demands", "members", "rules", "growth")) {
             if (!snapshot.isNull(key)) state.put(key, snapshot.get(key))
         }
         normalize(state)
+        snapshot.optJSONObject("growth")?.let { bundle ->
+            if (bundle.rows("characters").isEmpty()) return@let
+            val growth = handbookGrowth(state, true)
+            val steps = bundle.strings("starter_steps")
+            val available = JSONObject()
+            for (step in listOf("agreement", "affairs", "settings"))
+                if (step !in steps) available.put(step, 30)
+            growth.put("available", available)
+            growth.put("characters", JSONArray(bundle.rows("characters").map {
+                val bonus = if (it.optString("key") == "milk_frog") steps.size * 30 else 0
+                JSONObject(it.toString()).put("unlocked", true).put("xp", it.optInt("xp") + bonus)
+            }))
+            updateRoster(state, growth)
+        }
     }
 
     fun normalize(state: JSONObject) {
@@ -331,7 +473,8 @@ internal object OfflineStore {
             remote.rows("members").find { it.optString("id") == actor }
                 ?.put("name", me?.optString("name"))?.put("avatar", me?.optString("avatar"))
         }
-        if (sync.optBoolean("active_character") || sync.optBoolean("equipped_title")) {
+        if (sync.optBoolean("room_name")) remote.put("room_name", local.optString("room_name"))
+        if (sync.optBoolean("characters") || sync.optBoolean("active_character") || sync.optBoolean("equipped_title")) {
             remote.put("growth", local.optJSONObject("growth"))
             remote.put("identity", local.getJSONObject("identity"))
         }

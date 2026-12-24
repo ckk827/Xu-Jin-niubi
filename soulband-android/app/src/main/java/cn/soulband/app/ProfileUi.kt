@@ -33,6 +33,19 @@ internal fun MainActivity.profileHero(page: LinearLayout, me: JSONObject?, ident
 }
 
 internal fun MainActivity.profilePicker(box: LinearLayout, me: JSONObject?) = with(ui) {
+    if (actor == "m1") {
+        val room = field("寝室名称", state.optString("room_name").ifBlank { "我们的寝室" })
+        box.add(label("寝室名称", 13, BRAND, true))
+        box.add(row().apply {
+            addView(room, flex())
+            addView(pill("保存", BRAND) {
+                val name = room.text.toString().trim()
+                if (name.codePointCount(0, name.length) !in 1..24) toast("寝室名称须为 1–24 个字符")
+                else mutate("/room/name", json("name" to name), "PUT")
+            }, spaced(LinearLayout.LayoutParams(-2, -2)))
+        })
+        box.add(label("昵称", 13, BRAND, true))
+    }
     val current = me.value("avatar").ifBlank { "initial" }
     val nick = field("昵称", me.value("name"))
     fun save(key: String) {
@@ -89,15 +102,9 @@ internal fun MainActivity.petRoster(box: LinearLayout, identity: JSONObject?) = 
                     background = shape(if (active) CREAM else BG, 16, if (active) BRAND else CREAM_BORDER)
                     pad(10, 10)
                     val iconBox = android.widget.FrameLayout(ctx)
-                    val iconFile = when (p.key) {
-                        "milk_frog" -> "avatar_little_frog.png"
-                        else -> "avatar_${p.key}.png"
-                    }
-                    val icon = picture(iconFile).apply {
-                        if (!unlocked) {
-                            colorFilter = android.graphics.PorterDuffColorFilter(0xFF2B2B2B.toInt(), android.graphics.PorterDuff.Mode.SRC_IN)
-                            alpha = .85f
-                        }
+                    val icon = petPortrait(p).apply {
+                        if (!unlocked) colorFilter = android.graphics.PorterDuffColorFilter(
+                            0xFF2B2B2B.toInt(), android.graphics.PorterDuff.Mode.SRC_IN)
                     }
                     iconBox.addView(icon, android.widget.FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER))
                     if (!unlocked) {
@@ -111,6 +118,10 @@ internal fun MainActivity.petRoster(box: LinearLayout, identity: JSONObject?) = 
                         add(badge("✦ 出战中", BRAND_SOFT, BRAND_DARK), 6, false)
                     } else if (unlocked) {
                         add(pill("设为出战", BRAND) { selectCharacter(p.key) }, 6)
+                    } else if (info?.optBoolean("can_unlock") == true) {
+                        add(pill("解锁伙伴", BRAND) {
+                            mutate("/growth/character/unlock", json("key" to p.key))
+                        }, 6)
                     } else {
                         add(badge("未解锁", CARD, MUTED), 6, false)
                     }

@@ -7,7 +7,6 @@ import android.widget.*
 internal class PetRoomView(private val host: MainActivity) {
     private data class Message(val text: String, val mine: Boolean = false, var task: String = "")
     private val history = mutableMapOf<String, MutableList<Message>>()
-    private var selection: String? = null
     private var refreshChat: (() -> Unit)? = null
     private var draft = ""
 
@@ -16,7 +15,7 @@ internal class PetRoomView(private val host: MainActivity) {
         val current = growth()?.optString("active_character").orEmpty().ifBlank {
             growth()?.rows("characters")?.find { it.optBoolean("active") }?.optString("key")
         }
-        return pets.find { it.key == selection } ?: pets.find { it.key == current } ?: pets.first()
+        return pets.find { it.key == current } ?: pets.first()
     }
 
     fun show(page: LinearLayout) = with(host.ui) {
@@ -25,7 +24,7 @@ internal class PetRoomView(private val host: MainActivity) {
             clipToOutline = true
         }
         page.addView(scene, LinearLayout.LayoutParams(dp(312), dp(312)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        val room = FrogRoomCanvasView(ctx)
+        val room = FrogRoomCanvasView(ctx).apply { onInteract = { host.recordGrowthEvent("play") } }
         scene.addView(room, -1, -1)
         val title = badge("", CREAM)
         scene.addView(title, FrameLayout.LayoutParams(-2, -2).apply { setMargins(dp(8), dp(6), 0, 0) })
@@ -44,6 +43,7 @@ internal class PetRoomView(private val host: MainActivity) {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) { refreshChat = null }
         })
+        page.add(pill("📖 ${pet.name}修炼手册", CREAM) { host.openHandbook() }, full = false)
         val chat = page.card().apply { pad(12) }
         if (!host.connected) chat.add(label("离线时可查询本机值日、公约和账单。", 12, MUTED))
         else chat.add(label(when (host.state.optString("mode")) {
@@ -95,6 +95,7 @@ internal class PetRoomView(private val host: MainActivity) {
         fun send(raw: String) {
             val question = raw.trim()
             if (question.isEmpty()) return
+            host.recordGrowthEvent("chat")
             val log = messages()
             if (!host.connected) {
                 log.add(Message(question, true))
@@ -133,7 +134,6 @@ internal class PetRoomView(private val host: MainActivity) {
         })
         fun switchPet(next: Pet) {
             pet = next
-            selection = next.key
             title.text = pet.title
             room.select(pet)
             scene.alpha = .7f
