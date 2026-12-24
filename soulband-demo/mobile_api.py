@@ -1,12 +1,13 @@
 """Paired native Android devices. Tokens are hashed at rest and never included in /state."""
 import hashlib
+import hmac
 import ipaddress
 import secrets
 import time
 from access import cancel_codes
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 import storage as db
 from notification_policy import deliverable
@@ -92,6 +93,130 @@ def pair(body: PairInput):
         db.trace(state,"原生 Android 已配对",p["name"]+"的手机，等待授权后主动开启采集","Android")
         return {"token":token,"member_id":owner,"member_name":p["name"],"heartbeat_seconds":ANDROID_HEARTBEAT_SECONDS,"expires_seconds":TTL}
     return db.mutate(change)
+
+
+_AUTH_FAILURES: dict[str, list[float]] = {}
+
+
+def _ensure_cloud_accounts(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS cloud_accounts (
+        username TEXT PRIMARY KEY,
+        member_id TEXT UNIQUE NOT NULL,
+        salt BLOB NOT NULL,
+        verifier BLOB NOT NULL,
+        created_at REAL NOT NULL
+    )""")
+
+
+def _scrypt_hash(password: str, salt: bytes) -> bytes:
+    return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**15, r=8, p=3, maxmem=64 * 1024 * 1024)
+
+
+def _issue_mobile_session(state, owner: str, installation_id: str, username: str = ""):
+    token = secrets.token_urlsafe(32)
+    p = person(state, owner)
+    sessions = state.setdefault("mobile_sessions", {})
+    for old in sessions.values():
+        if old.get("installation_id") == installation_id and old.get("member_id") != owner:
+            old_phone = next((d for d in person(state, old["member_id"])["devices"] if d["id"] == "phone"), None)
+            if old_phone:
+                old_phone.update(signal="unknown", expires_at=0, error="该手机已切换到其他账号")
+    state["mobile_sessions"] = {
+        k: v for k, v in sessions.items()
+        if v.get("installation_id") != installation_id
+    }
+    state["mobile_sessions"][digest(token)] = {
+        "member_id": owner,
+        "installation_id": installation_id,
+        "last_sequence": 0,
+        "username": username,
+    }
+    phone = next((d for d in p["devices"] if d["id"] == "phone"), None)
+    if phone is not None:
+        phone.clear()
+        phone.update(id="phone", label="Android", source=SOURCE, signal="unknown", expires_at=0, error="已登录，等待采样")
+    state["analysis"] = None
+    return {
+        "token": token,
+        "member_id": owner,
+        "member_name": p["name"],
+        "username": username,
+        "heartbeat_seconds": ANDROID_HEARTBEAT_SECONDS,
+        "expires_seconds": TTL,
+    }
+
+
+class MobileRegisterInput(BaseModel):
+    username: str = Field(min_length=1, max_length=20)
+    password: SecretStr
+    nickname: str | None = Field(default=None, max_length=20)
+    installation_id: str = Field(min_length=10, max_length=80, pattern=r"^[a-zA-Z0-9-]+$")
+
+
+class MobileLoginInput(BaseModel):
+    username: str = Field(min_length=1, max_length=20)
+    password: SecretStr
+    installation_id: str = Field(min_length=10, max_length=80, pattern=r"^[a-zA-Z0-9-]+$")
+
+
+@router.post("/register")
+def mobile_register(body: MobileRegisterInput):
+    username = body.username.strip()
+    if not 1 <= len(username) <= 20:
+        raise HTTPException(400, "账号需要 1 到 20 个字符")
+    raw_password = body.password.get_secret_value()
+    if not 6 <= len(raw_password) <= 128 or not raw_password.strip():
+        raise HTTPException(400, "密码需要 6 到 128 个字符，不能全为空格")
+    salt = secrets.token_bytes(16)
+    verifier = _scrypt_hash(raw_password, salt)
+
+    def change(state, conn):
+        _ensure_cloud_accounts(conn)
+        if conn.execute("SELECT 1 FROM cloud_accounts WHERE username = ?", (username,)).fetchone():
+            raise HTTPException(409, "该账号已被注册，请直接登录或更换账号")
+        taken = {row[0] for row in conn.execute("SELECT member_id FROM cloud_accounts").fetchall()}
+        seat = next((m["id"] for m in state.get("members", []) if m["id"] not in taken), None)
+        if not seat:
+            raise HTTPException(409, "本寝室成员席位已满，请直接登录已有账号")
+        conn.execute(
+            "INSERT INTO cloud_accounts(username, member_id, salt, verifier, created_at) VALUES(?,?,?,?,?)",
+            (username, seat, salt, verifier, time.time()),
+        )
+        p = person(state, seat)
+        nick = (body.nickname or "").strip()
+        if nick:
+            p["name"] = nick[:20]
+        db.trace(state, "云端账号注册", f"{p['name']} ({username}) 加入寝室", "Android")
+        return _issue_mobile_session(state, seat, body.installation_id, username=username)
+
+    return db.transact(change)
+
+
+@router.post("/login")
+def mobile_login(body: MobileLoginInput, request: Request):
+    username = body.username.strip()
+    raw_password = body.password.get_secret_value()
+    client_key = f"{request.client.host if request.client else 'unknown'}:{username}"
+    now = time.monotonic()
+    recent = [t for t in _AUTH_FAILURES.get(client_key, []) if now - t < 60]
+    if len(recent) >= 5:
+        raise HTTPException(429, "密码尝试次数过多，请 1 分钟后再试")
+
+    def change(state, conn):
+        _ensure_cloud_accounts(conn)
+        row = conn.execute(
+            "SELECT member_id, salt, verifier FROM cloud_accounts WHERE username = ?",
+            (username,),
+        ).fetchone()
+        if not row or not 6 <= len(raw_password) <= 128 or not hmac.compare_digest(_scrypt_hash(raw_password, row[1]), row[2]):
+            _AUTH_FAILURES[client_key] = recent + [now]
+            raise HTTPException(401, "账号或密码不正确")
+        _AUTH_FAILURES.pop(client_key, None)
+        p = person(state, row[0])
+        db.trace(state, "云端账号登录", f"{p['name']} ({username}) 登录手机端", "Android")
+        return _issue_mobile_session(state, row[0], body.installation_id, username=username)
+
+    return db.transact(change)
 
 
 class Heartbeat(BaseModel):

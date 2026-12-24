@@ -45,7 +45,7 @@ def session(state, token):
 
 async def protect(request, call_next):
     path = request.url.path
-    if not path.startswith("/api/") or path in ("/api/health", "/api/access/redeem", "/api/mobile/pair"):
+    if not path.startswith("/api/") or path in ("/api/health", "/api/access/redeem", "/api/mobile/pair", "/api/mobile/register", "/api/mobile/login"):
         return await call_next(request)
     user_edition = os.getenv("SOULBAND_EDITION")=="user"
     if user_edition and (path.startswith(("/api/demo/", "/api/devices/")) or path.rstrip("/") == "/api/clock"):

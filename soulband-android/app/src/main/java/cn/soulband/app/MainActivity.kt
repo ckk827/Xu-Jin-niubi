@@ -44,8 +44,12 @@ class MainActivity : Activity() {
     private var live: (() -> Unit)? = null
     private var hostDraft: String? = null
     private var codeDraft = ""
+    private var userDraft = ""
+    private var nickDraft = ""
+    private var lanMode = false
     private var httpDraft: Boolean? = null
     private var saveConnection: (() -> Unit)? = null
+    private val defaultCloudBase = "https://8.148.77.1:8766"
     private val ticker = object : Runnable {
         override fun run() {
             live?.invoke()
@@ -620,14 +624,23 @@ class MainActivity : Activity() {
         }
         profilePicker(panel("个人资料与头像", "修改资料"), me)
         medalGrid(panel("成就与称号", "已解锁 $count / ${items.size}"), items, identity)
-        val connect = panel("连接寝室", if (paired) "已绑定" else "待配对", !paired)
-        connect.add(badge(if (paired) "已绑定 · ${Store.get(ctx, "member_name")}" else "尚未配对", if (paired) BRAND_SOFT else BUTTER), full = false)
-        connect.add(label("连接同一局域网，在电脑上为本人生成一次性配对码。"))
+        val connect = panel("连接寝室", if (paired) "已登录" else "待登录", !paired)
+        connect.add(badge(if (paired) "已登录 · ${Store.get(ctx, "member_name")}" else "未登录", if (paired) BRAND_SOFT else BUTTER), full = false)
         val ascii = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-        val address = field("宿主地址 https://地址:8766", hostDraft ?: Store.get(ctx, "base")).apply {
+        val address = field("服务器地址 https://地址:8766", hostDraft ?: Store.get(ctx, "base").ifBlank { defaultCloudBase }).apply {
             inputType = ascii
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII
         }
+        val modeRow = row()
+        val modeBody = column()
+        val userInput = field("账号（1-20 个字符）", userDraft).apply {
+            inputType = ascii
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII
+        }
+        val passInput = field("密码（6 位以上）", "").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val nickInput = field("昵称（注册时选填）", nickDraft)
         val allow = CheckBox(ctx).apply {
             setText(R.string.allow_http_test)
             textSize = 13f
@@ -643,14 +656,46 @@ class MainActivity : Activity() {
         saveConnection = {
             hostDraft = address.text.toString()
             codeDraft = code.text.toString()
+            userDraft = userInput.text.toString()
+            nickDraft = nickInput.text.toString()
             httpDraft = allow.isChecked
         }
+        fun renderConnectMode() {
+            modeRow.removeAllViews()
+            modeBody.removeAllViews()
+            modeRow.addView(pill("账号密码登录", if (!lanMode) BRAND else BG) { lanMode = false; renderConnectMode() }, modeRow.spaced())
+            modeRow.addView(pill("局域网配对码", if (lanMode) BRAND else BG) { lanMode = true; renderConnectMode() }, modeRow.spaced())
+            if (!lanMode) {
+                modeBody.add(label("无需打开电脑，使用账号密码直连云端寝室，与电脑端实时互通。"))
+                modeBody.add(userInput)
+                modeBody.add(passInput, 0)
+                modeBody.add(nickInput, 0)
+                modeBody.add(row().apply {
+                    addView(pill("登录", BRAND) {
+                        cloudAuth(address.text.toString(), userInput.text.toString(), passInput.text.toString(), "", false, allow.isChecked)
+                    }, spaced())
+                    addView(pill("注册新账号", BRAND_SOFT) {
+                        cloudAuth(address.text.toString(), userInput.text.toString(), passInput.text.toString(), nickInput.text.toString(), true, allow.isChecked)
+                    }, spaced())
+                })
+            } else {
+                modeBody.add(label("局域网模式：连接同一 Wi-Fi，在电脑宿伴中生成 10 位配对码。"))
+                modeBody.add(allow, 0)
+                modeBody.add(code, 0)
+                modeBody.add(pill("使用配对码绑定这台手机", BRAND) {
+                    pair(address.text.toString(), code.text.toString().trim().uppercase(), allow.isChecked)
+                })
+            }
+            if (paired) {
+                modeBody.add(pill("退出当前账号", DANGER_SOFT) {
+                    confirm("退出当前账号？") { logout() }
+                }, 12)
+            }
+        }
+        connect.add(modeRow)
         connect.add(address)
-        connect.add(allow, 0)
-        connect.add(code, 0)
-        connect.add(pill("使用配对码绑定这台手机", BRAND) {
-            pair(address.text.toString(), code.text.toString().trim().uppercase(), allow.isChecked)
-        })
+        connect.add(modeBody, 0)
+        renderConnectMode()
         val access = panel("设备采集与权限", "")
         access.add(label("使用情况访问用于判断设备交互，不上传应用名称、屏幕或按键内容。设备活动不能证明睡眠或违规。"))
         val permissions = label("", 14, BRAND, true)
@@ -686,7 +731,7 @@ class MainActivity : Activity() {
         live?.invoke()
         val prefs = panel("通知与感知偏好", me?.let { "设备与提醒" } ?: "待同步")
         if (me != null) preferences(prefs, me) else prefs.add(label("连接寝室后可设置偏好。"))
-        page.add(label("Soulband  ·  Milk Edition  v0.6.1", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
+        page.add(label("Soulband  ·  Milk Edition  v0.6.4", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
     }
 
     private fun preferences(box: LinearLayout, me: JSONObject) = with(ui) {
@@ -720,6 +765,67 @@ class MainActivity : Activity() {
     }
 
     private var pairing = false
+    private fun finishAuth(message: String) {
+        pairing = false
+        session++
+        refreshing = false
+        refreshPending = false
+        saveConnection = null
+        hostDraft = null
+        codeDraft = ""
+        userDraft = ""
+        nickDraft = ""
+        httpDraft = null
+        connected = false
+        expanded.clear()
+        state = JSONObject()
+        petRoom = PetRoomView(this)
+        inbox = emptyList()
+        unread.visibility = View.GONE
+        toast(message)
+        render(0)
+        refresh()
+    }
+
+    private fun logout() {
+        stopService(Intent(this, CollectorService::class.java))
+        Store.prefs(this).edit().remove("token").remove("member_name").remove("member_id").apply()
+        session++
+        connected = false
+        state = JSONObject()
+        inbox = emptyList()
+        unread.visibility = View.GONE
+        expanded["连接寝室"] = true
+        toast("已退出登录")
+        render(4)
+    }
+
+    private fun cloudAuth(address: String, username: String, password: String, nickname: String, register: Boolean, allow: Boolean) {
+        val u = username.trim()
+        if (u.isEmpty()) return toast("请输入账号")
+        if (password.length < 6) return toast("密码至少需要 6 位")
+        if (pairing) return
+        pairing = true
+        stopService(Intent(this, CollectorService::class.java))
+        val endpoint = if (register) "/api/mobile/register" else "/api/mobile/login"
+        val payload = json("username" to u, "password" to password, "installation_id" to Store.installation(this))
+        if (register && nickname.isNotBlank()) payload.put("nickname", nickname.trim())
+        execute({
+            val base = Api.validateBase(address, allow)
+            val result = Api.request(base, endpoint, body = payload)
+            val saved = Store.prefs(this).edit().putString("base", base).putString("token", result.getString("token"))
+                .putString("member_name", result.getString("member_name")).putString("member_id", result.getString("member_id"))
+                .putBoolean("allow_http", allow).putLong("sequence", 0).putStringSet("shown", emptySet()).commit()
+            check(saved) { "无法保存登录凭据，请重试" }
+            result
+        }, failed = {
+            pairing = false
+            toast((if (register) "注册失败：" else "登录失败：") + it)
+        }) {
+            finishAuth(if (register) "注册成功，欢迎加入寝室！" else "登录成功，欢迎回来！")
+        }
+    }
+
     private fun pair(address: String, code: String, allow: Boolean) {
         if (code.length != 10) return toast("请输入电脑显示的 10 位配对码")
         if (pairing) return
@@ -737,23 +843,7 @@ class MainActivity : Activity() {
             pairing = false
             toast("配对失败：$it")
         }) {
-            pairing = false
-            session++
-            refreshing = false
-            refreshPending = false
-            saveConnection = null
-            hostDraft = null
-            codeDraft = ""
-            httpDraft = null
-            connected = false
-            expanded.clear()
-            state = JSONObject()
-            petRoom = PetRoomView(this)
-            inbox = emptyList()
-            unread.visibility = View.GONE
-            toast("绑定成功，可在「我的」开启采集或接收提醒")
-            render(0)
-            refresh()
+            finishAuth("绑定成功，可在「我的」开启采集或接收提醒")
         }
     }
 

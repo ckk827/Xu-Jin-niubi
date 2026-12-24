@@ -82,7 +82,7 @@ object Api {
     private fun <T> exchange(base: String, path: String, token: String, body: JSONObject?, method: String,
                              accept: String = "application/json", read: (java.io.InputStream) -> T): T {
         // Pairing was just checked against the checkbox. Recheck stored consent for later requests.
-        val pairing = path == "/api/mobile/pair" && token.isEmpty()
+        val pairing = path in listOf("/api/mobile/pair", "/api/mobile/login", "/api/mobile/register") && token.isEmpty()
         val checkedBase = validateBase(base, pairing || Store.savedHttpConsent(base))
         val connection = URI(checkedBase + path).toURL().openConnection() as HttpURLConnection
         try {
