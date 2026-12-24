@@ -40,6 +40,15 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val cover = Path()
     private val fx = RoomEffects()
+    private var sound: RoomSound? = null
+    private var lastStep = -1
+    private var muted = false
+    fun isMuted() = muted
+    fun toggleMute(): Boolean {
+        muted = !muted
+        sound?.muted = muted
+        return muted
+    }
     private var phase = Phase.IDLE
     private var goal: Spot? = null
     private var pending: (() -> Unit)? = null
@@ -64,6 +73,7 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
 
     fun select(next: Pet) {
         if (::pet.isInitialized && pet == next) return
+        sound?.stopAll()
         release()
         pet = next
         room = roomActions.getValue(key)
@@ -124,11 +134,14 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        if (sound == null) sound = RoomSound(context).also { it.muted = muted }
         load()
     }
 
     override fun onDetachedFromWindow() {
         visible = false
+        sound?.release()
+        sound = null
         release()
         super.onDetachedFromWindow()
     }
@@ -141,13 +154,50 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
             if (pausedAt != 0L) start += now - max(pausedAt, start)
             pausedAt = 0L
             postInvalidateOnAnimation()
-        } else if (pausedAt == 0L) pausedAt = now
+        } else {
+            sound?.stopAll()
+            if (pausedAt == 0L) pausedAt = now
+        }
     }
 
     private fun begin(next: Phase, ms: Int) {
+        if (phase == Phase.STAGE && next != Phase.STAGE) sound?.stopMusic()
         phase = next
         start = SystemClock.uptimeMillis()
         duration = ms
+        lastStep = -1
+        val clip = when (next) {
+            Phase.PET -> listOf("pat", "nuzzle", "tickle").random()
+            Phase.WAVE -> "nuzzle"
+            Phase.HAPPY -> "wag_hop"
+            Phase.STAGE -> when (key) {
+                "milk_frog" -> "dance"
+                "milk_egg" -> "wobble_hatch"
+                "milk_dog" -> "dog_bounce"
+                "milk_capy" -> "capy_splash"
+                "milk_mouse" -> "mouse_wheel"
+                "soy_milk" -> "boss_spin"
+                else -> ""
+            }
+            Phase.CRAFT -> when (key) {
+                "milk_egg" -> "egg_ding"
+                "milk_dog" -> "dog_crunch"
+                "milk_capy" -> "capy_bubbles"
+                "milk_mouse" -> "mouse_nibble"
+                "soy_milk" -> "soy_jazz"
+                else -> ""
+            }
+            Phase.WINDOW -> when (key) {
+                "milk_egg" -> "egg_chime"
+                "milk_dog" -> "dog_yard"
+                "milk_capy" -> "capy_reef"
+                "milk_mouse" -> "mouse_peek"
+                "soy_milk" -> "soy_skyline"
+                else -> ""
+            }
+            else -> ""
+        }
+        if (clip.isNotEmpty()) sound?.play(clip)
     }
 
     private fun idle() {
@@ -244,6 +294,7 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
             }
             Phase.WINDOW -> if (mouse) begin(Phase.SCOUT,1650) else finishVisit()
             Phase.PET, Phase.WAVE -> idle()
+            Phase.DESCEND, Phase.DISMOUNT -> { sound?.play("land"); finishVisit() }
             else -> finishVisit()
         }
     }
@@ -409,6 +460,13 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
         val now = SystemClock.uptimeMillis()
         if (now-start >= duration) advance()
         val t = (now-start).coerceAtLeast(0).toFloat()
+        if (phase == Phase.WALK || phase == Phase.CARRY || phase == Phase.CLIMB || phase == Phase.DESCEND) {
+            val step = (t / 345f).toInt()
+            if (step != lastStep) {
+                if (lastStep >= 0) sound?.play(if (step % 2 == 0) "step0" else "step1")
+                lastStep = step
+            }
+        }
         val u = t/duration
         clipped = false
         position(t,u)

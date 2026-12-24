@@ -9,8 +9,11 @@ android {
         applicationId = "cn.soulband.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.7.0"
+        versionCode = 15
+        versionName = "0.7.1"
+    }
+    androidResources {
+        noCompress += listOf("wav")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

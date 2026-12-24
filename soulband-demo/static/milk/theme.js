@@ -1183,6 +1183,17 @@ function cloudSyncCard(host){
 }
 async function handleCloudAction(action){
   if(cloudUi.busy)return;
+  let body=null;
+  if(action==='cloud-login'||action==='cloud-register'){
+    const base_url=(document.getElementById('cloud-base')?.value||'').trim()||cloudUi.base_url;
+    const username=(document.getElementById('cloud-user')?.value||'').trim();
+    const password=document.getElementById('cloud-pass')?.value||'';
+    const nickname=(document.getElementById('cloud-nick')?.value||'').trim();
+    cloudUi.base_url=base_url;cloudUi.username=username;
+    if(!username){cloudUi.err='请输入账号（1-20 个字符）';toast(cloudUi.err);render();return;}
+    if(password.length<6){cloudUi.err='密码至少需要 6 位';toast(cloudUi.err);render();return;}
+    body={base_url,username,password,nickname};
+  }
   cloudUi.busy=true;cloudUi.err='';render();
   try{
     let resp;
@@ -1191,13 +1202,8 @@ async function handleCloudAction(action){
     }else if(action==='cloud-logout'){
       resp=await fetch('/api/cloud-link/logout',{method:'POST'});
     }else{
-      const base_url=(document.getElementById('cloud-base')?.value||'').trim();
-      const username=(document.getElementById('cloud-user')?.value||'').trim();
-      const password=document.getElementById('cloud-pass')?.value||'';
-      const nickname=(document.getElementById('cloud-nick')?.value||'').trim();
-      cloudUi.base_url=base_url||cloudUi.base_url;cloudUi.username=username;
       const url=action==='cloud-register'?'/api/cloud-link/register':'/api/cloud-link/login';
-      resp=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({base_url,username,password,nickname})});
+      resp=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     }
     const data=await resp.json().catch(()=>({}));
     if(!resp.ok)throw new Error(data.detail||('请求失败 HTTP '+resp.status));

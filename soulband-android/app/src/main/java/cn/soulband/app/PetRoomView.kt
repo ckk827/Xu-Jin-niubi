@@ -29,6 +29,16 @@ internal class PetRoomView(private val host: MainActivity) {
         scene.addView(room, -1, -1)
         val title = badge("", CREAM)
         scene.addView(title, FrameLayout.LayoutParams(-2, -2).apply { setMargins(dp(8), dp(6), 0, 0) })
+        lateinit var soundBtn: TextView
+        soundBtn = badge("🔊", CREAM).apply {
+            setOnClickListener {
+                val muted = room.toggleMute()
+                soundBtn.text = if (muted) "🔇" else "🔊"
+                contentDescription = if (muted) "已静音，点按开启音效" else "音效已开，点按静音"
+            }
+            contentDescription = "音效已开，点按静音"
+        }
+        scene.addView(soundBtn, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(6), dp(8), 0) })
         val actions = row()
         page.add(actions)
         var pet = active()
