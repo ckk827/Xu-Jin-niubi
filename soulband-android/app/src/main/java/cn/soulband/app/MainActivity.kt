@@ -719,6 +719,10 @@ class MainActivity : Activity() {
             return body
         }
         profilePicker(panel("个人资料与头像", "修改资料"), me)
+        val chars = identity?.optJSONObject("growth")?.rows("characters").orEmpty()
+        val unlockedPets = chars.count { it.optBoolean("unlocked") }.coerceAtLeast(1)
+        val totalPets = if (chars.any { it.optString("key") == "soy_milk" && it.optBoolean("unlocked") }) 6 else 5
+        petRoster(panel("奶家伙伴", "已解锁 $unlockedPets / $totalPets"), identity)
         medalGrid(panel("成就与称号", "已解锁 $count / ${items.size}"), items, identity)
         val pending = OfflineStore.pendingCount(ctx)
         val syncStatus = when {
@@ -845,7 +849,7 @@ class MainActivity : Activity() {
         live?.invoke()
         val prefs = panel("通知与感知偏好", me?.let { "设备与提醒" } ?: "待同步")
         if (me != null) preferences(prefs, me) else prefs.add(label("连接寝室后可设置偏好。"))
-        page.add(label("Soulband  ·  Milk Edition  v0.7.2", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
+        page.add(label("Soulband  ·  Milk Edition  v0.7.3", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
     }
 
     private fun preferences(box: LinearLayout, me: JSONObject) = with(ui) {

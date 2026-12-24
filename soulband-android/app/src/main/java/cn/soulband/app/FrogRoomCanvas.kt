@@ -647,12 +647,12 @@ private class RoomEffects {
     }
 
     fun Canvas.marker(spot: Spot, t: Float, i: Int) {
-        val pulse = sin(t/440+i)
+        val pulse = sin(t/520+i)
         val x = spot.x.toFloat()
         val y = spot.y.toFloat()
-        drawCircle(x,y,37+4*pulse,paint(CREAM,alpha=.72f+.12f*pulse))
-        drawCircle(x,y,37+4*pulse,paint(0x88765833.toInt(),2f))
-        star(x,y,26+3*pulse,BRAND)
+        val r = 42f + 6f * pulse
+        drawCircle(x, y, r, paint(0x66FFE066.toInt(), 12f, .52f + .24f * pulse))
+        drawCircle(x, y, r, paint(0xFFFFE57F.toInt(), 5f, .76f + .20f * pulse))
     }
 
     fun Canvas.speech(text: String, x: Float, y: Float) {

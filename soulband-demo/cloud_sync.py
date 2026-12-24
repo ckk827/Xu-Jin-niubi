@@ -113,6 +113,64 @@ class SyncPayload(BaseModel):
     growth: dict | None = None
 
 
+def _read_growth_bundle(state: dict, conn) -> dict:
+    frog_growth.ensure_characters(conn)
+    rows = conn.execute("SELECT key, xp, active FROM frog_characters").fetchall()
+    chars = [{"key": r[0], "xp": int(r[1]), "active": bool(r[2])} for r in rows]
+    active_key = next((c["key"] for c in chars if c["active"]), "milk_frog")
+    return {
+        "characters": chars,
+        "active_character": active_key,
+        "equipped_title": frog_growth.equipped_key(conn),
+        "profile_ready": bool(state.get("profile_ready")),
+        "room_setup_pending": bool(state.get("room_setup_pending")),
+        "starter_steps": list(state.get("starter_steps") or []),
+    }
+
+
+def _merge_growth_bundle(state: dict, conn, incoming: dict | None):
+    if not isinstance(incoming, dict):
+        return
+    frog_growth.ensure_characters(conn)
+    state.setdefault("starter_steps", [])
+    existing = {
+        r[0]: [int(r[1]), bool(r[2])]
+        for r in conn.execute("SELECT key, xp, active FROM frog_characters").fetchall()
+    }
+    for c in incoming.get("characters") or []:
+        if not isinstance(c, dict):
+            continue
+        k = str(c.get("key") or "")
+        if k not in frog_growth.CHARACTERS:
+            continue
+        xp = max(0, int(c.get("xp") or 0))
+        if k not in existing:
+            conn.execute("INSERT INTO frog_characters(key, xp, active) VALUES(?, ?, 0)", (k, xp))
+            existing[k] = [xp, False]
+        elif xp > existing[k][0]:
+            conn.execute("UPDATE frog_characters SET xp = ? WHERE key = ?", (xp, k))
+            existing[k][0] = xp
+    active = incoming.get("active_character")
+    if isinstance(active, str) and active in existing:
+        conn.execute("UPDATE frog_characters SET active = CASE WHEN key = ? THEN 1 ELSE 0 END", (active,))
+    if incoming.get("profile_ready"):
+        state["profile_ready"] = True
+        state.setdefault("room_id", "cloud-dorm")
+    if incoming.get("room_setup_pending") is False:
+        state["room_setup_pending"] = False
+    if isinstance(incoming.get("starter_steps"), list):
+        merged_steps = list(dict.fromkeys([*(state.get("starter_steps") or []), *incoming["starter_steps"]]))
+        state["starter_steps"] = merged_steps
+    if "equipped_title" in incoming:
+        title = incoming.get("equipped_title")
+        conn.execute("""CREATE TABLE IF NOT EXISTS frog_titles (
+            slot INTEGER PRIMARY KEY CHECK(slot=1), key TEXT NOT NULL)""")
+        if isinstance(title, str) and title.strip():
+            conn.execute("INSERT OR REPLACE INTO frog_titles(slot, key) VALUES(1, ?)", (title.strip(),))
+        elif title is None:
+            conn.execute("DELETE FROM frog_titles")
+
+
 @router.post("/api/mobile/sync")
 def cloud_merge_sync(body: SyncPayload, authorization: str | None = Header(default=None)):
     """Two-way merge endpoint called by Android and PC cloud-linked clients."""
@@ -130,14 +188,9 @@ def cloud_merge_sync(body: SyncPayload, authorization: str | None = Header(defau
             if name and len(name) <= 20:
                 me["name"] = name
             avatar = body.profile.get("avatar")
-            if isinstance(avatar, str) and (avatar == "" or avatar.startswith("preset:")):
+            if isinstance(avatar, str) and (avatar == "" or avatar.startswith("preset:") or avatar in ("initial", "big", "little", *frog_growth.PET_AVATARS)):
                 me["avatar"] = avatar
-        if isinstance(body.growth, dict):
-            g = state.setdefault("growth", {})
-            if isinstance(body.growth.get("active_character"), str):
-                g["active_character"] = body.growth["active_character"]
-            if isinstance(body.growth.get("equipped_title"), str):
-                g["equipped_title"] = body.growth["equipped_title"]
+        _merge_growth_bundle(state, conn, body.growth)
         db.trace(state, "云端双向同步", f"{actor} 完成跨端数据合并", "CloudSync")
         snapshot = {
             "tasks": state.get("tasks", []),
@@ -148,7 +201,7 @@ def cloud_merge_sync(body: SyncPayload, authorization: str | None = Header(defau
                 for m in state.get("members", [])
             ],
             "rules": state.get("rules", []),
-            "growth": state.get("growth", {}),
+            "growth": _read_growth_bundle(state, conn),
         }
         return {"ok": True, "synced_at": now, "actor": actor, "snapshot": snapshot}
 
@@ -173,6 +226,8 @@ def _installation_id() -> str:
 
 def _perform_pc_sync(link: dict) -> dict:
     local_state = db.read()
+    with db.connection() as conn:
+        local_growth = _read_growth_bundle(local_state, conn)
     me = next((m for m in local_state.get("members", []) if m.get("id") == link["member_id"]), None)
     if me is None and local_state.get("members"):
         me = local_state["members"][0]
@@ -181,7 +236,7 @@ def _perform_pc_sync(link: dict) -> dict:
         "bills": local_state.get("bills", []),
         "demands": local_state.get("demands", []),
         "profile": {"name": me.get("name", ""), "avatar": me.get("avatar", "")} if me else None,
-        "growth": local_state.get("growth", {}),
+        "growth": local_growth,
     }
     try:
         resp = httpx.post(
@@ -218,11 +273,7 @@ def _perform_pc_sync(link: dict) -> dict:
                     m["name"] = cm["name"]
                 if isinstance(cm.get("avatar"), str):
                     m["avatar"] = cm["avatar"]
-        if isinstance(snap.get("growth"), dict) and snap["growth"]:
-            g = state.setdefault("growth", {})
-            for k in ("active_character", "equipped_title"):
-                if isinstance(snap["growth"].get(k), str):
-                    g[k] = snap["growth"][k]
+        _merge_growth_bundle(state, conn, snap.get("growth"))
         _ensure_cloud_link_table(conn)
         conn.execute("UPDATE cloud_link SET last_sync_at = ? WHERE slot = 1", (synced_at,))
         db.trace(state, "已与云端同步", f"账号 {link['username']} · {link['base_url']}", "CloudSync")

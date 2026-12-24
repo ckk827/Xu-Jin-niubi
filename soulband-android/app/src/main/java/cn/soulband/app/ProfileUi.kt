@@ -66,6 +66,61 @@ internal fun MainActivity.profilePicker(box: LinearLayout, me: JSONObject?) = wi
     })
 }
 
+internal fun MainActivity.petRoster(box: LinearLayout, identity: JSONObject?) = with(ui) {
+    val growth = identity?.optJSONObject("growth")
+    val serverChars = growth?.rows("characters").orEmpty().associateBy { it.optString("key") }
+    val activeKey = growth?.optString("active_character").orEmpty().ifBlank {
+        serverChars.values.find { it.optBoolean("active") }?.optString("key").orEmpty()
+    }.ifBlank { "milk_frog" }
+    val visiblePets = pets.filter { p ->
+        p.key != "soy_milk" || serverChars[p.key]?.optBoolean("unlocked") == true
+    }
+    visiblePets.chunked(2).forEach { group ->
+        box.add(row().apply {
+            gravity = Gravity.TOP
+            group.forEach { p ->
+                val info = serverChars[p.key]
+                val unlocked = info?.optBoolean("unlocked") ?: (p.key == "milk_frog")
+                val active = unlocked && p.key == activeKey
+                val level = info?.optInt("level", 1) ?: 1
+                val xp = info?.optInt("xp", 0) ?: 0
+                addView(column().apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    background = shape(if (active) CREAM else BG, 16, if (active) BRAND else CREAM_BORDER)
+                    pad(10, 10)
+                    val iconBox = android.widget.FrameLayout(ctx)
+                    val iconFile = when (p.key) {
+                        "milk_frog" -> "avatar_little_frog.png"
+                        else -> "avatar_${p.key}.png"
+                    }
+                    val icon = picture(iconFile).apply {
+                        if (!unlocked) {
+                            colorFilter = android.graphics.PorterDuffColorFilter(0xFF2B2B2B.toInt(), android.graphics.PorterDuff.Mode.SRC_IN)
+                            alpha = .85f
+                        }
+                    }
+                    iconBox.addView(icon, android.widget.FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER))
+                    if (!unlocked) {
+                        iconBox.addView(label("?", 24, CARD, true).apply { gravity = Gravity.CENTER },
+                            android.widget.FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER))
+                    }
+                    addView(iconBox, dp(54), dp(54))
+                    add(label(if (unlocked) p.name else "未解锁伙伴", 14, INK, true).apply { gravity = Gravity.CENTER }, 5)
+                    add(label(if (unlocked) "Lv.$level · 累计 $xp 经验" else "上一伙伴满级解锁", 11, MUTED).apply { gravity = Gravity.CENTER }, 2)
+                    if (active) {
+                        add(badge("✦ 出战中", BRAND_SOFT, BRAND_DARK), 6, false)
+                    } else if (unlocked) {
+                        add(pill("设为出战", BRAND) { selectCharacter(p.key) }, 6)
+                    } else {
+                        add(badge("未解锁", CARD, MUTED), 6, false)
+                    }
+                }, spaced())
+            }
+            if (group.size == 1) addView(android.widget.Space(ctx), spaced())
+        })
+    }
+}
+
 internal fun MainActivity.achievements(identity: JSONObject?) =
     identity?.rows("achievement_items").orEmpty().filter {
         !it.optBoolean("hidden") || it.optBoolean("unlocked")

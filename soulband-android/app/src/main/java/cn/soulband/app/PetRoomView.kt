@@ -24,7 +24,7 @@ internal class PetRoomView(private val host: MainActivity) {
             background = shape(BUTTER)
             clipToOutline = true
         }
-        page.addView(scene, LinearLayout.LayoutParams(dp(286), dp(286)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        page.addView(scene, LinearLayout.LayoutParams(dp(312), dp(312)).apply { gravity = Gravity.CENTER_HORIZONTAL })
         val room = FrogRoomCanvasView(ctx)
         scene.addView(room, -1, -1)
         val title = badge("", CREAM)
@@ -39,29 +39,11 @@ internal class PetRoomView(private val host: MainActivity) {
             contentDescription = "音效已开，点按静音"
         }
         scene.addView(soundBtn, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(6), dp(8), 0) })
-        val actions = row()
-        page.add(actions)
         var pet = active()
         scene.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) { refreshChat = null }
         })
-        fun bindActions() {
-            val a = roomActions.getValue(pet.key)
-            actions.removeAllViews()
-            fun action(name: String, weight: Float, click: () -> Unit) {
-                actions.addView(pill(name, if (weight > 1) BUTTER else BRAND_SOFT, click).apply {
-                    textSize = 13f
-                    pad(2, 10)
-                }, actions.spaced(LinearLayout.LayoutParams(0, -2, weight)))
-            }
-            action("打招呼", 1f, room::greet)
-            action(a.signature.name, 1.55f, room::signature)
-            action("小憩", .78f, room::nap)
-            action("摸摸头", 1f, room::petHead)
-        }
-        val rail = row()
-        page.add(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(rail) })
         val chat = page.card().apply { pad(12) }
         if (!host.connected) chat.add(label("离线时可查询本机值日、公约和账单。", 12, MUTED))
         else chat.add(label(when (host.state.optString("mode")) {
@@ -151,20 +133,11 @@ internal class PetRoomView(private val host: MainActivity) {
         })
         fun switchPet(next: Pet) {
             pet = next
+            selection = next.key
             title.text = pet.title
             room.select(pet)
-            bindActions()
             scene.alpha = .7f
             scene.animate().alpha(1f).setDuration(240).start()
-            rail.removeAllViews()
-            pets.forEach { option ->
-                rail.addView(pill(option.name, if (option == pet) BRAND else CARD) {
-                    selection = option.key
-                    switchPet(option)
-                    if (growth()?.rows("characters")?.any { it.optString("key") == option.key && it.optBoolean("unlocked") } == true)
-                        host.selectCharacter(option.key)
-                }, rail.spaced(LinearLayout.LayoutParams(-2, -2)))
-            }
             render()
         }
         switchPet(active())
