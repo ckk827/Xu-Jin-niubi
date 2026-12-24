@@ -20,12 +20,15 @@ class MainActivity : Activity() {
     internal var state = JSONObject()
         private set
     internal val paired get() = Store.get(this, "token").isNotBlank()
-    private val actor get() = state.optJSONObject("identity")?.optString("member_id") ?: Store.get(this, "member_id")
+    internal val actor get() = state.optJSONObject("identity")?.optString("member_id") ?: Store.get(this, "member_id")
     private val people get() = state.rows("members")
-    private fun member(id: String) = people.find { it.optString("id") == id }
+    internal fun member(id: String) = people.find { it.optString("id") == id }
     private fun name(id: String) = member(id)?.optString("name") ?: id
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
+    private var connected = false
+    private val expanded = mutableMapOf<String, Boolean>()
+    private var collectionSummary: TextView? = null
     private var busy = false
     private var petRoom = PetRoomView(this)
     private var tab = 0
@@ -47,7 +50,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_LONG).show()
+    internal fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_LONG).show()
     private fun execute(job: () -> JSONObject, failed: (String) -> Unit = ::toast, done: (JSONObject) -> Unit): Boolean {
         if (busy) {
             toast("正在等待宿主回复，请稍后再试")
@@ -84,13 +87,70 @@ class MainActivity : Activity() {
             refresh()
         }
 
+    private val images = Executors.newFixedThreadPool(2)
+    internal fun fetchAvatar(file: String, show: (android.graphics.Bitmap?) -> Unit) {
+        val base = Store.get(this, "base")
+        val token = Store.get(this, "token")
+        images.execute {
+            val result = runCatching { Api.avatar(base, token, file) }.getOrNull()
+            runOnUiThread { if (!isDestroyed) show(result) }
+        }
+    }
+
+    internal fun selectCharacter(key: String) {
+        if (!paired || actor != "m1" || pairing) return
+        val base = Store.get(this, "base")
+        val token = Store.get(this, "token")
+        worker.execute {
+            runCatching { Api.request(base, "/api/growth/character/select", token, json("key" to key)) }
+        }
+    }
+
+    internal fun uploadAvatar() {
+        if (!paired) return toast("请先绑定寝室")
+        val pick = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(pick, 61) }.onFailure { toast("无法打开相册") }
+    }
+
+    @Deprecated("Platform activity result callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 61 || resultCode != RESULT_OK || !paired) return
+        val uri = data?.data?.takeIf { it.scheme == "content" } ?: return toast("无法读取照片")
+        val name = member(actor)?.optString("name") ?: Store.get(this, "member_name")
+        val base = Store.get(this, "base")
+        val token = Store.get(this, "token")
+        execute({
+            val image = squareAvatar(android.graphics.ImageDecoder.createSource(contentResolver, uri))
+            val bytes = java.io.ByteArrayOutputStream()
+            check(image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, bytes))
+            val url = "data:image/jpeg;base64," + android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP)
+            try {
+                Api.request(base, "/api/profile", token, json("name" to name, "avatar" to url), "PUT")
+            } catch (e: IllegalStateException) {
+                // Legacy hosts store the uploaded image themselves and return a custom: reference.
+                if (e.message != "头像无效或文件不存在") throw e
+                Api.request(base, "/api/profile/avatar", token, json("data_url" to url))
+            }
+        }) { refresh() }
+    }
+
     private fun refresh() {
         if (!paired) {
             live?.invoke()
             toast("绑定寝室后即可同步")
             return
         }
-        request("/state") {
+        request("/state", failed = {
+            connected = false
+            if (tab == 4) render(tab, true)
+            toast(it)
+        }) {
+            connected = true
             state = it
             member(actor)?.let { person -> Store.put(this, "member_name", person.optString("name")) }
             render(tab, true)
@@ -140,16 +200,17 @@ class MainActivity : Activity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         with(ui) {
             val root = column().apply { setBackgroundColor(CARD); safeInsets() }
-            val top = row().apply { pad(14, 6) }
+            val top = row().apply { pad(16, 6) }
+            val tint = 0xFFF2F0E6.toInt()
             top.addView(avatar("big", "奶蛙", 38))
             header = label("", 18, BRAND_DARK, true).apply { maxLines = 2 }
             top.addView(header, flex())
             val bell = FrameLayout(ctx)
-            bell.addView(pill("🔔", CARD) { loadInbox(true) }.apply { contentDescription = "留言与提醒" }, dp(52), dp(48))
+            bell.addView(pill("🔔", tint) { loadInbox(true) }.apply { pad(0); textSize = 17f; contentDescription = "留言与提醒" }, dp(38), dp(38))
             unread = badge("", DANGER, CARD).apply { visibility = View.GONE; pad(5, 1) }
             bell.addView(unread, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP))
-            top.addView(bell)
-            top.addView(pill("↻", CARD) { refresh() }.apply { textSize = 24f; contentDescription = "刷新" }, dp(48), dp(48))
+            top.addView(bell, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) })
+            top.addView(pill("↻", tint) { refresh() }.apply { pad(0); textSize = 22f; contentDescription = "刷新" }, dp(38), dp(38))
             root.addView(top, -1, -2)
             val border = FrameLayout(ctx).apply { setBackgroundColor(CARD_STROKE) }
             progress = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -184,6 +245,8 @@ class MainActivity : Activity() {
         saveConnection?.invoke()
         saveConnection = null
         live = null
+        collectionSummary = null
+        if (index != tab) expanded.clear()
         val offset = if (preserve) content.getChildAt(0)?.scrollY ?: 0 else 0
         tab = index
         header.text = state.optString("room_name").ifBlank { "我们的寝室" }
@@ -269,7 +332,7 @@ class MainActivity : Activity() {
             }
             team.add(row().apply {
                 addView(avatar(person.optString("avatar"), person.optString("name")))
-                addView(label(person.optString("name"), 15, INK), flex())
+                addView(memberLabel(person, person.optString("name")), flex())
                 addView(badge(if (manual == null) value else "自报 · $value", if (value == "未知") BG else BRAND_SOFT))
             }, 12)
         }
@@ -364,7 +427,7 @@ class MainActivity : Activity() {
                 val paid = who in settled
                 box.add(row().apply {
                     addView(avatar(member(who)?.optString("avatar").orEmpty(), name(who), 32))
-                    addView(label("${name(who)}\n${money(share.getLong("cents"))}", 14, INK), flex())
+                    addView(memberLabel(member(who), "${name(who)}\n${money(share.getLong("cents"))}"), flex())
                     addView(badge(if (paid) "已结清" else "待结清", if (paid) BRAND_SOFT else BUTTER))
                 }, 12)
             }
@@ -398,17 +461,19 @@ class MainActivity : Activity() {
                 contentDescription = title + if (done) "，已完成" else "，未完成"
                 if (mine) setOnClickListener { mutate("/tasks/$id/toggle") }
             }, dp(42), dp(48))
-            addView(column().apply {
-                add(label(title, 15, if (done) MUTED else INK, true))
-                add(label(name(owner), 13, MUTED), 1)
-            }, flex())
+            addView(label(title, 15, if (done) MUTED else INK, true), flex())
             if (manage && (mine || actor == task.optString("created_by"))) {
                 addView(pill("编辑", CARD) { editTask(task) })
                 addView(pill("删除", DANGER_SOFT) {
                     confirm("删除任务「$title」？") { mutate("/tasks/$id", JSONObject(), "DELETE") }
-                })
+                }, spaced(LinearLayout.LayoutParams(-2, -2)))
             }
         }, 12)
+        box.add(row().apply {
+            val person = member(owner)
+            addView(avatar(person?.optString("avatar").orEmpty(), name(owner), 28))
+            addView(memberLabel(person, name(owner)), flex())
+        }, 0)
     }
 
     private fun editTask(task: JSONObject?) = with(ui) {
@@ -456,7 +521,7 @@ class MainActivity : Activity() {
             segment.removeAllViews()
             fields.removeAllViews()
             listOf("按人数均分", "手动记账").forEachIndexed { i, text ->
-                segment.addView(pill(text, if (manual == (i == 1)) BRAND else BG) { selectMode(i == 1) }, flex())
+                segment.addView(pill(text, if (manual == (i == 1)) BRAND else BG) { selectMode(i == 1) }, segment.spaced())
             }
             if (manual) {
                 fields.add(label("不参与的成员请留空。"))
@@ -485,16 +550,41 @@ class MainActivity : Activity() {
     }
 
     private fun settings(page: LinearLayout) = with(ui) {
-        if (!paired) {
-            page.card(fill = BUTTER, border = BUTTER).add(row().apply {
-                addView(column().apply {
-                    add(label("欢迎来到宿伴", 22, BRAND_DARK, true))
-                    add(label("我叫奶蛙，陪你一起打理寝室。"))
-                }, flex())
-                addView(picture("pet_milk_frog.png"), dp(92), dp(94))
-            })
+        val me = member(actor)
+        val identity = state.optJSONObject("identity")
+        profileHero(page, me, identity, connected)
+        val items = achievements(identity)
+        val count = items.count { it.optBoolean("unlocked") }
+        fun panel(title: String, summary: String, initial: Boolean = false): LinearLayout {
+            val box = page.card()
+            box.pad(14, 8)
+            val headerRow = row()
+            val detail = label(summary, 12, MUTED)
+            if (title == "设备采集与权限") collectionSummary = detail
+            val arrow = label("", 17, BRAND)
+            val body = column().apply { setPadding(0, 0, 0, dp(8)) }
+            fun expand(open: Boolean) {
+                expanded[title] = open
+                arrow.text = if (open) "  ▾" else "  ▸"
+                body.visibility = if (open) View.VISIBLE else View.GONE
+            }
+            headerRow.minimumHeight = dp(44)
+            headerRow.addView(label(title, 16, INK, true), flex())
+            headerRow.addView(detail)
+            headerRow.addView(arrow)
+            box.add(headerRow)
+            box.add(body)
+            expand(expanded[title] ?: initial)
+            headerRow.setOnClickListener {
+                android.transition.TransitionManager.beginDelayedTransition(page,
+                    android.transition.AutoTransition().apply { duration = 90 })
+                expand(body.visibility != View.VISIBLE)
+            }
+            return body
         }
-        val connect = page.card("01  连接寝室")
+        profilePicker(panel("个人资料与头像", "修改资料"), me)
+        medalGrid(panel("成就与称号", "已解锁 $count / ${items.size}"), items, identity)
+        val connect = panel("连接寝室", if (paired) "已绑定" else "待配对", !paired)
         connect.add(badge(if (paired) "已绑定 · ${Store.get(ctx, "member_name")}" else "尚未配对", if (paired) BRAND_SOFT else BUTTER), full = false)
         connect.add(label("连接同一局域网，在电脑上为本人生成一次性配对码。"))
         val ascii = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
@@ -525,7 +615,7 @@ class MainActivity : Activity() {
         connect.add(pill("使用配对码绑定这台手机", BRAND) {
             pair(address.text.toString(), code.text.toString().trim().uppercase(), allow.isChecked)
         })
-        val access = page.card("02  设备采集与权限")
+        val access = panel("设备采集与权限", "")
         access.add(label("使用情况访问用于判断设备交互，不上传应用名称、屏幕或按键内容。设备活动不能证明睡眠或违规。"))
         val permissions = label("", 14, BRAND, true)
         access.add(permissions)
@@ -549,6 +639,7 @@ class MainActivity : Activity() {
         val status = label("", 13, MUTED)
         access.add(status)
         live = {
+            collectionSummary?.text = if (CollectorService.collecting) "运行中" else "未开启"
             val usage = PhoneEvidence.hasAccess(ctx)
             val notify = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
             permissions.text = getString(R.string.permission_status,
@@ -557,37 +648,29 @@ class MainActivity : Activity() {
                 if (CollectorService.collecting) "正在采集" else "未采集", Store.get(ctx, "status"))
         }
         live?.invoke()
-        if (paired) profile(page)
-        page.add(label("Soulband  ·  Milk Edition  v0.6.0", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
+        val prefs = panel("通知与感知偏好", me?.let { "设备与提醒" } ?: "待同步")
+        if (me != null) preferences(prefs, me) else prefs.add(label("连接寝室后可设置偏好。"))
+        page.add(label("Soulband  ·  Milk Edition  v0.6.1", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
     }
 
-    private fun profile(page: LinearLayout) = with(ui) {
-        val box = page.card("03  个人与通知设置")
-        val me = member(actor)
-        val nick = field("昵称", me?.optString("name") ?: Store.get(ctx, "member_name"))
-        box.add(nick)
-        box.add(pill("保存昵称", BRAND) {
-            val value = nick.text.toString().trim()
-            if (value.isEmpty()) toast("昵称不能为空")
-            else mutate("/profile", json("name" to value), "PUT")
-        })
+    private fun preferences(box: LinearLayout, me: JSONObject) = with(ui) {
         fun choices(title: String, labels: List<String>, selected: Int, action: (Int) -> Unit) {
             box.add(label(title, 15, INK, true), 18)
             labels.indices.chunked(2).forEach { pair ->
                 box.add(row().apply {
                     pair.forEach { i ->
                         addView(pill(labels[i], if (i == selected) BRAND else BRAND_SOFT) { action(i) },
-                            flex().apply { marginEnd = dp(4) })
+                            spaced())
                     }
                 })
             }
         }
         val policies = listOf("active", "all", "pc", "phone")
-        choices("通知偏好", listOf("优先活动设备", "两端", "仅电脑", "仅手机"), policies.indexOf(me?.optString("notify"))) {
+        choices("通知偏好", listOf("优先活动设备", "两端", "仅电脑", "仅手机"), policies.indexOf(me.optString("notify"))) {
             mutate("/notification-preference", json("strategy" to policies[it]), "PUT")
         }
         val sets = listOf(setOf("pc", "phone"), setOf("pc"), setOf("phone"), emptySet())
-        val current = me?.rows("devices")?.filter { it.optBoolean("participating", true) }?.map { it.optString("id") }?.toSet()
+        val current = me.rows("devices").filter { it.optBoolean("participating", true) }.map { it.optString("id") }.toSet()
         choices("参与活动判断的设备", listOf("电脑和手机", "仅电脑", "仅手机", "均不参与"), sets.indexOf(current)) {
             mutate("/participation", json("devices" to JSONArray(sets[it])), "PUT")
         }
@@ -623,6 +706,8 @@ class MainActivity : Activity() {
             hostDraft = null
             codeDraft = ""
             httpDraft = null
+            connected = false
+            expanded.clear()
             state = JSONObject()
             petRoom = PetRoomView(this)
             inbox = emptyList()
@@ -652,6 +737,7 @@ class MainActivity : Activity() {
         super.onPause()
     }
     override fun onDestroy() {
+        images.shutdownNow()
         worker.shutdown()
         super.onDestroy()
     }

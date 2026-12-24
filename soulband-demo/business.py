@@ -104,7 +104,8 @@ def complete_starter(step: Literal["agreement","affairs","settings"], request: R
 
 def editable_profile(state, request: Request):
     member_id = request.state.member_id
-    if state.get("profile_ready") and member_id == "m1" and not request.state.local_demo:
+    if (state.get("profile_ready") and member_id == "m1" and not request.state.local_demo
+            and getattr(request.state, "platform", None) != "android"):
         raise HTTPException(403, "房主的本机资料只能在本机修改")
     return require_member(state, member_id)
 
@@ -162,7 +163,7 @@ def profile(body: PersonalProfile, request: Request):
         raise HTTPException(400, "昵称不能为空")
     def save(state, conn):
         person = editable_profile(state, request)
-        if (request.state.local_demo and person["id"] == "m1"
+        if (person["id"] == "m1"
                 and body.avatar in frog_growth.PET_AVATARS and body.avatar != person.get("avatar")):
             growth = frog_growth.progress(state.get("starter_steps", []), conn, state=state)
             if body.avatar not in growth["unlocked_avatars"]:

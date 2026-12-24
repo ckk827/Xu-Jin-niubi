@@ -38,6 +38,8 @@ def session(state, token):
     value = state.get("client_sessions", {}).get(key) or state.get("mobile_sessions", {}).get(key)
     if not value or value.get("expires", float("inf")) <= time.time():
         raise HTTPException(401, "设备授权已失效，请重新使用配对码登录")
+    if value is state.get("mobile_sessions", {}).get(key):
+        return {**value, "platform": "android"}
     return value
 
 

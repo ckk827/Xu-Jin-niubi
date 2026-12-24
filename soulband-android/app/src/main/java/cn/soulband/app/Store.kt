@@ -59,16 +59,37 @@ object Api {
         }
         return uri.toString().trimEnd('/')
     }
-    fun request(base: String, path: String, token: String = "", body: JSONObject? = null, method: String = if (body == null) "GET" else "POST"): JSONObject {
+    fun request(base: String, path: String, token: String = "", body: JSONObject? = null, method: String = if (body == null) "GET" else "POST"): JSONObject =
+        exchange(base, path, token, body, method) { stream ->
+            JSONObject(stream.bufferedReader(Charsets.UTF_8).readText())
+        }
+
+    fun avatar(base: String, token: String, file: String): android.graphics.Bitmap {
+        require(file.matches(Regex("[a-zA-Z0-9_-]{8,64}[.](png|webp|jpg)")))
+        return exchange(base, "/api/avatars/$file", token, null, "GET", "image/*") { input ->
+            val bytes = java.io.ByteArrayOutputStream()
+            val chunk = ByteArray(8192)
+            while (true) {
+                val n = input.read(chunk)
+                if (n < 0) break
+                require(bytes.size() + n <= 512 * 1024)
+                bytes.write(chunk, 0, n)
+            }
+            squareAvatar(android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes.toByteArray())))
+        }
+    }
+
+    private fun <T> exchange(base: String, path: String, token: String, body: JSONObject?, method: String,
+                             accept: String = "application/json", read: (java.io.InputStream) -> T): T {
         // Pairing was just checked against the checkbox. Recheck stored consent for later requests.
         val pairing = path == "/api/mobile/pair" && token.isEmpty()
         val checkedBase = validateBase(base, pairing || Store.savedHttpConsent(base))
         val connection = URI(checkedBase + path).toURL().openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 6000
-            connection.readTimeout = 180000
+            connection.readTimeout = if (accept == "image/*") 6000 else 180000
             connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("Accept", accept)
             if (token.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer $token")
             if (body != null) {
                 connection.requestMethod = method
@@ -77,13 +98,10 @@ object Api {
                 connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             }
             val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-            if (code !in 200..299) {
-                val detail = runCatching { JSONObject(text).optString("detail", "HTTP $code") }.getOrDefault("HTTP $code")
-                throw IllegalStateException(detail.take(200))
-            }
-            return JSONObject(text)
+            if (code in 200..299) return connection.inputStream.use(read)
+            val text = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            val detail = runCatching { JSONObject(text).optString("detail", "HTTP $code") }.getOrDefault("HTTP $code")
+            throw IllegalStateException(detail.take(200))
         } finally { connection.disconnect() }
     }
 }

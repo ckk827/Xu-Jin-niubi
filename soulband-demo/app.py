@@ -480,9 +480,11 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
         password_set = local_login.credential(conn) is not None
         growth = None
         local_owner = request.state.local_demo and x_member_id == "m1"
-        account = local_login.account_name(conn) if local_owner else None
+        owner_mobile = (not request.state.local_demo and x_member_id == "m1"
+                        and getattr(request.state, "platform", None) == "android")
+        account = local_login.account_name(conn) if (local_owner or owner_mobile) else None
         key = frog_growth.equipped_key(conn)
-        if (local_owner or key) and ("starter_steps" in raw or os.getenv("SOULBAND_EDITION") == "developer"):
+        if (local_owner or owner_mobile or key) and ("starter_steps" in raw or os.getenv("SOULBAND_EDITION") == "developer"):
             growth = frog_growth.progress(raw.get("starter_steps", []), conn=conn, state=raw)
         titles = frog_growth.achievement_view(raw, growth, key)
     identity = {"member_id": x_member_id, "local_demo": request.state.local_demo,
@@ -490,14 +492,18 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
                 "platform": getattr(request.state, "platform", None)}
     identity["edition"] = os.getenv("SOULBAND_EDITION","legacy")
     identity["companion"] = companion_status(raw, x_member_id)
-    if request.state.local_demo:
-        identity["companion"]["setup_pending"] = bool(raw.get("room_setup_pending") or raw["mode"]=="unconfigured")
-        identity["guided"] = bool(raw.get("guided_start"))
-        identity["profile_ready"] = bool(raw.get("profile_ready"))
-        if local_owner:
-            identity["starter"] = raw.get("starter_steps")
+    is_owner_mobile = (not request.state.local_demo and x_member_id == "m1"
+                       and getattr(request.state, "platform", None) == "android")
+    if request.state.local_demo or is_owner_mobile:
+        if request.state.local_demo:
+            identity["companion"]["setup_pending"] = bool(raw.get("room_setup_pending") or raw["mode"]=="unconfigured")
+            identity["guided"] = bool(raw.get("guided_start"))
+            identity["profile_ready"] = bool(raw.get("profile_ready"))
+        if local_owner or is_owner_mobile:
+            if local_owner:
+                identity["starter"] = raw.get("starter_steps")
+                identity["password_set"] = password_set
             identity["account"] = account
-            identity["password_set"] = password_set
             identity.update(titles)
             identity["achievements"] = [item["key"] for item in titles["achievement_items"]
                                         if item["unlocked"]]

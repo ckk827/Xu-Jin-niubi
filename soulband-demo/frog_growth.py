@@ -222,7 +222,10 @@ def complete_boss(request: Request):
 
 
 def change_character(request, action, key):
-    if not request.state.local_demo or request.state.member_id != "m1":
+    owner_mobile = (request.state.member_id == "m1"
+                    and getattr(request.state, "platform", None) == "android"
+                    and action == "select")
+    if (not request.state.local_demo and not owner_mobile) or request.state.member_id != "m1":
         raise HTTPException(403, "仅限本机账户")
 
     def save(state, conn):
@@ -275,7 +278,9 @@ class TitleChoice(BaseModel):
 
 @router.post("/title")
 def change_title(body: TitleChoice, request: Request):
-    if not request.state.local_demo or request.state.member_id != "m1":
+    owner_mobile = (request.state.member_id == "m1"
+                    and getattr(request.state, "platform", None) == "android")
+    if (not request.state.local_demo and not owner_mobile) or request.state.member_id != "m1":
         raise HTTPException(403, "仅限本机账户")
 
     def save(state, conn):

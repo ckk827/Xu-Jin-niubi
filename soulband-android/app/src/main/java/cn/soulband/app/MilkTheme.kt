@@ -65,8 +65,23 @@ internal fun View.safeInsets() {
 }
 
 private val bitmaps = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
-    override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    override fun sizeOf(key: String, value: Bitmap) = value.byteCount + key.length * 2
 }
+
+internal fun squareAvatar(source: ImageDecoder.Source): Bitmap =
+    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+        val w = info.size.width
+        val h = info.size.height
+        val side = minOf(w, h)
+        require(maxOf(w, h) <= side * 20L) { "请使用比例更接近正方形的照片" }
+        val width = (192L * w / side).toInt()
+        val height = (192L * h / side).toInt()
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        decoder.setTargetSize(width, height)
+        val x = (width - 192) / 2
+        val y = (height - 192) / 2
+        decoder.crop = Rect(x, y, x + 192, y + 192)
+    }
 
 internal class MilkTheme(val ctx: Context) {
     fun dp(n: Int) = (n * ctx.resources.displayMetrics.density + .5f).toInt()
@@ -77,6 +92,9 @@ internal class MilkTheme(val ctx: Context) {
     }
     fun View.pad(x: Int, y: Int = x) = setPadding(dp(x), dp(y), dp(x), dp(y))
     fun flex() = LinearLayout.LayoutParams(0, -2, 1f)
+    fun LinearLayout.spaced(params: LinearLayout.LayoutParams = flex()) = params.apply {
+        if (childCount > 0) marginStart = dp(8)
+    }
     fun row() = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
     fun column() = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     fun LinearLayout.add(child: View, gap: Int = 8, full: Boolean = true) {
@@ -107,8 +125,11 @@ internal class MilkTheme(val ctx: Context) {
         textSize = 14f
         minWidth = 0
         minimumWidth = 0
-        minHeight = dp(44)
-        minimumHeight = dp(44)
+        minHeight = 0
+        minimumHeight = 0
+        stateListAnimator = null
+        elevation = 0f
+        letterSpacing = 0f
         pad(10, 8)
         setTextColor(when (fill) { BRAND -> CARD; DANGER_SOFT -> DANGER; else -> BRAND_DARK })
         background = RippleDrawable(ColorStateList.valueOf(0x24000000),
@@ -132,12 +153,36 @@ internal class MilkTheme(val ctx: Context) {
     }.getOrNull()?.also { bitmaps.put(file, it) }
 
     fun picture(file: String) = ImageView(ctx).apply { setImageBitmap(bitmap(file)) }
+    private val loading = mutableMapOf<String, MutableList<ImageView>>()
+
     fun avatar(key: String, name: String, size: Int = 36): View {
         val allowed = key == "big" || key == "little" || pets.any { it.key == key }
-        val image = if (allowed) bitmap("avatar_$key.jpg") else null
-        val view = if (image != null) ImageView(ctx).apply {
+        val legacy = key.startsWith("custom:") && ctx is MainActivity
+        val cacheKey = if (legacy) Store.get(ctx, "base") + "/" + key else key
+        val image = when {
+            legacy -> bitmaps.get(cacheKey)
+            allowed -> bitmap("avatar_$key.jpg")
+            key.startsWith("data:image/") && key.length <= 1_000_000 && key.contains(";base64,") ->
+                bitmaps.get(key) ?: runCatching {
+                    val bytes = android.util.Base64.decode(key.substringAfter(','), android.util.Base64.DEFAULT)
+                    squareAvatar(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)))
+                }.getOrNull()?.also { bitmaps.put(key, it) }
+            else -> null
+        }
+        val view = if (image != null || legacy) ImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             setImageBitmap(image)
+            if (image == null && ctx is MainActivity) {
+                val pending = loading.getOrPut(cacheKey) { mutableListOf() }
+                pending.add(this)
+                if (pending.size == 1) ctx.fetchAvatar(key.removePrefix("custom:")) { result ->
+                    val targets = loading.remove(cacheKey)
+                    if (result != null) {
+                        bitmaps.put(cacheKey, result)
+                        targets?.forEach { it.setImageBitmap(result) }
+                    }
+                }
+            }
         } else label(name.take(1), 16, BRAND_DARK, true).apply { gravity = Gravity.CENTER }
         return view.apply {
             layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply { marginEnd = dp(10) }

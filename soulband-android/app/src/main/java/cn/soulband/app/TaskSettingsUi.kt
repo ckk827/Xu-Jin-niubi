@@ -115,6 +115,10 @@ class TaskSettingsUi(
                 row.addView(check, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 listOf(-1 to "↑", 1 to "↓").forEach { (direction, label) ->
                     row.addView(Button(activity).apply {
+                        stateListAnimator = null
+                        elevation = 0f
+                        minHeight = 0
+                        minWidth = 0
                         text = label; contentDescription = (if (direction < 0) "上移" else "下移") + name(id)
                         isEnabled = index >= 0 && index + direction in active.indices
                         setOnClickListener {
@@ -122,7 +126,7 @@ class TaskSettingsUi(
                             val a = order.indexOf(id); val b = order.indexOf(other)
                             order[a] = other; order[b] = id; renderMembers()
                         }
-                    }, LinearLayout.LayoutParams(dp(48), LinearLayout.LayoutParams.WRAP_CONTENT))
+                    }, LinearLayout.LayoutParams(dp(48), LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
                 }
                 people.addView(row)
             }
