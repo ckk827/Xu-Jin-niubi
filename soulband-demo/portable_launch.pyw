@@ -77,34 +77,43 @@ def main() -> int:
     env["PYTHONNOUSERSITE"] = "1"
 
     log_path = data_root / f"launch-{edition}.log"
-    creation = subprocess.CREATE_NO_WINDOW if (sys.platform == "win32" and not smoke) else 0
-    with log_path.open("ab") as log_file:
-        r1 = subprocess.run(
-            [str(python_exe), str(demo_root / "configure_test.py")],
-            cwd=demo_root,
-            env=env,
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            creationflags=creation,
-        )
-        if r1.returncode != 0:
-            if not smoke:
-                ctypes.windll.user32.MessageBoxW(None, f"初始化失败，请查看日志：\n{log_path}", "宿伴启动失败", 0x10)
-            return r1.returncode
-        cmd = [str(python_exe), str(demo_root / "desktop.py"), "--port", str(port)]
+    if str(demo_root) not in sys.path:
+        sys.path.insert(0, str(demo_root))
+    os.chdir(demo_root)
+    os.environ.update(env)
+
+    log_file = None
+    orig_stdout, orig_stderr = sys.stdout, sys.stderr
+    try:
+        if not smoke or sys.stdout is None or sys.stderr is None:
+            log_file = log_path.open("a", encoding="utf-8", buffering=1)
+            sys.stdout = log_file
+            sys.stderr = log_file
+        import configure_test
+        configure_test.main()
+        import desktop
+        argv = [str(demo_root / "desktop.py"), "--qt-worker", "--in-process", "--port", str(port)]
         if smoke:
-            cmd.append("--smoke-test")
-        r2 = subprocess.run(
-            cmd,
-            cwd=demo_root,
-            env=env,
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            creationflags=creation,
-        )
-        if r2.returncode != 0 and not smoke:
+            argv.append("--smoke-test")
+        sys.argv = argv
+        rc = desktop.main() or 0
+        if rc != 0 and not smoke:
             ctypes.windll.user32.MessageBoxW(None, f"宿伴未能正常启动，请查看日志：\n{log_path}", "宿伴启动失败", 0x10)
-        return r2.returncode
+        return int(rc)
+    except Exception as exc:
+        import traceback
+        traceback.print_exc()
+        if not smoke:
+            ctypes.windll.user32.MessageBoxW(None, f"宿伴启动失败：{exc}\n请查看日志：\n{log_path}", "宿伴启动失败", 0x10)
+        return 1
+    finally:
+        if log_file is not None:
+            sys.stdout, sys.stderr = orig_stdout, orig_stderr
+            try:
+                log_file.flush()
+                log_file.close()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":

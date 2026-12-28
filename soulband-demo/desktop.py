@@ -2,15 +2,80 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from sensing import VERSION
 from qt_runtime import prepare_qt_runtime
+
+
+def trim_working_set():
+    """Ask Windows to trim unused physical pages back to the OS without hurting responsiveness."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        k32.SetProcessWorkingSetSize.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t]
+        k32.SetProcessWorkingSetSize.restype = ctypes.c_int
+        handle = k32.GetCurrentProcess()
+        max_size = ctypes.c_size_t(-1).value
+        k32.SetProcessWorkingSetSize(handle, max_size, max_size)
+    except Exception:
+        pass
+
+
+class _EmbeddedServer:
+    """Run FastAPI/uvicorn inside a daemon thread to avoid spawning an extra Python interpreter."""
+
+    def __init__(self, port: int):
+        self.port = port
+        self._server = None
+        self._error = None
+        self._thread = threading.Thread(target=self._run, name="soulband-uvicorn", daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        try:
+            import asyncio
+            import uvicorn
+            if str(ROOT) not in sys.path:
+                sys.path.insert(0, str(ROOT))
+            import app as soulband_app
+            config = uvicorn.Config(
+                soulband_app.app,
+                host="127.0.0.1",
+                port=self.port,
+                proxy_headers=False,
+                log_level="warning",
+                access_log=False,
+            )
+            server = uvicorn.Server(config)
+            server.install_signal_handlers = lambda: None
+            self._server = server
+            asyncio.run(server.serve())
+        except Exception as exc:
+            self._error = exc
+
+    def poll(self):
+        if self._thread.is_alive():
+            return None
+        return 1 if self._error else 0
+
+    def terminate(self):
+        if self._server is not None:
+            self._server.should_exit = True
+
+    def wait(self, timeout=5):
+        self._thread.join(timeout=timeout)
+        return self.poll()
 
 ROOT = Path(__file__).resolve().parent
 URL = "http://127.0.0.1:8765"
@@ -32,14 +97,26 @@ def healthy():
         return False
 
 
-def ensure_server():
+def ensure_server(embedded: bool = False):
     if healthy():
         return None
     folder = Path(os.environ.get("SOULBAND_DB", ROOT / "data/soulband.sqlite3")).parent
     folder.mkdir(parents=True,exist_ok=True)
-    output = open(folder / "server.log", "a", encoding="utf-8")
     from urllib.parse import urlsplit
     port = urlsplit(URL).port
+    if embedded:
+        process = _EmbeddedServer(port)
+        for _ in range(120):
+            if healthy():
+                return process
+            if process.poll() is not None:
+                break
+            time.sleep(.1)
+        process.terminate()
+        process.wait(timeout=3)
+        err = f"（{process._error}）" if getattr(process, "_error", None) else ""
+        raise RuntimeError(f"宿主服务未能启动，请检查端口 {port}{err}。")
+    output = open(folder / "server.log", "a", encoding="utf-8")
     process = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app", "--no-proxy-headers", "--host", "127.0.0.1", "--port", str(port)],
                                cwd=ROOT, stdout=output, stderr=output,
                                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
@@ -61,15 +138,22 @@ def main():
     parser.add_argument("--browser", action="store_true", help="Open in the default browser instead of Qt")
     parser.add_argument("--smoke-test", action="store_true", help="Load the desktop UI offscreen, save a screenshot and exit")
     parser.add_argument("--qt-worker", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--in-process", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--ready-file", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
     URL = f"http://127.0.0.1:{args.port}"
-    if not args.qt_worker:
+    if not args.qt_worker and not args.in_process:
         from desktop_launcher import launch
         return launch(ROOT, URL, args.port, ensure_server, smoke_test=args.smoke_test, browser=args.browser)
+    if args.in_process:
+        folder = Path(os.environ.get("SOULBAND_DB", ROOT / "data/soulband.sqlite3")).resolve().parent
+        qt_temp = folder / "qt-temp"
+        qt_temp.mkdir(parents=True, exist_ok=True)
+        os.environ["TEMP"] = str(qt_temp)
+        os.environ["TMP"] = str(qt_temp)
     if args.smoke_test:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
@@ -100,12 +184,18 @@ def main():
     app.setWindowIcon(QIcon(str(ROOT / "static/milk/brand.ico")))
     app.setApplicationName("宿伴 Soulband")
     try:
-        process = ensure_server()
+        process = ensure_server(embedded=args.in_process)
     except RuntimeError as exc:
         QMessageBox.critical(None, "宿伴启动失败", str(exc))
         return 1
     if process:
-        app.aboutToQuit.connect(process.terminate)
+        def _stop_server():
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except Exception:
+                pass
+        app.aboutToQuit.connect(_stop_server)
     def _release_local_model():
         try:
             import engine
@@ -183,39 +273,150 @@ def main():
         tray.activated.connect(lambda _: window.showNormal())
     seen = set()
     last_owner = None
+    web_state = {"suspended": False, "polling": False}
+
+    def _apply_snapshot(snapshot):
+        nonlocal last_owner
+        if member_mode.member is not None or not isinstance(snapshot, dict):
+            return
+        owner = snapshot.get("owner")
+        if companion and owner != last_owner:
+            companion.bubble.hide()
+        last_owner = owner
+        if companion:
+            companion.sync(owner, snapshot.get("pet"))
+        for reminder in snapshot.get("items", []):
+            if reminder.get("id") in seen or reminder.get("read") or "pc" not in reminder.get("devices", []):
+                continue
+            seen.add(reminder["id"])
+            if companion:
+                companion.notify(reminder)
+            else:
+                tray.showMessage("宿伴 · 舍友留言" if reminder.get("kind") == "peer_message" else "宿伴 · 公约提醒", reminder["message"], QSystemTrayIcon.Information, 10000)
+            path = "/reminders/" + reminder["id"] + "/delivered"
+            if web_state["suspended"]:
+                cookies = dict(getattr(member_mode, "local_cookies", {}) or {})
+                def _deliver(p=path, c=cookies):
+                    try:
+                        import httpx
+                        with httpx.Client(timeout=2.5, trust_env=False, cookies=c) as cli:
+                            cli.post(URL + "/api" + p, json={"device": "pc"})
+                    except Exception:
+                        pass
+                threading.Thread(target=_deliver, daemon=True).start()
+            else:
+                view.page().runJavaScript("if(ui.member===" + json.dumps(reminder["target"]) + ") api(" + json.dumps(path) + ",'POST',{device:'pc'}).catch(()=>{});")
+
+    def _poll_http_snapshot():
+        if web_state["polling"]:
+            return
+        web_state["polling"] = True
+        cookies = dict(getattr(member_mode, "local_cookies", {}) or {})
+        def _fetch():
+            snap = {}
+            try:
+                import httpx
+                with httpx.Client(timeout=2.5, trust_env=False, cookies=cookies) as cli:
+                    r = cli.get(URL + "/api/state")
+                    if r.status_code == 200:
+                        st = r.json()
+                        ident = st.get("identity") or {}
+                        mid = ident.get("member_id")
+                        if mid:
+                            pet = dict(ident.get("companion") or {})
+                            pet["growth"] = ident.get("growth")
+                            pet["offline"] = False
+                            pet["setup_pending"] = bool(pet.get("setup_pending"))
+                            items = [
+                                {
+                                    "id": rem.get("id"),
+                                    "kind": rem.get("kind"),
+                                    "target": rem.get("target"),
+                                    "devices": rem.get("devices") or [],
+                                    "message": rem.get("message", "") if rem.get("kind") == "covenant_alarm" else "",
+                                }
+                                for rem in (st.get("reminders") or [])
+                                if rem.get("target") == mid and not rem.get("read") and "pc" in (rem.get("devices") or [])
+                            ]
+                            snap = {"owner": mid, "pet": pet, "items": items}
+                    elif r.status_code == 401:
+                        snap = {"owner": "locked", "pet": {"setup_pending": True}}
+            except Exception:
+                pass
+            finally:
+                web_state["polling"] = False
+            if snap:
+                QTimer.singleShot(0, window, lambda s=snap: _apply_snapshot(s))
+        threading.Thread(target=_fetch, daemon=True).start()
+
     def notifications():
         import json
+        if web_state["suspended"]:
+            _poll_http_snapshot()
+            return
         def received(value):
-            nonlocal last_owner
             if not isinstance(value, str) or not value:
                 return
-            snapshot = json.loads(value)
-            if member_mode.member is not None or not isinstance(snapshot, dict):
-                return
-            owner = snapshot.get("owner")
-            if companion and owner != last_owner:
-                companion.bubble.hide()
-            last_owner = owner
-            if companion:
-                companion.sync(owner, snapshot.get("pet"))
-            for reminder in snapshot.get("items", []):
-                if reminder.get("id") in seen or reminder.get("read") or "pc" not in reminder.get("devices", []):
-                    continue
-                seen.add(reminder["id"])
-                if companion:
-                    companion.notify(reminder)
-                else:
-                    tray.showMessage("宿伴 · 舍友留言" if reminder.get("kind") == "peer_message" else "宿伴 · 公约提醒", reminder["message"], QSystemTrayIcon.Information, 10000)
-                path = "/reminders/" + reminder["id"] + "/delivered"
-                view.page().runJavaScript("if(ui.member===" + json.dumps(reminder["target"]) + ") api(" + json.dumps(path) + ",'POST',{device:'pc'}).catch(()=>{});")
+            _apply_snapshot(json.loads(value))
         view.page().runJavaScript("""JSON.stringify(typeof ui !== 'undefined' && ui.state && ui.state.identity?.member_id===ui.member
             ? {owner:ui.member, pet:{...ui.state.identity.companion, growth:ui.state.identity.growth, offline:!!ui.error,
                 setup_pending:!!ui.state.identity.companion?.setup_pending || !!document.querySelector(".gift-scene")}, items:ui.state.reminders.filter(r=>r.target===ui.member && !r.read && r.devices.includes('pc'))
               .map(({id,kind,target,devices,message})=>({id,kind,target,devices,message:window.soulbandCompanion&&kind!=='covenant_alarm'?'':message}))}
             : (typeof ui!=='undefined' && ui.localLocked ? {owner:'locked',pet:{setup_pending:true}} : {}))""", received)
     notifier = QTimer(window)
+    notifier.setTimerType(Qt.CoarseTimer)
     notifier.timeout.connect(notifications)
-    notifier.setInterval(3000)
+    notifier.setInterval(4000)
+
+    # When the main window is hidden in the system tray, unload the Chromium DOM after 15s
+    # to reclaim ~100 MB of WebEngine RAM while keeping the desktop pet and reminders alive.
+    suspend_timer = QTimer(window)
+    suspend_timer.setSingleShot(True)
+    suspend_timer.setInterval(15000)
+
+    def _suspend_web():
+        if args.smoke_test or not loaded["ready"] or web_state["suspended"]:
+            return
+        if window.isVisible() and not window.isMinimized():
+            return
+        if member_mode.member is not None:
+            return
+        if companion and (companion.stopping or companion.room_timer.isActive()):
+            return
+        web_state["suspended"] = True
+        view.setUrl(QUrl("about:blank"))
+        profile.clearHttpCache()
+        def _after_blank():
+            gc.collect()
+            trim_working_set()
+        QTimer.singleShot(900, window, _after_blank)
+
+    def _resume_web():
+        suspend_timer.stop()
+        if web_state["suspended"]:
+            web_state["suspended"] = False
+            view.setUrl(QUrl(URL))
+
+    suspend_timer.timeout.connect(_suspend_web)
+
+    from PySide6.QtCore import QEvent, QObject
+    class _TraySuspendFilter(QObject):
+        def eventFilter(self, obj, event):
+            t = event.type()
+            if t == QEvent.Hide:
+                if not args.smoke_test and loaded["ready"]:
+                    suspend_timer.start()
+            elif t == QEvent.WindowStateChange:
+                if window.isMinimized() and not args.smoke_test and loaded["ready"]:
+                    suspend_timer.start()
+                elif not window.isMinimized():
+                    _resume_web()
+            elif t in (QEvent.Show, QEvent.WindowActivate):
+                _resume_web()
+            return False
+
+    _tray_suspend_filter = _TraySuspendFilter(window)
+    window.installEventFilter(_tray_suspend_filter)
     from member_mode import MemberMode
     member_mode = MemberMode(window, stack, view, URL, notifier)
     if companion:
@@ -237,6 +438,7 @@ def main():
                 view.page().runJavaScript("document.documentElement.classList.add('intro-complete')")
                 notifier.start()
                 notifications()
+                QTimer.singleShot(2500, window, lambda: (gc.collect(), trim_working_set()))
             loading.fade.finished.connect(entered)
             print("Qt application UI rendered successfully.", flush=True)
     def intro_finished():
@@ -282,6 +484,8 @@ def main():
     view.page().renderProcessTerminated.connect(renderer_failed)
     def load_finished(ok):
         if not ok:
+            if web_state["suspended"]:
+                return
             print("Qt failed to load the application page", flush=True)
             app.exit(18)
     view.loadFinished.connect(load_finished)

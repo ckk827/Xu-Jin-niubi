@@ -110,10 +110,9 @@ class Companion(QObject):
         self._encounter_pet_cd: dict[str, float] = {}
         self._encounter_turn = 0
         self.encounter_timer = QTimer(self)
-        self.encounter_timer.setInterval(650)
+        self.encounter_timer.setTimerType(Qt.CoarseTimer)
+        self.encounter_timer.setInterval(850)
         self.encounter_timer.timeout.connect(self.check_encounters)
-        if not trial:
-            self.encounter_timer.start()
         self.pet.installEventFilter(self)
         window.installEventFilter(self)
         QApplication.instance().aboutToQuit.connect(self.shutdown)
@@ -360,6 +359,8 @@ class Companion(QObject):
         pet.companion = None
         pet.close()
         pet.deleteLater()
+        if not self.extra_pets and self.encounter_timer.isActive():
+            self.encounter_timer.stop()
 
     def _hide_encounter_bubble(self, key: str):
         timer = self._encounter_timers.pop(key, None)
@@ -506,6 +507,11 @@ class Companion(QObject):
                     pet.show()
                 else:
                     pet.timer.stop()
+        if not self.trial:
+            if self.extra_pets and not self.encounter_timer.isActive():
+                self.encounter_timer.start()
+            elif not self.extra_pets and self.encounter_timer.isActive():
+                self.encounter_timer.stop()
 
     def sync(self, owner, state):
         if self.stopping:

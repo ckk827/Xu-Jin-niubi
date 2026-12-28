@@ -36,6 +36,8 @@ def path(code):
 
 class Artwork:
     character = 'milk_frog'
+    _shared_base = None
+    _shared_chars = {}
 
     def set_character(self, key):
         if __package__:
@@ -44,94 +46,107 @@ class Artwork:
             from family_art import FAMILY, render_family
         self.character = key if key in FAMILY else 'milk_frog'
         if self.character == 'milk_dog' and not hasattr(self, '_dog'):
-            if __package__:
-                from .dog_art import MilkDogArtwork
-            else:
-                from dog_art import MilkDogArtwork
-            self._dog = MilkDogArtwork()
+            if 'milk_dog' not in Artwork._shared_chars:
+                if __package__:
+                    from .dog_art import MilkDogArtwork
+                else:
+                    from dog_art import MilkDogArtwork
+                Artwork._shared_chars['milk_dog'] = MilkDogArtwork()
+            self._dog = Artwork._shared_chars['milk_dog']
         if self.character == 'milk_egg' and not hasattr(self, '_egg'):
-            if __package__:
-                from .egg_art import MilkEggArtwork
-            else:
-                from egg_art import MilkEggArtwork
-            self._egg = MilkEggArtwork()
+            if 'milk_egg' not in Artwork._shared_chars:
+                if __package__:
+                    from .egg_art import MilkEggArtwork
+                else:
+                    from egg_art import MilkEggArtwork
+                Artwork._shared_chars['milk_egg'] = MilkEggArtwork()
+            self._egg = Artwork._shared_chars['milk_egg']
         if self.character == 'milk_mouse' and not hasattr(self, '_mouse'):
-            if __package__:
-                from .mouse_art import MilkMouseArtwork
-            else:
-                from mouse_art import MilkMouseArtwork
-            self._mouse = MilkMouseArtwork()
+            if 'milk_mouse' not in Artwork._shared_chars:
+                if __package__:
+                    from .mouse_art import MilkMouseArtwork
+                else:
+                    from mouse_art import MilkMouseArtwork
+                Artwork._shared_chars['milk_mouse'] = MilkMouseArtwork()
+            self._mouse = Artwork._shared_chars['milk_mouse']
         if self.character == 'milk_capy' and not hasattr(self, '_capy'):
-            if __package__:
-                from .capy_art import MilkCapyArtwork
-            else:
-                from capy_art import MilkCapyArtwork
-            self._capy = MilkCapyArtwork()
+            if 'milk_capy' not in Artwork._shared_chars:
+                if __package__:
+                    from .capy_art import MilkCapyArtwork
+                else:
+                    from capy_art import MilkCapyArtwork
+                Artwork._shared_chars['milk_capy'] = MilkCapyArtwork()
+            self._capy = Artwork._shared_chars['milk_capy']
         if self.character == 'soy_milk' and not hasattr(self, '_soy'):
-            if __package__:
-                from .soy_art import SoyMilkArtwork
-            else:
-                from soy_art import SoyMilkArtwork
-            self._soy = SoyMilkArtwork()
+            if 'soy_milk' not in Artwork._shared_chars:
+                if __package__:
+                    from .soy_art import SoyMilkArtwork
+                else:
+                    from soy_art import SoyMilkArtwork
+                Artwork._shared_chars['soy_milk'] = SoyMilkArtwork()
+            self._soy = Artwork._shared_chars['soy_milk']
         self._family = render_family
 
-    def __init__(self):
-        self.front, self.seat, self.foot, self.side = map(path, DATA['paths'])
-        self.sheet = QImage(str(ASSETS/'milk-frog-turnaround-v2.png'))
-        self.sitting = QImage(str(ASSETS/'milk-frog-sitting-v1.2.png'))
-        if self.sheet.isNull() or self.sitting.isNull():
+    @classmethod
+    def _build_shared_base(cls):
+        front, seat, foot, side = map(path, DATA['paths'])
+        sheet = QImage(str(ASSETS/'milk-frog-turnaround-v2.png'))
+        sitting = QImage(str(ASSETS/'milk-frog-sitting-v1.2.png'))
+        if sheet.isNull() or sitting.isNull():
             raise FileNotFoundError('请保留相邻 Milk_Frog_Family 目录中的两张角色原图')
-        self.heart = path('M27 49 C-33 9 13 -12 27 9 C41 -12 87 9 27 49 Z')
+        heart = path('M27 49 C-33 9 13 -12 27 9 C41 -12 87 9 27 49 Z')
 
-        self.back = self.canvas()
-        with QPainter(self.back) as p:
+        back = cls.canvas()
+        with QPainter(back) as p:
             p.setRenderHint(QPainter.Antialiasing)
-            p.setClipPath(self.front)
-            p.drawImage(-1263,0,self.sheet)
-        self.bodies = []
-        for i, outline in enumerate((self.front,self.seat)):
-            body = self.canvas()
+            p.setClipPath(front)
+            p.drawImage(-1263,0,sheet)
+        bodies = []
+        for i, outline in enumerate((front,seat)):
+            body = cls.canvas()
             with QPainter(body) as p:
                 p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
                 p.setClipPath(outline)
                 if i:
-                    p.drawImage(QRectF(42,107,677,621),self.sitting)
+                    p.drawImage(QRectF(42,107,677,621),sitting)
                 else:
-                    p.drawImage(0,0,self.sheet)
-            self.bodies.append(body)
+                    p.drawImage(0,0,sheet)
+            bodies.append(body)
+        # Release full-size sitting source once cropped into bodies[1].
+        del sitting
         # Blend the back into the shared lower body once, outside the animation loop.
-        with QPainter(self.back) as p:
+        with QPainter(back) as p:
             for y in range(320,391):
                 p.setOpacity((y-320)/70)
                 row=QRectF(0,y,758,1)
-                p.drawImage(row,self.bodies[0],row)
+                p.drawImage(row,bodies[0],row)
         # Isolate the original forelimb and foot behind a continuous belly.
-        self.torso=path('M379 74 C300 74 233 128 221 211 C210 285 218 308 184 363 '
-                        'C192 415 186 452 175 500 Q176 557 202 595 '
-                        'C258 678 500 678 556 595 Q582 557 583 500 '
-                        'C572 452 566 415 574 363 C540 308 548 285 537 211 C525 128 458 74 379 74 Z')
-        self.arm=path('M184 363 Q229 383 185 444 Q177 474 174 506 L170 542 L121 542 L121 365 Z')
-        self.leg=path('M210 564 L338 564 L338 720 L205 720 Z')
+        torso=path('M379 74 C300 74 233 128 221 211 C210 285 218 308 184 363 '
+                   'C192 415 186 452 175 500 Q176 557 202 595 '
+                   'C258 678 500 678 556 595 Q582 557 583 500 '
+                   'C572 452 566 415 574 363 C540 308 548 285 537 211 C525 128 458 74 379 74 Z')
+        arm=path('M184 363 Q229 383 185 444 Q177 474 174 506 L170 542 L121 542 L121 365 Z')
+        leg=path('M210 564 L338 564 L338 720 L205 720 Z')
         # Remove the original fixed belly shadow from the rotating thigh.
-        self.thigh=self.bodies[0].copy()
-        with QPainter(self.thigh) as p:
+        thigh=bodies[0].copy()
+        with QPainter(thigh) as p:
             p.setCompositionMode(QPainter.CompositionMode_SourceAtop)
             for x in range(205,339):
                 g=QLinearGradient(0,605,0,694)
-                top=self.bodies[0].pixelColor(max(x,212),606)
-                base=self.bodies[0].pixelColor(max(x,213),674)
+                top=bodies[0].pixelColor(max(x,212),606)
+                base=bodies[0].pixelColor(max(x,213),674)
                 g.setColorAt(0,top)
                 g.setColorAt(.6,base)
                 base.setAlpha(0)
                 g.setColorAt(1,base)
                 p.fillRect(x,605,1,89,g)
         # Feather only the overlap with the thighs. Keep the free belly edge opaque.
-        self.belly=self.canvas()
-        with QPainter(self.belly) as p:
+        belly=cls.canvas()
+        with QPainter(belly) as p:
             p.setRenderHint(QPainter.Antialiasing)
-            p.setClipPath(self.torso)
-            p.drawImage(0,0,self.bodies[0])
-            self.solid_belly=self.belly.copy()
+            p.setClipPath(torso)
+            p.drawImage(0,0,bodies[0])
+            solid_belly=belly.copy()
             p.setCompositionMode(QPainter.CompositionMode_DestinationOut)
             for x in (246,512):
                 fade=QRadialGradient(x,662,75)
@@ -139,13 +154,25 @@ class Artwork:
                 fade.setColorAt(.52,QColor(0,0,0,174))
                 fade.setColorAt(1,Qt.transparent)
                 p.fillRect(x-75,587,150,80,fade)
-        self.half_widths=[]
-        self.postures={0:self.bodies[0],32:self.bodies[1]}
-        self.gaps=[]
-        for body in self.bodies:
+        half_widths=[]
+        postures={0:bodies[0],32:bodies[1]}
+        gaps=[]
+        for body in bodies:
             alpha=bytes(body.constBits())[3::4]
-            self.gaps.append([379-len(alpha[y*758:y*758+379].rstrip(b"\0")) for y in range(760)])
-            self.half_widths.append([len(alpha[y*758:y*758+379].lstrip(b'\0')) for y in range(760)])
+            gaps.append([379-len(alpha[y*758:y*758+379].rstrip(b"\0")) for y in range(760)])
+            half_widths.append([len(alpha[y*758:y*758+379].lstrip(b'\0')) for y in range(760)])
+        return dict(
+            front=front, seat=seat, foot=foot, side=side, sheet=sheet, heart=heart,
+            back=back, bodies=bodies, torso=torso, arm=arm, leg=leg, thigh=thigh,
+            belly=belly, solid_belly=solid_belly, half_widths=half_widths,
+            postures=postures, gaps=gaps,
+        )
+
+    def __init__(self):
+        if Artwork._shared_base is None:
+            Artwork._shared_base = Artwork._build_shared_base()
+        for k, v in Artwork._shared_base.items():
+            setattr(self, k, v)
 
     @staticmethod
     def canvas():
@@ -204,6 +231,10 @@ class Artwork:
         else:
             key=round(seat*32)
             if key not in self.postures:
+                if len(self.postures) >= 8:
+                    evict = next((k for k in self.postures if k not in (0, 32)), None)
+                    if evict is not None:
+                        self.postures.pop(evict, None)
                 self.postures[key]=self.posture(key/32)
             frame=self.postures[key].copy()
         with QPainter(frame) as p:
