@@ -20,15 +20,16 @@ if (-not (Test-Path -LiteralPath (Join-Path $runtimeBackup "python.exe"))) {
     $zip = [IO.Compression.ZipFile]::OpenRead($baseZip)
     try {
         foreach ($entry in $zip.Entries) {
+            $norm = $entry.FullName.Replace("\", "/")
             $rel = $null
-            if ($entry.FullName.StartsWith("Soulband/runtime/")) {
-                $rel = $entry.FullName.Substring("Soulband/runtime/".Length)
-            } elseif ($entry.FullName.StartsWith("Soulband-Portable/runtime/")) {
-                $rel = $entry.FullName.Substring("Soulband-Portable/runtime/".Length)
-            } elseif ($entry.FullName.StartsWith("runtime/")) {
-                $rel = $entry.FullName.Substring("runtime/".Length)
+            if ($norm.StartsWith("Soulband/runtime/")) {
+                $rel = $norm.Substring("Soulband/runtime/".Length)
+            } elseif ($norm.StartsWith("Soulband-Portable/runtime/")) {
+                $rel = $norm.Substring("Soulband-Portable/runtime/".Length)
+            } elseif ($norm.StartsWith("runtime/")) {
+                $rel = $norm.Substring("runtime/".Length)
             }
-            if ($rel -and -not $entry.FullName.EndsWith("/")) {
+            if ($rel -and -not $norm.EndsWith("/")) {
                 $dest = Join-Path $runtimeBackup ($rel.Replace("/", "\"))
                 $dir = Split-Path -Parent $dest
                 if (-not (Test-Path -LiteralPath $dir)) {
