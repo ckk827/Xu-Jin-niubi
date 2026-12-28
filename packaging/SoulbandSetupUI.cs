@@ -342,10 +342,13 @@ namespace SoulbandSetup
                     Path.Combine(startDir, SystemIntegration.AppName + ".lnk"),
                     mainExe, "", installDir, iconLoc, "启动 宿伴 Soulband"
                 );
-                SystemIntegration.CreateShortcut(
-                    Path.Combine(startDir, SystemIntegration.AppName + " · 开发者版.lnk"),
-                    mainExe, "--developer", installDir, iconLoc, "启动 宿伴 Soulband（开发者体验版）"
-                );
+                if (createDev)
+                {
+                    SystemIntegration.CreateShortcut(
+                        Path.Combine(startDir, SystemIntegration.AppName + " · 开发者版.lnk"),
+                        mainExe, "--developer", installDir, iconLoc, "启动 宿伴 Soulband（开发者体验版）"
+                    );
+                }
                 SystemIntegration.CreateShortcut(
                     Path.Combine(startDir, "使用说明.lnk"),
                     Path.Combine(installDir, "使用说明.txt"), "", installDir, null, "查看宿伴使用说明"
@@ -689,10 +692,10 @@ namespace SoulbandSetup
         </Grid>
 
         <!-- Fresh pastel-mint frog spotlight -->
-        <Grid Margin='26,2,26,0'>
+        <Grid Margin='26,0,26,0'>
           <StackPanel HorizontalAlignment='Center'>
-            <Grid Width='136' Height='136' HorizontalAlignment='Center'>
-              <Ellipse Width='132' Height='132' HorizontalAlignment='Center' VerticalAlignment='Center'>
+            <Grid Width='118' Height='118' HorizontalAlignment='Center'>
+              <Ellipse Width='114' Height='114' HorizontalAlignment='Center' VerticalAlignment='Center'>
                 <Ellipse.Fill>
                   <LinearGradientBrush StartPoint='0,0' EndPoint='1,1'>
                     <GradientStop Color='#E7F5EC' Offset='0'/>
@@ -701,36 +704,27 @@ namespace SoulbandSetup
                 </Ellipse.Fill>
               </Ellipse>
               <!-- Crisp golden sparkles -->
-              <Path Fill='#F2C75C' Data='M116,18 Q116,24 122,24 Q116,24 116,30 Q116,24 110,24 Q116,24 116,18 Z'/>
-              <Ellipse Width='6' Height='6' HorizontalAlignment='Left' VerticalAlignment='Top' Margin='12,30,0,0' Fill='#F5D275'/>
-              <Image x:Name='HeroFrog' Width='116' Height='116' HorizontalAlignment='Center' VerticalAlignment='Center'
+              <Path Fill='#F2C75C' Data='M100,15 Q100,20 105,20 Q100,20 100,25 Q100,20 95,20 Q100,20 100,15 Z'/>
+              <Ellipse Width='5' Height='5' HorizontalAlignment='Left' VerticalAlignment='Top' Margin='10,26,0,0' Fill='#F5D275'/>
+              <Image x:Name='HeroFrog' Width='98' Height='98' HorizontalAlignment='Center' VerticalAlignment='Center'
                      Stretch='Uniform' RenderOptions.BitmapScalingMode='HighQuality'/>
             </Grid>
 
             <TextBlock x:Name='HeroTitle' Text='宿伴 Soulband'
-                       HorizontalAlignment='Center' Foreground='#194538' FontSize='22' FontWeight='Bold' Margin='0,14,0,0'/>
+                       HorizontalAlignment='Center' Foreground='#194538' FontSize='21' FontWeight='Bold' Margin='0,10,0,0'/>
             <TextBlock x:Name='HeroSub' Text='寝室里的温柔 AI 伴侣与桌面宠物'
-                       HorizontalAlignment='Center' Foreground='#60786E' FontSize='13' Margin='0,6,0,0'/>
+                       HorizontalAlignment='Center' Foreground='#60786E' FontSize='12.5' Margin='0,5,0,0'/>
           </StackPanel>
         </Grid>
 
         <!-- Dynamic Views -->
-        <Grid Margin='28,22,28,24'>
-          <!-- VIEW 1: Fresh Minimal Welcome -->
+        <Grid Margin='26,18,26,22'>
+          <!-- VIEW 1: Crisp Explicit Welcome -->
           <StackPanel x:Name='ViewWelcome' Visibility='Visible'>
-            <Button x:Name='BtnInstall' Content='一键安装' Style='{StaticResource PrimaryButton}'
-                    HorizontalAlignment='Center' MinWidth='216'/>
-
-            <StackPanel Orientation='Horizontal' HorizontalAlignment='Center' Margin='0,14,0,0'>
-              <TextBlock x:Name='TxtShortPath' Text='安装至 LocalAppData\Programs\Soulband'
-                         Foreground='#7A8D83' FontSize='12' VerticalAlignment='Center' Margin='0,0,6,0'/>
-              <Button x:Name='BtnToggleOptions' Content='自定义选项 ▾' Style='{StaticResource LinkButton}'/>
-            </StackPanel>
-
-            <!-- Collapsible clean white options card -->
-            <Border x:Name='OptionsCard' Visibility='Collapsed' Background='#FFFFFF'
+            <!-- Always-visible clean white options card -->
+            <Border x:Name='OptionsCard' Visibility='Visible' Background='#FFFFFF'
                     CornerRadius='16' BorderBrush='#E7EBE1' BorderThickness='1'
-                    Padding='18,16' Margin='0,14,0,0'>
+                    Padding='18,15'>
               <StackPanel>
                 <DockPanel Margin='0,0,0,8'>
                   <TextBlock Text='安装位置' FontSize='13' FontWeight='SemiBold' Foreground='#1E4439'/>
@@ -747,18 +741,21 @@ namespace SoulbandSetup
                     <TextBox x:Name='TxtInstallDir' Background='Transparent' BorderThickness='0'
                              Foreground='#243D36' FontSize='12.5' VerticalAlignment='Center'/>
                   </Border>
-                  <Button x:Name='BtnBrowse' Grid.Column='2' Content='更改' Style='{StaticResource SoftButton}'/>
+                  <Button x:Name='BtnBrowse' Grid.Column='2' Content='更改目录' Style='{StaticResource SoftButton}'/>
                 </Grid>
 
                 <WrapPanel Orientation='Horizontal'>
-                  <CheckBox x:Name='ChkDesktop' Content='桌面快捷方式' IsChecked='True' Style='{StaticResource MilkCheckBox}' Margin='0,0,18,8'/>
-                  <CheckBox x:Name='ChkDevShortcut' Content='开发者版快捷方式' IsChecked='False' Style='{StaticResource MilkCheckBox}' Margin='0,0,18,8'/>
+                  <CheckBox x:Name='ChkDesktop' Content='创建桌面快捷方式' IsChecked='True' Style='{StaticResource MilkCheckBox}' Margin='0,0,16,8'/>
+                  <CheckBox x:Name='ChkDevShortcut' Content='同时安装开发者版（可选）' IsChecked='False' Style='{StaticResource MilkCheckBox}' Margin='0,0,16,8'/>
                   <CheckBox x:Name='ChkAutoStart' Content='开机自启' IsChecked='False' Style='{StaticResource MilkCheckBox}' Margin='0,0,0,8'/>
                 </WrapPanel>
-                <TextBlock Text='存档独立保存在 %LOCALAPPDATA%\Soulband，覆盖升级不丢数据'
-                           FontSize='11.5' Foreground='#86978D' Margin='0,4,0,0'/>
+                <TextBlock Text='存档保存在 %LOCALAPPDATA%\Soulband，覆盖升级不丢数据 · 安装后自带一键卸载'
+                           FontSize='11.5' Foreground='#84968C' Margin='0,4,0,0'/>
               </StackPanel>
             </Border>
+
+            <Button x:Name='BtnInstall' Content='立即安装' Style='{StaticResource PrimaryButton}'
+                    HorizontalAlignment='Center' MinWidth='224' Margin='0,16,0,0'/>
           </StackPanel>
 
           <!-- VIEW 2: Crisp Progress -->
@@ -951,8 +948,6 @@ namespace SoulbandSetup
             var viewUninstall = (Border)win.FindName("ViewUninstall");
 
             var optionsCard = (Border)win.FindName("OptionsCard");
-            var btnToggleOptions = (Button)win.FindName("BtnToggleOptions");
-            var txtShortPath = (TextBlock)win.FindName("TxtShortPath");
             var txtInstallDir = (TextBox)win.FindName("TxtInstallDir");
             var txtDiskSpace = (TextBlock)win.FindName("TxtDiskSpace");
             var btnBrowse = (Button)win.FindName("BtnBrowse");
@@ -978,7 +973,6 @@ namespace SoulbandSetup
             heroFrog.Source = LoadEmbeddedImage("frog.png");
             txtInstallDir.Text = defaultDir;
             txtDiskSpace.Text = FormatDiskSpace(defaultDir);
-            txtShortPath.Text = FormatShortPath(defaultDir);
 
             bool busy = false;
             string installedFinalDir = defaultDir;
@@ -990,17 +984,9 @@ namespace SoulbandSetup
             btnMin.Click += (s, e) => win.WindowState = WindowState.Minimized;
             btnClose.Click += (s, e) => { if (!busy) win.Close(); };
 
-            btnToggleOptions.Click += (s, e) =>
-            {
-                bool show = optionsCard.Visibility != Visibility.Visible;
-                optionsCard.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-                btnToggleOptions.Content = show ? "收起选项 ▴" : "自定义选项 ▾";
-            };
-
             txtInstallDir.TextChanged += (s, e) =>
             {
                 txtDiskSpace.Text = FormatDiskSpace(txtInstallDir.Text);
-                txtShortPath.Text = FormatShortPath(txtInstallDir.Text);
             };
 
             btnBrowse.Click += (s, e) =>
@@ -1153,7 +1139,6 @@ namespace SoulbandSetup
                 if (previewPage == "expanded")
                 {
                     optionsCard.Visibility = Visibility.Visible;
-                    btnToggleOptions.Content = "收起选项 ▴";
                 }
                 else if (previewPage == "progress")
                 {
