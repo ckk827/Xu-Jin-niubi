@@ -2,6 +2,7 @@
 from pathlib import Path
 import ssl
 import time
+import uuid
 
 import httpx
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -287,7 +288,18 @@ def _clean_base(url: str) -> str:
 
 
 def _installation_id() -> str:
-    return "pc-desktop-soulband-01"
+    def ensure(_state, conn):
+        conn.execute("""CREATE TABLE IF NOT EXISTS cloud_device_id (
+            slot INTEGER PRIMARY KEY CHECK(slot=1),
+            device_id TEXT NOT NULL
+        )""")
+        row = conn.execute("SELECT device_id FROM cloud_device_id WHERE slot = 1").fetchone()
+        if row and row[0] and row[0] != "pc-desktop-soulband-01":
+            return str(row[0])
+        new_id = f"pc-{uuid.uuid4().hex[:24]}"
+        conn.execute("INSERT OR REPLACE INTO cloud_device_id(slot, device_id) VALUES(1, ?)", (new_id,))
+        return new_id
+    return db.transact(ensure, bump=False)
 
 
 def _perform_pc_sync(link: dict, mode: str = "merge") -> dict:

@@ -1322,13 +1322,35 @@ document.addEventListener('click',event=>{
   }
 });
 
-const cloudUi={loaded:false,linked:false,busy:false,netTab:'cloud',base_url:'https://8.148.77.1:8766',username:'',member_name:'',last_sync_at:0,room:null,err:''};
+const cloudUi={loaded:false,linked:false,busy:false,netTab:'cloud',base_url:'https://8.148.77.1:8766',username:'',member_name:'',last_sync_at:0,room:null,roomLoading:false,roomErr:'',roomAuthExpired:false,err:''};
 async function loadCloudRoom(){
   if(!cloudUi.linked)return;
+  cloudUi.roomLoading=true;
+  cloudUi.roomErr='';
+  cloudUi.roomAuthExpired=false;
+  render();
   try{
     const r=await fetch('/api/cloud-link/room');
-    if(r.ok){cloudUi.room=await r.json();render();}
-  }catch(_){}
+    const data=await r.json().catch(()=>({}));
+    if(r.ok){
+      cloudUi.room=data;
+      cloudUi.roomErr='';
+      cloudUi.roomAuthExpired=false;
+    }else if(r.status===401){
+      cloudUi.room=null;
+      cloudUi.roomAuthExpired=true;
+      cloudUi.roomErr=data.detail||'云端账号登录已失效，请重新登录云端账号';
+    }else{
+      cloudUi.room=null;
+      cloudUi.roomErr=data.detail||('读取云端寝室失败（HTTP '+r.status+'）');
+    }
+  }catch(e){
+    cloudUi.room=null;
+    cloudUi.roomErr='读取云端寝室失败：'+String(e?.message||e||'网络异常');
+  }finally{
+    cloudUi.roomLoading=false;
+    render();
+  }
 }
 async function loadCloudStatus(){
   if(cloudUi.loaded||cloudUi.busy)return;
@@ -1385,7 +1407,28 @@ function cloudRoomBox(){
     </div>`;
   }
   const rm=cloudUi.room;
-  if(!rm)return '<p class="fineprint" style="margin-top:10px">正在读取云端寝室信息…</p>';
+  if(cloudUi.roomAuthExpired){
+    return `<div style="margin-top:10px;padding:14px;border-radius:14px;background:#fffbf0;border:1px solid #efe2b8">
+      <strong style="color:#8a4f08">云端登录凭据已失效，请重新登录</strong>
+      <p class="fineprint" style="margin:6px 0 10px">${esc(cloudUi.roomErr||'你的云端登录已过期，重新登录后即可正常查看或创建寝室房间号（本地存档不会丢失）。')}</p>
+      <div class="inline-actions">
+        <button type="button" class="btn small" data-action="cloud-relogin" ${cloudUi.busy?'disabled':''}>前往重新登录</button>
+        <button type="button" class="btn small secondary" data-action="cloud-room-retry" ${cloudUi.roomLoading?'disabled':''}>重试读取</button>
+      </div>
+    </div>`;
+  }
+  if(cloudUi.roomErr){
+    return `<div style="margin-top:10px;padding:14px;border-radius:14px;background:#fff5f5;border:1px solid #f0c9c9">
+      <strong style="color:#9e2a2a">暂时无法读取云端寝室信息</strong>
+      <p class="fineprint" style="margin:6px 0 10px;color:#9e2a2a">${esc(cloudUi.roomErr)}</p>
+      <button type="button" class="btn small secondary" data-action="cloud-room-retry" ${cloudUi.roomLoading?'disabled':''}>重试读取</button>
+    </div>`;
+  }
+  if(!rm){
+    return cloudUi.roomLoading
+      ? '<p class="fineprint" style="margin-top:10px">正在读取云端寝室信息…</p>'
+      : `<div style="margin-top:10px;display:flex;align-items:center;gap:10px"><span class="fineprint">尚未获取到云端寝室状态</span><button type="button" class="btn small secondary" data-action="cloud-room-retry">刷新寝室信息</button></div>`;
+  }
   if(rm.in_room){
     const members=(rm.members||[]).map((m,idx)=>`<span class="tag" style="background:#f5f8f2;color:#1d4d3e;border:1px solid #d9e6dc">${idx+1}. ${esc(m.name)}${m.is_owner?'（房主）':''}${m.title?' · ✦'+esc(m.title):''}</span>`).join(' ');
     const codeHtml=rm.is_owner&&rm.room_code
@@ -1501,6 +1544,19 @@ async function handleCloudAction(action){
     }
     return;
   }
+  if(action==='cloud-room-retry'){
+    loadCloudRoom();
+    return;
+  }
+  if(action==='cloud-relogin'){
+    const prevUser=cloudUi.username;
+    cloudUi.busy=true;cloudUi.err='';render();
+    try{await fetch('/api/cloud-link/logout',{method:'POST'});}catch(_){}
+    cloudUi.linked=false;cloudUi.last_sync_at=0;cloudUi.room=null;cloudUi.roomErr='';cloudUi.roomAuthExpired=false;cloudUi.username=prevUser;cloudUi.busy=false;
+    ui.settingsTab='account';ui.page='settings';render();
+    toast('请输入密码重新登录云端账号');
+    return;
+  }
   if(action==='cloud-push'&&!window.confirm('确认将当前电脑本地存档上传为该账号的云端存档吗？云端原有存档将被本机数据覆盖。'))return;
   if(action==='cloud-pull'&&!window.confirm('确认用该账号的云端存档覆盖当前电脑本地存档吗？本机尚未上传的数据将被替换。'))return;
   if(action==='cloud-room-create'&&cloudUi.room?.in_room&&!window.confirm('你当前已在寝室「'+cloudUi.room.room_name+'」中，创建新寝室必须先退出当前寝室。确认继续？'))return;
@@ -1542,14 +1598,15 @@ async function handleCloudAction(action){
     const data=await resp.json().catch(()=>({}));
     if(!resp.ok)throw new Error(data.detail||('请求失败 HTTP '+resp.status));
     if(action==='cloud-logout'){
-      cloudUi.linked=false;cloudUi.last_sync_at=0;cloudUi.room=null;toast('已切回纯离线本地模式，本地数据已保留');
+      cloudUi.linked=false;cloudUi.last_sync_at=0;cloudUi.room=null;cloudUi.roomErr='';cloudUi.roomAuthExpired=false;toast('已切回纯离线本地模式，本地数据已保留');
     }else if(action.startsWith('cloud-room-')){
-      cloudUi.room=data;
+      cloudUi.room=data;cloudUi.roomErr='';cloudUi.roomAuthExpired=false;
       const msg=action==='cloud-room-create'?'已创建寝室，专属房间号：'+data.room_code:action==='cloud-room-join'?'已成功加入寝室「'+data.room_name+'」':action==='cloud-room-reset'?'已重置新房间号：'+data.room_code:'已退出当前云端寝室';
       toast(msg);
       if(typeof refresh==='function')await refresh();
     }else{
       cloudUi.linked=true;
+      cloudUi.room=null;cloudUi.roomErr='';cloudUi.roomAuthExpired=false;
       if(data.username)cloudUi.username=data.username;
       if(data.base_url)cloudUi.base_url=data.base_url;
       if(data.synced_at)cloudUi.last_sync_at=data.synced_at;

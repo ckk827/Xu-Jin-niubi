@@ -266,6 +266,8 @@ def _proxy_cloud_room(method: str, path: str, payload: Optional[dict] = None):
         resp = httpx.request(method, url, json=payload, headers=headers, verify=cloud_sync._ca_verify(), timeout=12.0)
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"连接云端服务器失败：{exc}") from exc
+    if resp.status_code == 401:
+        raise HTTPException(401, "云端账号登录已失效，请前往「账号与存档」重新登录")
     if resp.status_code >= 400:
         detail = resp.text[:160]
         try:

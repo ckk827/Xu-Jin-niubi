@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 import storage as db
 from notification_policy import deliverable
-from members import require_member as person
+from members import new_member, require_member as person
 from policy import (
     ANDROID_STALE_SECONDS as TTL,
     ANDROID_HEARTBEAT_SECONDS,
@@ -116,14 +116,18 @@ def _issue_mobile_session(state, owner: str, installation_id: str, username: str
     token = secrets.token_urlsafe(32)
     p = person(state, owner)
     sessions = state.setdefault("mobile_sessions", {})
+    legacy_shared_pc = installation_id == "pc-desktop-soulband-01"
     for old in sessions.values():
-        if old.get("installation_id") == installation_id and old.get("member_id") != owner:
+        if not legacy_shared_pc and old.get("installation_id") == installation_id and old.get("member_id") != owner:
             old_phone = next((d for d in person(state, old["member_id"])["devices"] if d["id"] == "phone"), None)
             if old_phone:
                 old_phone.update(signal="unknown", expires_at=0, error="该手机已切换到其他账号")
     state["mobile_sessions"] = {
         k: v for k, v in sessions.items()
-        if v.get("installation_id") != installation_id
+        if not (
+            v.get("installation_id") == installation_id
+            and (not legacy_shared_pc or v.get("member_id") == owner)
+        )
     }
     state["mobile_sessions"][digest(token)] = {
         "member_id": owner,
@@ -177,7 +181,15 @@ def mobile_register(body: MobileRegisterInput):
         taken = {row[0] for row in conn.execute("SELECT member_id FROM cloud_accounts").fetchall()}
         seat = next((m["id"] for m in state.get("members", []) if m["id"] not in taken), None)
         if not seat:
-            raise HTTPException(409, "本寝室成员席位已满，请直接登录已有账号")
+            existing_nums = [
+                int(m["id"][1:]) for m in state.get("members", [])
+                if isinstance(m.get("id"), str) and m["id"].startswith("m") and m["id"][1:].isdigit()
+            ]
+            next_num = max(existing_nums, default=0) + 1
+            nick_init = (body.nickname or "").strip() or username
+            member = new_member(next_num, nick_init[:20])
+            state.setdefault("members", []).append(member)
+            seat = member["id"]
         conn.execute(
             "INSERT INTO cloud_accounts(username, member_id, salt, verifier, created_at) VALUES(?,?,?,?,?)",
             (username, seat, salt, verifier, time.time()),

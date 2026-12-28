@@ -1330,7 +1330,7 @@ def index():
     # Revalidate every load: the desktop window keeps its own HTTP cache, and a
     # stale index.html would hide static asset updates (scripts, styles).
     html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-    theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=085"><script defer src="/static/milk/theme.js?v=088"></script>'
+    theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=085"><script defer src="/static/milk/theme.js?v=089"></script>'
     return Response(html.replace("</head>", theme + "</head>"), media_type="text/html",
                     headers={"Cache-Control": "no-cache"})
 

@@ -102,6 +102,35 @@ class RoomsAndAlarmsTests(unittest.TestCase):
             self.assertTrue(bob_now["is_owner"])
             self.assertEqual(bob_now["room_code"], code)
 
+    def test_unique_pc_installation_id_and_multi_pc_no_kick(self):
+        import cloud_sync
+        id1 = cloud_sync._installation_id()
+        id2 = cloud_sync._installation_id()
+        self.assertEqual(id1, id2)
+        self.assertTrue(id1.startswith("pc-"))
+        self.assertNotEqual(id1, "pc-desktop-soulband-01")
+
+        # Even if two legacy clients share "pc-desktop-soulband-01", logging in as user2 must not kick user1
+        r1 = self.client.post("/api/mobile/register", json={
+            "username": "pcuser1", "password": "secret123", "nickname": "房主", "installation_id": "pc-desktop-soulband-01"
+        })
+        self.assertEqual(r1.status_code, 200, r1.text)
+        r2 = self.client.post("/api/mobile/register", json={
+            "username": "pcuser2", "password": "secret123", "nickname": "室友", "installation_id": "pc-desktop-soulband-01"
+        })
+        self.assertEqual(r2.status_code, 200, r2.text)
+        # Also verify >3 accounts can register without hitting 3-seat cap
+        for i in range(3, 6):
+            rx = self.client.post("/api/mobile/register", json={
+                "username": f"pcuser{i}", "password": "secret123", "nickname": f"室友{i}", "installation_id": f"pc-uniq-{i:010d}"
+            })
+            self.assertEqual(rx.status_code, 200, rx.text)
+        with TestClient(app.app, client=("192.0.2.21", 1234)) as remote:
+            me1 = remote.get("/api/rooms/mine", headers={"Authorization": "Bearer " + r1.json()["token"]})
+            me2 = remote.get("/api/rooms/mine", headers={"Authorization": "Bearer " + r2.json()["token"]})
+            self.assertEqual(me1.status_code, 200, me1.text)
+            self.assertEqual(me2.status_code, 200, me2.text)
+
 
 if __name__ == "__main__":
     unittest.main()
