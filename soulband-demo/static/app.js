@@ -896,7 +896,7 @@ document.addEventListener('submit',async event=>{
 });
 
 async function poll(){
-  if(ui.localLocked||pollInFlight||ui.busy)return;
+  if(document.hidden||ui.localLocked||pollInFlight||ui.busy)return;
   pollInFlight=true;
   try{await refresh(false);}
   catch{

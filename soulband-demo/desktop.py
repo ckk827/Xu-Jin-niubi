@@ -76,11 +76,9 @@ def main():
         os.environ.setdefault("QT_OPENGL", "software")
         os.environ.setdefault("QT_QUICK_BACKEND", "software")
         os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu")
-    elif sys.platform == "win32" and os.environ.get("SOULBAND_WEBENGINE_GPU") != "1":
-        # Avoid Windows D3D11 swap-chain stalls and flicker when native Qt child
-        # widgets (FrogRoom) and transparent desktop pets overlap QtWebEngine.
+    elif sys.platform == "win32" and os.environ.get("SOULBAND_WEBENGINE_SW") == "1":
         flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "").strip()
-        extra = "--disable-direct-composition --disable-gpu-compositing"
+        extra = "--disable-gpu --disable-gpu-compositing"
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = f"{flags} {extra}".strip() if flags else extra
     prepare_qt_runtime()
     from PySide6.QtCore import QTimer, QUrl, Qt
@@ -213,6 +211,11 @@ def main():
             view.setFocusPolicy(Qt.StrongFocus)
             loading.reveal_page(stack, view)
             def entered():
+                stack.layout().setStackingMode(QStackedLayout.StackOne)
+                stack.setCurrentWidget(view)
+                stack.removeWidget(loading)
+                loading.hide()
+                loading.deleteLater()
                 view.page().runJavaScript("document.documentElement.classList.add('intro-complete')")
                 notifier.start()
                 notifications()

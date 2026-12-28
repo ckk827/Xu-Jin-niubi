@@ -93,11 +93,14 @@ document.addEventListener('click',async event=>{
 
 setInterval(async()=>{
   if(typeof ui==='undefined'||!ui.state?.identity?.local_demo||ui.state.mode!=='ollama'||!['settings','models'].includes(ui.page)||ui.busy||ui.gift||ui.bookOpen||ui.tour)return;
+  const progress=document.getElementById('model-setup-progress');
+  if(!progress)return;
+  if(ui.localSetup&&ui.localSetup.running===false)return;
   try{
     ui.localSetup=await api('/settings/local-setup');
-    const progress=document.getElementById('model-setup-progress');if(progress)progress.innerHTML=modelSetupProgress();
+    const el=document.getElementById('model-setup-progress');if(el)el.innerHTML=modelSetupProgress();
   }catch{/* Connection errors are reported by the main room poller. */}
-},1500);
+},2500);
 
 
 function cachePanel(){
