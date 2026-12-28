@@ -1,11 +1,8 @@
 package cn.soulband.app
 
-import android.Manifest
 import android.app.*
 import android.content.Intent
-import android.net.Uri
 import android.os.*
-import android.provider.Settings
 import android.text.InputFilter
 import android.text.InputType
 import android.view.*
@@ -34,7 +31,7 @@ class MainActivity : Activity() {
     private var nextRetry = 0L
     private val usingLan get() = Store.get(this, "connection_mode") == "lan"
     private val expanded = mutableMapOf<String, Boolean>()
-    private var collectionSummary: TextView? = null
+    private var reminderSummary: TextView? = null
     private var inFlight = 0
     private var refreshing = false
     private var refreshPending = false
@@ -111,19 +108,44 @@ class MainActivity : Activity() {
         return execute({ Api.request(base, "/api$path", token, data, method) }, failed, done = done)
     }
 
+    internal fun publishAlarm(id: String, data: JSONObject) {
+        request("/covenant-alarms", data) {
+            runCatching {
+                state = OfflineStore.changeAlarm(this, state, "/covenant-alarms/$id", JSONObject(), "DELETE")
+                localRevision++
+            }.onFailure { toast("已发布，但本机草稿未移除，请勿重复发布") }
+            refresh(afterWrite = true)
+        }
+    }
+
     internal fun mutate(path: String, data: JSONObject = JSONObject(), method: String = "POST", saved: () -> Unit = {}): Boolean {
+        val alarm = path.startsWith("/covenant-alarms")
         fun local(): Boolean {
-            val result = runCatching { OfflineStore.mutate(this, state, actor, path, data, method) }
+            val result = runCatching {
+                if (alarm) OfflineStore.changeAlarm(this, state, path, data, method)
+                else OfflineStore.mutate(this, state, actor, path, data, method)
+            }
             state = result.getOrElse {
                 toast(it.message ?: "本地保存失败")
                 return false
             }
             localRevision++
-            pendingChanges = true
+            if (!alarm) pendingChanges = true
             saved()
             render(tab, true)
-            Toast.makeText(this, "已保存在本地，联网后将自动同步云端", Toast.LENGTH_SHORT).show()
+            val notice = if (alarm) "仅保存在本机，未更改寝室广播" else "已保存在本地，联网后将自动同步云端"
+            Toast.makeText(this, notice, Toast.LENGTH_SHORT).show()
             return true
+        }
+        if (alarm && path.contains("/local_")) return local()
+        if (alarm && method == "POST") {
+            if (!paired || !connected) return local()
+            val base = Store.get(this, "base")
+            val token = Store.get(this, "token")
+            return execute({ Api.request(base, "/api$path", token, data) }, offline = { local() }) {
+                saved()
+                refresh(afterWrite = true)
+            }
         }
         val supported = path.trimStart('/').substringBefore('/') in setOf("tasks", "bills", "demands") ||
             path in setOf("/profile", "/growth/title", "/growth/character/select", "/growth/character/unlock", "/room/name")
@@ -156,7 +178,8 @@ class MainActivity : Activity() {
     }
 
     internal val activePet get() = petRoom.active()
-    internal fun navigateToQuest(index: Int) = render(index)
+    internal fun navigateToQuest(index: Int, connection: Boolean = false) =
+        render(index, openConnection = connection)
     internal fun refreshModelPanel() {
         if (tab == 4) render(4, true)
     }
@@ -263,7 +286,7 @@ class MainActivity : Activity() {
                     check(result.optBoolean("ok")) { "未收到同步确认" }
                     snapshot = result.getJSONObject("snapshot")
                 } catch (e: Api.HttpError) {
-                    if (e.status != 404) throw e
+                    if (e.status != 404) { throw e }
                     legacy = true
                 }
             }
@@ -287,6 +310,7 @@ class MainActivity : Activity() {
             connected = true
             legacyHost = legacy
             snapshot?.let { OfflineStore.applySyncSnapshot(state, it) }
+            OfflineStore.retainAlarmDrafts(state, latest)
             OfflineStore.retainRewards(state, latest)
             OfflineStore.normalize(latest)
             if (legacy) OfflineStore.overlayPending(this, latest, state, actor)
@@ -322,7 +346,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun modal(title: String, body: View): AlertDialog = AlertDialog.Builder(this)
+    internal fun modal(title: String, body: View): AlertDialog = AlertDialog.Builder(this)
         .setTitle(title).setView(ScrollView(this).apply { addView(body) }).create().also {
             it.window?.setBackgroundDrawable(ui.shape(CARD))
             it.show()
@@ -399,12 +423,13 @@ class MainActivity : Activity() {
         if (paired) refresh(automatic = true)
     }
 
-    private fun render(index: Int, preserve: Boolean = false): Unit = with(ui) {
+    private fun render(index: Int, preserve: Boolean = false, openConnection: Boolean = false): Unit = with(ui) {
         saveConnection?.invoke()
         saveConnection = null
         live = null
-        collectionSummary = null
+        reminderSummary = null
         if (index != tab) expanded.clear()
+        if (openConnection) expanded["连接寝室"] = true
         val offset = if (preserve) content.getChildAt(0)?.scrollY ?: 0 else 0
         tab = index
         header.text = state.optString("room_name").ifBlank { "我们的寝室" }
@@ -424,7 +449,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(ctx).apply { isFillViewport = true; addView(page) }
         content.addView(scroll, -1, -1)
         when {
-            tab == 4 -> settings(page)
+            tab == 4 -> settings(page, openConnection)
             tab == 1 -> petRoom.show(page)
             people.isEmpty() -> page.card("等待同步寝室信息").add(pill("重新连接") { refresh() })
             tab == 0 -> overview(page)
@@ -500,29 +525,13 @@ class MainActivity : Activity() {
         val pact = section(page, "生效公约", "公约", 2)
         if (active == null && draft == null) pact.add(label("还没有公约，去提交第一条诉求吧。"))
         listOfNotNull(active, draft).forEach { proposal(pact, it, false) }
-        val team = page.card("室友此刻")
-        val analyses = if (connected) state.optJSONObject("analysis")?.rows("states").orEmpty() else emptyList()
-        if (state.optString("mode") == "demo") team.add(badge("模拟模式", BUTTER), full = false)
-        people.forEach { person ->
-            val manual = person.optJSONObject("manual")?.takeIf { it.optDouble("expires") > System.currentTimeMillis() / 1000.0 }
-            val status = manual ?: analyses.find { it.optString("member_id") == person.optString("id") }
-            val value = when (status?.optString("status")) {
-                "active" -> "有活动"
-                "resting" -> if (manual == null) "可能休息" else "休息中"
-                else -> "未知"
-            }
+        val team = page.card("寝室成员")
+        state.rows("members").forEach { person ->
             team.add(row().apply {
                 addView(avatar(person.optString("avatar"), person.optString("name")))
                 addView(memberLabel(person, person.optString("name")), flex())
-                addView(badge(if (manual == null) value else "自报 · $value", if (value == "未知") BG else BRAND_SOFT))
             }, 12)
         }
-        team.add(pill("更新我的状态") {
-            val options = arrayOf("有活动", "休息中", "未知", "清除本人设置")
-            AlertDialog.Builder(ctx).setTitle("更新我的状态").setItems(options) { _, i ->
-                mutate("/manual", json("status" to listOf("active", "resting", "unknown", "clear")[i]), "PUT")
-            }.show()
-        }, 14)
         val ledger = section(page, "公共账本", "生活", 3)
         val bill = bills.firstOrNull()
         if (bill == null) ledger.add(label("没有待结清的账单。"))
@@ -555,6 +564,7 @@ class MainActivity : Activity() {
         box.add(pill("生成公约草案") { mutate("/proposals/generate") })
         if (draft == null && active == null) page.card("公约").add(label("暂无草案或生效公约。"))
         listOfNotNull(draft, active).forEach { proposal(page.card(), it, true) }
+        covenantAlarms(page)
     }
 
     private fun proposal(box: LinearLayout, p: JSONObject, details: Boolean) = with(ui) {
@@ -747,7 +757,7 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun settings(page: LinearLayout) = with(ui) {
+    private fun settings(page: LinearLayout, openConnection: Boolean) = with(ui) {
         val me = member(actor)
         val identity = state.optJSONObject("identity")
         profileHero(page, me, identity, connected)
@@ -758,7 +768,7 @@ class MainActivity : Activity() {
             box.pad(14, 8)
             val headerRow = row()
             val detail = label(summary, 12, MUTED)
-            if (title == "设备采集与权限") collectionSummary = detail
+            if (title == "通知与提醒权限") reminderSummary = detail
             val arrow = label("", 17, BRAND)
             val body = column().apply { setPadding(0, 0, 0, dp(8)) }
             fun expand(open: Boolean) {
@@ -797,8 +807,13 @@ class MainActivity : Activity() {
             else -> "云端已同步 · ${name(actor)}"
         }
         val connect = panel("连接寝室", if (paired) "已登录" else "本地模式", !paired || pending > 0)
+        if (openConnection) connect.post {
+            val scroll = page.parent as? ScrollView
+            scroll?.smoothScrollTo(0, (connect.parent as View).top)
+        }
         connect.add(badge(syncStatus, if (connected && pending == 0) BRAND_SOFT else BUTTER), full = false)
-        if (paired) {
+        if (paired && !usingLan) {
+            cloudRooms(connect)
             connect.add(row().apply {
                 addView(pill("本地同步到云端", BRAND) {
                     confirm("确认将当前手机本地存档上传覆盖该账号的云端存档？云端原有存档将被本机数据替换。") { pushArchiveToCloud() }
@@ -814,7 +829,7 @@ class MainActivity : Activity() {
             inputType = ascii
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII
         }
-        val modeRow = row()
+        val modeRow = column()
         val modeBody = column()
         val userInput = field("账号（1-20 个字符）", userDraft).apply {
             inputType = ascii
@@ -853,10 +868,15 @@ class MainActivity : Activity() {
         fun renderConnectMode() {
             modeRow.removeAllViews()
             modeBody.removeAllViews()
-            modeRow.addView(pill("账号密码登录", if (!lanMode) BRAND else BG) { switchMode(false); renderConnectMode() }, modeRow.spaced())
-            modeRow.addView(pill("局域网配对码", if (lanMode) BRAND else BG) { switchMode(true); renderConnectMode() }, modeRow.spaced())
+            modeRow.add(pill("☁️ 云端服务器（推荐 · 房间号）", if (!lanMode) BRAND else BG) { switchMode(false); renderConnectMode() })
+            modeRow.add(pill("📡 局域网联机（同 Wi-Fi）", if (lanMode) BRAND else BG) { switchMode(true); renderConnectMode() })
             if (!lanMode) {
-                modeBody.add(label("无需打开电脑，使用账号密码直连云端寝室，与电脑端实时互通。"))
+                modeBody.add(label("跨网互通，默认连接云端服务器，无需填地址。登录账号后可同步双存档，并创建或输入 6 位房间号加入寝室。"))
+                address.visibility = if (address.text.toString() == defaultCloudBase) View.GONE else View.VISIBLE
+                modeBody.add(pill("云端服务器地址 ▾", BG) {
+                    address.visibility = if (address.visibility == View.GONE) View.VISIBLE else View.GONE
+                }, full = false)
+                modeBody.add(address)
                 modeBody.add(userInput)
                 modeBody.add(passInput, 0)
                 modeBody.add(nickInput, 0)
@@ -869,7 +889,9 @@ class MainActivity : Activity() {
                     }, spaced())
                 })
             } else {
-                modeBody.add(label("局域网模式：连接同一 Wi-Fi，在电脑宿伴中生成 10 位配对码。"))
+                modeBody.add(label("同一宿舍 Wi-Fi 下直连电脑宿主，需填写房主电脑局域网地址与 10 位配对码。"))
+                address.visibility = View.VISIBLE
+                modeBody.add(address)
                 modeBody.add(allow, 0)
                 modeBody.add(code, 0)
                 modeBody.add(pill("使用配对码绑定这台手机", BRAND) {
@@ -883,45 +905,27 @@ class MainActivity : Activity() {
             }
         }
         connect.add(modeRow)
-        connect.add(address)
         connect.add(modeBody, 0)
         renderConnectMode()
-        val access = panel("设备采集与权限", "")
-        access.add(label("使用情况访问用于判断设备交互，不上传应用名称、屏幕或按键内容。设备活动不能证明睡眠或违规。"))
+        val access = panel("通知与提醒权限", "")
+        access.add(label("用于接收寝室公约定时广播、值日提醒与室友留言，不采集任何手机使用记录。"))
         val permissions = label("", 14, BRAND, true)
         access.add(permissions)
-        access.add(pill("打开使用情况访问权限") {
-            runCatching { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:$packageName"))) }
-                .onFailure { toast("请在系统设置中开启宿伴的使用情况访问权限") }
+        access.add(pill("允许提醒通知") { requestReminderAccess() })
+        access.add(pill("开启后台提醒接收", BRAND) { startCollector(true) }, 16)
+        access.add(pill("停止后台提醒接收", DANGER_SOFT) {
+            stopService(Intent(ctx, CollectorService::class.java))
+            toast("已请求停止后台提醒接收")
         })
-        access.add(pill("允许提醒通知") {
-            if (Build.VERSION.SDK_INT >= 33 && !getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-                && !Store.prefs(ctx).getBoolean("notification_requested", false)) {
-                Store.prefs(ctx).edit().putBoolean("notification_requested", true).apply()
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 12)
-            } else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-        })
-        access.add(pill("开始采集并接收提醒", BRAND) { startCollector(false) }, 16)
-        access.add(pill("仅接收留言与提醒") { startCollector(true) })
-        access.add(pill("暂停采集", DANGER_SOFT) {
-            if (!stopService(Intent(ctx, CollectorService::class.java))) Store.put(ctx, "running", "false")
-            toast("已请求暂停，后台提醒也将停止")
-        })
-        val status = label("", 13, MUTED)
-        access.add(status)
         live = {
-            collectionSummary?.text = if (CollectorService.collecting) "运行中" else "未开启"
-            val usage = PhoneEvidence.hasAccess(ctx)
+            reminderSummary?.text = if (CollectorService.collecting) "运行中" else "未开启"
             val notify = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-            permissions.text = getString(R.string.permission_status,
-                if (usage) "已授权" else "未授权", if (notify) "已允许" else "未允许")
-            status.text = getString(R.string.collection_status,
-                if (CollectorService.collecting) "正在采集" else "未采集", Store.get(ctx, "status"))
+            permissions.text = getString(R.string.permission_status, if (notify) "已允许" else "未允许")
         }
         live?.invoke()
-        val prefs = panel("通知与感知偏好", me?.let { "设备与提醒" } ?: "待同步")
+        val prefs = panel("通知偏好", if (me != null) "提醒设备" else "待同步")
         if (me != null) preferences(prefs, me) else prefs.add(label("连接寝室后可设置偏好。"))
-        page.add(label("Soulband  ·  Milk Edition  v0.7.8", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
+        page.add(label("Soulband  ·  Milk Edition  v0.8.0", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
     }
 
     private fun preferences(box: LinearLayout, me: JSONObject) = with(ui) {
@@ -939,11 +943,6 @@ class MainActivity : Activity() {
         val policies = listOf("active", "all", "pc", "phone")
         choices("通知偏好", listOf("优先活动设备", "两端", "仅电脑", "仅手机"), policies.indexOf(me.optString("notify"))) {
             mutate("/notification-preference", json("strategy" to policies[it]), "PUT")
-        }
-        val sets = listOf(setOf("pc", "phone"), setOf("pc"), setOf("phone"), emptySet())
-        val current = me.rows("devices").filter { it.optBoolean("participating", true) }.map { it.optString("id") }.toSet()
-        choices("参与活动判断的设备", listOf("电脑和手机", "仅电脑", "仅手机", "均不参与"), sets.indexOf(current)) {
-            mutate("/participation", json("devices" to JSONArray(sets[it])), "PUT")
         }
     }
 
@@ -1043,7 +1042,7 @@ class MainActivity : Activity() {
             val saved = Store.prefs(this).edit().putString("base", base).putString("token", result.getString("token"))
                 .putString("member_name", result.getString("member_name")).putString("member_id", result.getString("member_id"))
                 .putString("connection_mode", "cloud").putString("cloud_address", base).putBoolean("allow_http", allow)
-                .putLong("sequence", 0).putStringSet("shown", emptySet()).commit()
+                .putStringSet("shown", emptySet()).commit()
             check(saved) { "无法保存登录凭据，请重试" }
             result
         }, failed = {
@@ -1065,14 +1064,14 @@ class MainActivity : Activity() {
             val saved = Store.prefs(this).edit().putString("base", base).putString("token", result.getString("token"))
                 .putString("member_name", result.getString("member_name")).putString("member_id", result.getString("member_id"))
                 .putString("connection_mode", "lan").putString("lan_address", base).putBoolean("allow_http", allow)
-                .putLong("sequence", 0).putStringSet("shown", emptySet()).commit()
+                .putStringSet("shown", emptySet()).commit()
             check(saved) { "无法保存配对凭据，请重新配对" }
             result
         }, failed = {
             pairing = false
             toast("配对失败：$it")
         }) {
-            finishAuth("绑定成功，可在「我的」开启采集或接收提醒")
+            finishAuth("绑定成功，可在「我的」开启后台提醒接收")
         }
     }
 

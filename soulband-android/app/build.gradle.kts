@@ -9,8 +9,8 @@ android {
         applicationId = "cn.soulband.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.7.8"
+        versionCode = 23
+        versionName = "0.8.0"
     }
     androidResources {
         noCompress += listOf("wav")

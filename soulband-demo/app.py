@@ -31,6 +31,8 @@ import sensing
 import mobile_api
 import cloud_sync
 import cloud_relay
+import covenant_alarms
+import cloud_rooms
 import access
 import business
 import pc_api
@@ -322,6 +324,7 @@ async def watcher():
 async def scheduler_step():
     """Fire the reminder that belongs to the current window, once per cycle."""
     task_settings.tick()
+    covenant_alarms.tick()
     if INFERENCE_LOCK.locked() or time.time() < runtime["schedule_block_until"]:
         return
     if db.read()["mode"] == "unconfigured":
@@ -373,23 +376,21 @@ async def lifespan(app):
         db.backup("startup")
     except Exception:
         LOG.exception("startup backup failed")
-    worker = asyncio.create_task(watcher())
-    collector = asyncio.create_task(sensor_worker())
     ticker = asyncio.create_task(scheduler_worker())
     relay = asyncio.create_task(cloud_relay.relay_worker_loop())
     yield
     await connection_api.stop()
-    worker.cancel()
-    collector.cancel()
     ticker.cancel()
     relay.cancel()
-    await asyncio.gather(worker, collector, ticker, relay, return_exceptions=True)
+    await asyncio.gather(ticker, relay, return_exceptions=True)
 
 
 app = FastAPI(title="宿伴 Soulband Demo", version=sensing.VERSION, lifespan=lifespan)
 app.include_router(mobile_api.router)
 app.include_router(cloud_sync.router)
 app.include_router(cloud_relay.router)
+app.include_router(covenant_alarms.router)
+app.include_router(cloud_rooms.router)
 app.include_router(access.router)
 app.include_router(local_login.router)
 app.include_router(frog_growth.router)
@@ -576,6 +577,7 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
         state.pop("api_base_url", None)
     state["scheduler"] = scheduling.describe(state)
     state["relay"] = cloud_relay.status()
+    state.setdefault("covenant_alarms", [])
     state["feedback_options"] = demand_api.feedback_options(raw, x_member_id)
     for key in ("adjustments", "swaps"):
         state.setdefault(key, [])

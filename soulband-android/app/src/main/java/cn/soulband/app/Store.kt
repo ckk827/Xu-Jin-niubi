@@ -30,12 +30,6 @@ object Store {
     }
     fun get(c: Context, key: String) = prefs(c).getString(key, "") ?: ""
     fun put(c: Context, key: String, value: String) { prefs(c).edit().putString(key, value).apply() }
-    @Synchronized fun nextSequence(c: Context): Long {
-        val p = prefs(c)
-        val n = p.getLong("sequence", 0) + 1
-        check(p.edit().putLong("sequence", n).commit()) { "无法保存采样序号" }
-        return n
-    }
     fun installation(c: Context): String {
         if (get(c, "installation").isEmpty()) put(c, "installation", UUID.randomUUID().toString())
         return get(c, "installation")
@@ -96,7 +90,7 @@ object Api {
             }
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Accept", accept)
-            if (token.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer $token")
+            if (token.isNotEmpty()) { connection.setRequestProperty("Authorization", "Bearer $token") }
             if (body != null) {
                 connection.requestMethod = method
                 connection.doOutput = true

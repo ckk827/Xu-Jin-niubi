@@ -28,10 +28,7 @@ window.milkTheme = (() => {
     const card=(title,body,link='')=>`<section class="panel"><div class="home-title"><h2>${title}</h2>${link}</div>${body}</section>`;
     const link=(title,action)=>button(title,action,'small ghost');
     const people=members.map(m=>{
-      const state=ui.state.analysis?.states.find(s=>s.member_id===m.id);
-      const manual=m.manual?.expires>Date.now()/1000?m.manual:null;
-      const labels={active:'有活动',resting:'可能休息',unknown:'状态未知'};
-      return `<div class="home-person">${avatar(m)}<div><b>${esc(m.name)}${titleBadge(m)}</b><small>${esc(manual?.activity||labels[manual?.status||state?.status]||'等待判断')}</small></div></div>`;
+      return `<div class="home-person">${avatar(m)}<div><b>${esc(m.name)}${titleBadge(m)}</b></div></div>`;
     }).join('');
     const agreement=`<div class="home-line">${art(quiet?'quiet':'agreement')}<div><b>${quiet?'安静时间 · '+esc(quiet.start)+' — '+esc(quiet.end):esc(proposal?.title||'一起定下寝室公约')}</b><small>${proposal?proposal.approvals.length+' / '+members.length+' 已确认':'从大家的诉求开始'}</small></div>${button(review?'去确认':proposal?'查看':'去共建','to-agreement','small')}</div>`;
     const ledger=bill?`<div class="home-line">${art('expenses')}<div><b>${esc(bill.title)}　¥${(bill.total_cents/100).toFixed(2)}</b><small>${bill.shares.length} 人分摊${share?' · 我的份额 ¥'+(share.cents/100).toFixed(2):''}</small></div>${link('明细','home-bill')}</div>`:'<p class="fineprint">暂无待结清账单</p>';
@@ -50,12 +47,12 @@ window.milkTheme = (() => {
         </div>
         <div class="milk-stack">
           ${card(review?'等你确认':pending?'等待室友确认':proposal?'已生效的公约':'寝室公约',agreement)}
-          ${card('室友此刻','<div class="home-people">'+people+'</div>',link('我的状态','manual'))}
+          ${card('寝室成员','<div class="home-people">'+people+'</div>')}
           ${card('公共账本',ledger,link('全部账单','home-ledger'))}
         </div>
       </div>`;
   }
-  return {starter,overview,agreementBody,task,account,settings,welcome,reviewPanel,clauseSource};
+  return {starter,overview,agreementBody,task,account,settings,welcome,reviewPanel,clauseSource,alarmPanel};
 })();
 
 function account(current,unread){
@@ -98,6 +95,84 @@ function welcome(){
       ${window.qt?button('粘贴邀请并加入','connection-join','secondary'):button('设备联机','to-connection','secondary')}</section>
     </div>${ui.error?`<p role="alert">${esc(ui.error)}</p>`:''}
   </main>`;
+}
+
+function alarmRepeatText(a){
+  const map={once:'仅一次',daily:'每天',weekdays:'工作日（周一至五）',weekends:'周末（周六日）',custom:'自定义'};
+  if(a.repeat==='once')return `仅一次 · ${a.date||'今天'}`;
+  if(a.repeat==='custom'){
+    const names=['周一','周二','周三','周四','周五','周六','周日'];
+    return '每周'+((a.weekdays||[]).map(d=>names[d]).filter(Boolean).join('、')||'未选');
+  }
+  return map[a.repeat]||a.repeat;
+}
+function alarmPanel(){
+  const items=ui.state.covenant_alarms||[];
+  const rows=items.length?items.map(a=>`<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:14px;background:${a.enabled?'#fffdf6':'#f5f6f3'};border:1px solid #ece7d5;margin-top:8px">
+    <div style="min-width:0">
+      <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
+        <strong style="font-size:20px;color:${a.enabled?'#164638':'#7b8a85'}">${esc(a.time)}</strong>
+        <span class="tag" style="background:${a.enabled?'#dff0d8':'#eceee9'};color:${a.enabled?'#205a49':'#667672'}">${esc(alarmRepeatText(a))}</span>
+      </div>
+      <p class="fineprint" style="margin:4px 0 0;color:${a.enabled?'#2d423c':'#8a9893'}">${esc(a.message||'寝室公约定时提醒')}</p>
+    </div>
+    <div class="inline-actions" style="flex:none">
+      <button type="button" class="btn small ${a.enabled?'':'secondary'}" data-action="alarm-toggle" data-id="${esc(a.id)}" data-enabled="${a.enabled?'0':'1'}">${a.enabled?'已开启':'已关闭'}</button>
+      <button type="button" class="btn small secondary" data-action="alarm-delete" data-id="${esc(a.id)}">删除</button>
+    </div>
+  </div>`).join(''):'<p class="fineprint">可选功能：按设定时间向全寝室设备发送一次公约广播提醒（类似手机闹钟）。</p>';
+  return `<section class="card panel"><div class="panel-title">${icon('bell',17)} 公约定时广播提醒（可选） ${button('+ 新增定时提醒','alarm-new','small')}</div>${rows}</section>`;
+}
+function openAlarmModal(){
+  const today=new Date();
+  const yyyy=today.getFullYear(),mm=String(today.getMonth()+1).padStart(2,'0'),dd=String(today.getDate()).padStart(2,'0');
+  const defDate=`${yyyy}-${mm}-${dd}`;
+  const activeProp=ui.state.proposals?.find(p=>p.id===ui.state.active_id);
+  const defMsg=activeProp?.title?`${activeProp.title}，请大家遵守约定哦～`:'晚上安静时间到啦，请记得戴耳机哦～';
+  const dayBtns=[['日',6],['一',0],['二',1],['三',2],['四',3],['五',4],['六',5]].map(([label,val])=>
+    `<label style="display:inline-flex;align-items:center;gap:4px;padding:6px 10px;border-radius:999px;border:1px solid #d7e3dc;cursor:pointer;font-size:13px"><input type="checkbox" class="alarm-wd" value="${val}" ${val<5?'checked':''}>${label}</label>`
+  ).join('');
+  openModal(`<div class="modal-header"><h2>新增公约定时广播提醒</h2><button class="close" type="button" data-action="close-modal">×</button></div>
+    <form id="covenant-alarm-form">
+      <div class="field"><label for="alarm-time">提醒时间（24 小时制）</label><input id="alarm-time" type="time" value="23:00" required></div>
+      <div class="field"><label for="alarm-repeat">重复周期</label>
+        <select id="alarm-repeat">
+          <option value="daily">每天</option>
+          <option value="weekdays">工作日（周一至周五）</option>
+          <option value="weekends">周末（周六、周日）</option>
+          <option value="once">仅一次（指定某一天）</option>
+          <option value="custom">自定义周几</option>
+        </select>
+      </div>
+      <div class="field" id="alarm-date-wrap" style="display:none"><label for="alarm-date">提醒日期</label><input id="alarm-date" type="date" value="${defDate}"></div>
+      <div class="field" id="alarm-days-wrap" style="display:none"><label>自定义提醒周期</label><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">${dayBtns}</div></div>
+      <div class="field"><label for="alarm-msg">广播提醒内容</label><input id="alarm-msg" maxlength="200" value="${esc(defMsg)}" required placeholder="到点后推送给全寝室成员的一句话"></div>
+      <div class="modal-footer"><button class="btn secondary" type="button" data-action="close-modal">取消</button><button class="btn" type="submit">保存定时提醒</button></div>
+    </form>`);
+  const repSel=document.getElementById('alarm-repeat');
+  const syncVisibility=()=>{
+    const v=repSel.value;
+    document.getElementById('alarm-date-wrap').style.display=v==='once'?'':'none';
+    document.getElementById('alarm-days-wrap').style.display=v==='custom'?'':'none';
+  };
+  repSel.addEventListener('change',syncVisibility);
+  syncVisibility();
+  document.getElementById('covenant-alarm-form').addEventListener('submit',async e=>{
+    e.preventDefault();
+    const repeat=repSel.value;
+    const weekdays=[...document.querySelectorAll('.alarm-wd:checked')].map(el=>Number(el.value));
+    if(repeat==='custom'&&!weekdays.length){toast('请至少选择一天');return;}
+    const payload={
+      enabled:true,
+      time:document.getElementById('alarm-time').value,
+      repeat,
+      date:repeat==='once'?document.getElementById('alarm-date').value:'',
+      weekdays:repeat==='custom'?weekdays:[],
+      message:document.getElementById('alarm-msg').value.trim(),
+    };
+    closeModal();
+    await act(()=>api('/covenant-alarms','POST',payload),'公约定时广播提醒已保存');
+  });
 }
 
 function agreementBody(p){
@@ -1050,7 +1125,7 @@ function settings(){
   if(id==='activity')return heading('寝室动态','',button('返回寝室','to-overview','secondary small'))+
     `<section class="panel">${events(30)}</section>`;
   const groups=[
-    ['我的设置',[['personal','个人与通知','bell'],['sensors','设备采集','pc']]],
+    ['我的设置',[['personal','个人与通知','bell']]],
     ['寝室管理',[['connection','成员与联机','users'],['models','模型与存储','spark'],['advanced','高级设置','settings']]]
   ];
   const tabs=groups.map(([group,items])=>`<div><span>${group}</span>${items.map(([key,label,glyph])=>{
@@ -1064,10 +1139,7 @@ function settings(){
       ${host?'':button('退出当前设备登录','logout','secondary small')}${localAccountControls()}
       ${characterPanel(s.identity)}
       ${achievementPanel(s.identity)}</section>${notificationPanel()}`,
-    sensors:()=>`<section class="panel"><div class="panel-title">参与状态判断的设备</div>
-      ${participationForm()}</section>`+
-      sensingPanel()+(s.identity?.edition==='developer'?`<section class="panel milk-people"><div class="panel-title">成员设备 ${hostSensingButton()}</div>${s.members.map(memberCard).join('')}</section>`:''),
-    connection:()=>cloudSyncCard(host)+connectionPage(true,memberSettings(s)),
+    connection:()=>`${ui.tour==='connection'&&ui.lesson>=0?practicePanel():''}${cloudSyncCard(host)}<div style="margin-top:18px;padding-top:14px;border-top:2px dashed #dce6df"><div style="display:flex;align-items:center;gap:8px;margin-bottom:10px"><strong style="font-size:16px;color:#164638">📡 方式二：局域网联机</strong><span class="tag" style="background:#eef3f0;color:#4a665b">同一 Wi-Fi · 需地址与配对码</span></div><p class="fineprint" style="margin-bottom:10px">无需云端服务器，室友连接同一宿舍 Wi-Fi 后，输入房主电脑的局域网 IP 地址与 10 位配对码即可直接联机。</p>${connectionPage(true,memberSettings(s))}</div>`,
     models:()=>'<div class="settings-caption">模型与存储</div>'+modelPanel(),
     advanced:()=>`<div class="settings-grid">
       ${s.identity?.edition==='developer'||s.clock.mode!=='real'?`<section class="panel"><div class="panel-title">寝室时间</div>
@@ -1078,13 +1150,9 @@ function settings(){
       ${s.identity.edition==='developer'?`<section class="panel"><div class="panel-title">本机身份</div>
         <label for="identity-select">当前成员</label>
         ${memberPicker()}
-        <p class="fineprint">本机可切换成员并以该身份操作。切换后会关闭当前聊天，并暂停原成员的电脑采集。</p>
+        <p class="fineprint">本机可切换成员并以该身份操作。切换后会关闭当前聊天。</p>
         <details id="seat-tools"><summary>同机演示</summary><div class="seat-links">${s.members.map(m=>`<a class="btn small secondary" href="/?seat=${encodeURIComponent(m.id)}" target="_blank" rel="noopener">${esc(m.name)}</a>`).join('')}</div>
-        ${s.simulate_devices?button('电脑切回模拟','simulate-pc','secondary small'):''}</details></section>`:''}
-      ${s.identity?.edition==='developer'?`<section class="panel settings-remind-panel"><div class="panel-title">提醒与判断</div>
-        ${button('按公约检查提醒','analyze','secondary','bell')}
-        ${s.analysis?`<p>${esc(s.analysis.source)} · ${esc(s.analysis.elapsed)} 秒</p><p>${esc(s.analysis.summary)}</p><p>${esc(s.analysis.blocked.join('；'))}</p>`:''}
-      </section>`:''}
+        </details></section>`:''}
       ${host&&s.identity?.member_id==='m1'?`<section class="panel"><div class="panel-title">数据备份与恢复</div>
         <div class="inline-actions">
           <button type="button" class="btn small secondary" data-action="export-backup">导出寝室备份</button>
@@ -1128,6 +1196,22 @@ document.addEventListener('click',event=>{
     openBossBattle();
     return;
   }
+  const alarmNew=event.target.closest('[data-action="alarm-new"]');
+  if(alarmNew){event.preventDefault();openAlarmModal();return;}
+  const alarmToggle=event.target.closest('[data-action="alarm-toggle"]');
+  if(alarmToggle){
+    event.preventDefault();
+    const id=alarmToggle.dataset.id,enabled=alarmToggle.dataset.enabled==='1';
+    act(()=>api('/covenant-alarms/'+encodeURIComponent(id)+'/toggle','PATCH',{enabled}),enabled?'已开启该定时提醒':'已关闭该定时提醒');
+    return;
+  }
+  const alarmDel=event.target.closest('[data-action="alarm-delete"]');
+  if(alarmDel){
+    event.preventDefault();
+    if(!window.confirm('确认删除这条公约定时广播提醒吗？'))return;
+    act(()=>api('/covenant-alarms/'+encodeURIComponent(alarmDel.dataset.id),'DELETE'),'已删除该定时提醒');
+    return;
+  }
   const cloudBtn=event.target.closest('[data-action^="cloud-"]');
   if(cloudBtn){
     event.preventDefault();
@@ -1136,7 +1220,14 @@ document.addEventListener('click',event=>{
   }
 });
 
-const cloudUi={loaded:false,linked:false,busy:false,base_url:'https://8.148.77.1:8766',username:'',member_name:'',last_sync_at:0,err:''};
+const cloudUi={loaded:false,linked:false,busy:false,base_url:'https://8.148.77.1:8766',username:'',member_name:'',last_sync_at:0,room:null,err:''};
+async function loadCloudRoom(){
+  if(!cloudUi.linked)return;
+  try{
+    const r=await fetch('/api/cloud-link/room');
+    if(r.ok){cloudUi.room=await r.json();render();}
+  }catch(_){}
+}
 async function loadCloudStatus(){
   if(cloudUi.loaded||cloudUi.busy)return;
   cloudUi.loaded=true;
@@ -1146,8 +1237,53 @@ async function loadCloudStatus(){
       const d=await r.json();
       Object.assign(cloudUi,{linked:!!d.linked,base_url:d.base_url||d.default_base||'https://8.148.77.1:8766',username:d.username||'',member_name:d.member_name||'',last_sync_at:d.last_sync_at||0,relay_active:!!d.relay_active,relay_model:d.relay_model||'',relay_error:d.relay_error||'',err:''});
       render();
+      if(cloudUi.linked)loadCloudRoom();
     }
   }catch(_){}
+}
+function cloudRoomBox(){
+  const rm=cloudUi.room;
+  if(!rm)return '<p class="fineprint" style="margin-top:10px">正在读取云端寝室信息…</p>';
+  if(rm.in_room){
+    const members=(rm.members||[]).map((m,idx)=>`<span class="tag" style="background:#f5f8f2;color:#1d4d3e;border:1px solid #d9e6dc">${idx+1}. ${esc(m.name)}${m.is_owner?'（房主）':''}${m.title?' · ✦'+esc(m.title):''}</span>`).join(' ');
+    const codeHtml=rm.is_owner&&rm.room_code
+      ? `<div style="margin-top:8px;padding:10px 12px;border-radius:12px;background:#fff8dc;border:1px solid #ecd580;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div><small style="color:#795013;display:block">寝室房间号（仅房主可见，发给室友即可直接加入）</small><strong style="font-size:20px;letter-spacing:3px;color:#164638">${esc(rm.room_code)}</strong></div>
+          <div class="inline-actions">
+            <button type="button" class="btn small" data-action="cloud-room-copy" data-code="${esc(rm.room_code)}">复制房间号</button>
+            <button type="button" class="btn small secondary" data-action="cloud-room-reset" ${cloudUi.busy?'disabled':''}>重置房间号</button>
+          </div>
+        </div>`
+      : `<p class="fineprint" style="margin-top:6px">你已加入「${esc(rm.room_name)}」（寝室房间号仅房主可见）。</p>`;
+    return `<div style="margin-top:12px;padding:12px;border-radius:14px;background:#f8fbf8;border:1px solid #dce8df">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <strong style="color:#164638">当前云端寝室：${esc(rm.room_name)}</strong>
+        <button type="button" class="btn small secondary" data-action="cloud-room-leave" ${cloudUi.busy?'disabled':''}>退出当前寝室</button>
+      </div>
+      ${codeHtml}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${members||'<span class="fineprint">暂无成员</span>'}</div>
+      <div style="display:grid;gap:8px;margin-top:10px;grid-template-columns:1fr auto;max-width:460px">
+        <input id="cloud-join-code" type="text" maxlength="12" placeholder="输入其他寝室房间号以切换加入">
+        <button type="button" class="btn small secondary" data-action="cloud-room-join" ${cloudUi.busy?'disabled':''}>加入其他寝室</button>
+      </div>
+      <div style="display:grid;gap:8px;margin-top:6px;grid-template-columns:1fr auto;max-width:460px">
+        <input id="cloud-create-name" type="text" maxlength="24" placeholder="新寝室名称（创建将先退出当前寝室）">
+        <button type="button" class="btn small secondary" data-action="cloud-room-create" ${cloudUi.busy?'disabled':''}>创建新寝室</button>
+      </div>
+    </div>`;
+  }
+  return `<div style="margin-top:12px;padding:12px;border-radius:14px;background:#f8fbf8;border:1px solid #dce8df">
+    <strong style="color:#164638">尚未加入云端寝室</strong>
+    <p class="fineprint" style="margin:4px 0 8px">创建寝室可获得独一无二的「寝室房间号」（仅房主可见）；或直接输入室友发来的房间号加入，无需填写服务器地址。</p>
+    <div style="display:grid;gap:8px;grid-template-columns:1fr auto;max-width:460px">
+      <input id="cloud-create-name" type="text" maxlength="24" value="${esc(ui.state.room_name||'我们的寝室')}" placeholder="输入寝室名称">
+      <button type="button" class="btn small" data-action="cloud-room-create" ${cloudUi.busy?'disabled':''}>创建寝室</button>
+    </div>
+    <div style="display:grid;gap:8px;margin-top:8px;grid-template-columns:1fr auto;max-width:460px">
+      <input id="cloud-join-code" type="text" maxlength="12" placeholder="输入 6 位寝室房间号（如 7K9M2A）">
+      <button type="button" class="btn small secondary" data-action="cloud-room-join" ${cloudUi.busy?'disabled':''}>加入寝室</button>
+    </div>
+  </div>`;
 }
 function cloudSyncCard(host){
   if(!host)return '';
@@ -1155,26 +1291,27 @@ function cloudSyncCard(host){
   const ts=cloudUi.last_sync_at?new Date(cloudUi.last_sync_at*1000).toLocaleString('zh-CN',{hour12:false}):'尚未同步';
   if(cloudUi.linked){
     return `<section class="panel" style="margin-bottom:14px">
-      <div class="panel-title">云端账号与跨端同步 <span class="badge" style="margin-left:8px;background:#dff0d8;color:#205a49">已连接云端 · ${esc(cloudUi.username)}</span></div>
-      <p class="fineprint">电脑端平时离线保存本地数据，联网时与手机端通过阿里云（<code>${esc(cloudUi.base_url)}</code>）实时双向同步；下方局域网联机照常可用。</p>
+      <div class="panel-title">☁️ 方式一：云端服务器联机 <span class="badge" style="margin-left:8px;background:#dff0d8;color:#205a49">已登录 · ${esc(cloudUi.username)}</span></div>
+      <p class="fineprint">跨网络互通（无需同 Wi-Fi，无需填地址）。本地存档与云端存档互不自动覆盖，可随时手动同步。</p>
       <p class="fineprint">最近同步：${esc(ts)}</p>
-      ${cloudUi.relay_active?`<p class="fineprint" style="color:#205a49;margin-top:4px">✦ 本地大模型中继在线：手机端可通过云端直接调用本机 Ollama（<code>${esc(cloudUi.relay_model)}</code>）</p>`:(state?.mode==='ollama'?`<p class="fineprint" style="color:#795013;margin-top:4px">本地模型中继待命：${esc(cloudUi.relay_error||'正在连接云端中继…')}</p>`:`<p class="fineprint" style="margin-top:4px">提示：在「模型与存储」切换为本地 Ollama 模型后，手机端即可自动通过云端免费调用本机模型。</p>`)}
+      ${cloudUi.relay_active?`<p class="fineprint" style="color:#205a49;margin-top:4px">✦ 本地大模型中继在线：手机端可通过云端直接调用本机 Ollama（<code>${esc(cloudUi.relay_model)}</code>）</p>`:(ui.state?.mode==='ollama'?`<p class="fineprint" style="color:#795013;margin-top:4px">本地模型中继待命：${esc(cloudUi.relay_error||'正在连接云端中继…')}</p>`:`<p class="fineprint" style="margin-top:4px">提示：在「模型与存储」切换为本地 Ollama 模型后，手机端即可自动通过云端免费调用本机模型。</p>`)}
       <div class="inline-actions" style="margin-top:8px">
         <button type="button" class="btn small" data-action="cloud-push" ${cloudUi.busy?'disabled':''}>${cloudUi.busy?'处理中…':'本地同步到云端'}</button>
         <button type="button" class="btn small secondary" data-action="cloud-pull" ${cloudUi.busy?'disabled':''}>云端覆盖本地存档</button>
         <button type="button" class="btn small secondary" data-action="cloud-logout" ${cloudUi.busy?'disabled':''}>退出云端（切回纯离线）</button>
       </div>
+      ${cloudRoomBox()}
       ${cloudUi.err?`<p class="fineprint" style="color:#b43a3a;margin-top:6px">${esc(cloudUi.err)}</p>`:''}
     </section>`;
   }
   return `<section class="panel" style="margin-bottom:14px">
-    <div class="panel-title">云端账号与跨端同步 <span class="badge" style="margin-left:8px;background:#fff4cc;color:#6c5310">当前离线本地模式</span></div>
-    <p class="fineprint">断网可照常离线使用并保存本地数据；登录或注册同一云端账号后，可与手机端随时双向同步（局域网联机完整保留）。</p>
+    <div class="panel-title">☁️ 方式一：云端服务器联机 <span class="badge" style="margin-left:8px;background:#fff4cc;color:#6c5310">推荐 · 仅需房间号</span></div>
+    <p class="fineprint">登录或注册云端账号后，可使用双存档同步，并通过「创建寝室 / 输入寝室房间号」跨网与室友联机（默认已内置云端服务器）。</p>
     <div style="display:grid;gap:8px;margin-top:10px;max-width:460px">
-      <input id="cloud-base" type="text" value="${esc(cloudUi.base_url)}" placeholder="云端地址 https://8.148.77.1:8766">
       <input id="cloud-user" type="text" value="${esc(cloudUi.username)}" placeholder="账号（1-20 个字符）">
       <input id="cloud-pass" type="password" placeholder="密码（6 位以上）">
       <input id="cloud-nick" type="text" placeholder="昵称（注册新账号时选填）">
+      <details style="font-size:12px;color:#637672"><summary style="cursor:pointer">高级：自定义云端服务器地址（默认已配置）</summary><input id="cloud-base" type="text" value="${esc(cloudUi.base_url)}" style="margin-top:6px" placeholder="https://8.148.77.1:8766"></details>
       <div class="inline-actions">
         <button type="button" class="btn small" data-action="cloud-login" ${cloudUi.busy?'disabled':''}>${cloudUi.busy?'处理中…':'登录云端账号'}</button>
         <button type="button" class="btn small secondary" data-action="cloud-register" ${cloudUi.busy?'disabled':''}>注册新云端账号</button>
@@ -1185,8 +1322,17 @@ function cloudSyncCard(host){
 }
 async function handleCloudAction(action){
   if(cloudUi.busy)return;
+  if(action==='cloud-room-copy'){
+    const code=cloudUi.room?.room_code||'';
+    if(code){navigator.clipboard?.writeText(code).catch(()=>{});toast('已复制寝室房间号：'+code);}
+    return;
+  }
   if(action==='cloud-push'&&!window.confirm('确认将当前电脑本地存档上传为该账号的云端存档吗？云端原有存档将被本机数据覆盖。'))return;
   if(action==='cloud-pull'&&!window.confirm('确认用该账号的云端存档覆盖当前电脑本地存档吗？本机尚未上传的数据将被替换。'))return;
+  if(action==='cloud-room-create'&&cloudUi.room?.in_room&&!window.confirm('你当前已在寝室「'+cloudUi.room.room_name+'」中，创建新寝室必须先退出当前寝室。确认继续？'))return;
+  if(action==='cloud-room-join'&&cloudUi.room?.in_room&&!window.confirm('加入新寝室将先退出当前寝室「'+cloudUi.room.room_name+'」。确认继续？'))return;
+  if(action==='cloud-room-leave'&&!window.confirm('确认退出当前云端寝室吗？（你的个人宠物和成就存档不受影响）'))return;
+  if(action==='cloud-room-reset'&&!window.confirm('重置后旧的寝室房间号将立即失效，确认生成新房间号？'))return;
   let body=null;
   if(action==='cloud-login'||action==='cloud-register'){
     const base_url=(document.getElementById('cloud-base')?.value||'').trim()||cloudUi.base_url;
@@ -1197,31 +1343,45 @@ async function handleCloudAction(action){
     if(!username){cloudUi.err='请输入账号（1-20 个字符）';toast(cloudUi.err);render();return;}
     if(password.length<6){cloudUi.err='密码至少需要 6 位';toast(cloudUi.err);render();return;}
     body={base_url,username,password,nickname};
+  }else if(action==='cloud-room-create'){
+    const room_name=(document.getElementById('cloud-create-name')?.value||'').trim()||'我们的寝室';
+    body={room_name};
+  }else if(action==='cloud-room-join'){
+    const room_code=(document.getElementById('cloud-join-code')?.value||'').trim();
+    if(room_code.length<4){cloudUi.err='请输入有效的寝室房间号';toast(cloudUi.err);render();return;}
+    body={room_code};
   }
   cloudUi.busy=true;cloudUi.err='';render();
   try{
     let resp;
-    if(action==='cloud-push'){
-      resp=await fetch('/api/cloud-link/push',{method:'POST'});
-    }else if(action==='cloud-pull'){
-      resp=await fetch('/api/cloud-link/pull',{method:'POST'});
-    }else if(action==='cloud-logout'){
-      resp=await fetch('/api/cloud-link/logout',{method:'POST'});
-    }else{
+    if(action==='cloud-push')resp=await fetch('/api/cloud-link/push',{method:'POST'});
+    else if(action==='cloud-pull')resp=await fetch('/api/cloud-link/pull',{method:'POST'});
+    else if(action==='cloud-logout')resp=await fetch('/api/cloud-link/logout',{method:'POST'});
+    else if(action==='cloud-room-create')resp=await fetch('/api/cloud-link/room/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    else if(action==='cloud-room-join')resp=await fetch('/api/cloud-link/room/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    else if(action==='cloud-room-leave')resp=await fetch('/api/cloud-link/room/leave',{method:'POST'});
+    else if(action==='cloud-room-reset')resp=await fetch('/api/cloud-link/room/reset-code',{method:'POST'});
+    else{
       const url=action==='cloud-register'?'/api/cloud-link/register':'/api/cloud-link/login';
       resp=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     }
     const data=await resp.json().catch(()=>({}));
     if(!resp.ok)throw new Error(data.detail||('请求失败 HTTP '+resp.status));
     if(action==='cloud-logout'){
-      cloudUi.linked=false;cloudUi.last_sync_at=0;toast('已切回纯离线本地模式，本地数据已保留');
+      cloudUi.linked=false;cloudUi.last_sync_at=0;cloudUi.room=null;toast('已切回纯离线本地模式，本地数据已保留');
+    }else if(action.startsWith('cloud-room-')){
+      cloudUi.room=data;
+      const msg=action==='cloud-room-create'?'已创建寝室，专属房间号：'+data.room_code:action==='cloud-room-join'?'已成功加入寝室「'+data.room_name+'」':action==='cloud-room-reset'?'已重置新房间号：'+data.room_code:'已退出当前云端寝室';
+      toast(msg);
+      if(typeof refresh==='function')await refresh();
     }else{
       cloudUi.linked=true;
       if(data.username)cloudUi.username=data.username;
       if(data.base_url)cloudUi.base_url=data.base_url;
       if(data.synced_at)cloudUi.last_sync_at=data.synced_at;
-      const msg=action==='cloud-push'?'已将本地存档上传覆盖至云端':action==='cloud-pull'?'已用云端存档覆盖本地存档':'云端账号登录成功，请选择上传或拉取存档';
+      const msg=action==='cloud-push'?'已将本地存档上传覆盖至云端':action==='cloud-pull'?'已用云端存档覆盖本地存档':'云端账号登录成功，现在可创建或输入房间号加入寝室';
       toast(msg);
+      loadCloudRoom();
       if(action==='cloud-pull'&&typeof refresh==='function')await refresh();
     }
   }catch(e){
@@ -1336,7 +1496,7 @@ function starter(){
   const steps=ui.state.identity?.starter;
   const growth=ui.state.identity?.growth;
   if(!steps||ui.state.mode==='unconfigured'||ui.state.room_setup_pending||ui.inbox||ui.page==='room')return '';
-  const tasks=[['agreement','制定寝室公约'],['affairs','记账与结清'],['settings','试换头像和昵称']];
+  const tasks=[['agreement','制定寝室公约'],['affairs','记账与结清'],['settings','试换头像和昵称'],['connection','体验成员联机（云端/局域网）']];
   const finished=tasks.every(([key])=>steps.includes(key));
   const pending=!finished||['daily','weekly'].some(period=>growth?.[period]?.some(item=>!item.done));
   const pet=activeManualPet(growth);
@@ -1414,7 +1574,8 @@ function manualRow({key,title,done,xp,count,target},starter){
     duty:'<path d="M26 3L17 18"/><path fill="#ffda83" d="M14 14L23 19L19 32Q9 29 4 23Z"/><path d="M11 27l4-5m0 7 3-5"/>',
     agreement:'<path fill="#ffda83" d="M7 6l21-2 1 26-23 1z"/><path fill="#fffbea" d="M11 3l-1 5 13-1-1-5z"/><path d="M11 14l12-1M11 19l7-1M17 24l3 2 6-6"/>',
     affairs:'<path fill="#a3cfb2" d="M7 5l21-2 1 26-21 2z"/><path d="M12 5l1 25M5 11h4M5 17h4M5 24h4"/><circle fill="#ffda74" cx="24" cy="21" r="9"/><path d="M21 17l3 4 3-4M21 22h6M24 21v5"/>',
-    settings:'<path fill="#f5c0a4" d="M3 10Q2 7 7 7L30 6Q33 6 33 10L32 28 4 29Z"/><path fill="#fffbea" d="M13 9l1-6 9-1 1 7z"/><circle cx="13" cy="16" r="3" fill="#fffbea"/><path d="M8 24q5-10 10 0M22 15h7M22 20h5"/>'
+    settings:'<path fill="#f5c0a4" d="M3 10Q2 7 7 7L30 6Q33 6 33 10L32 28 4 29Z"/><path fill="#fffbea" d="M13 9l1-6 9-1 1 7z"/><circle cx="13" cy="16" r="3" fill="#fffbea"/><path d="M8 24q5-10 10 0M22 15h7M22 20h5"/>',
+    connection:'<circle cx="11" cy="13" r="4" fill="#a3cfb2"/><circle cx="25" cy="13" r="4" fill="#ffda83"/><path d="M5 27q6-8 12 0M19 27q6-8 12 0M15 13h6"/>'
   };
   const tag=starter?'button':'div';
   return `<${tag} class="manual-row" ${starter?`data-action="starter-visit" data-step="${key}"`:''}>
@@ -1449,6 +1610,11 @@ const exercises={
     ['.frog-avatars','选一个喜欢的头像试试。'],
     ['.field','试着输入一个昵称，看看室友会怎样称呼你。'],
     ['.practice-submit','点「预览资料」，看看头像和昵称的搭配。','预览资料']
+  ],
+  connection:[
+    ['.practice-mode','宿伴支持两种联机方式：先选一种试试看！☁️ 云端模式只需输入 6 位寝室房间号即可跨网加入；📡 局域网模式适合同 Wi-Fi 下通过 IP 和配对码直连。'],
+    ['.field','试着输入一个示范房间号（如 7K9M2A）或寝室名，体验加入/创建流程。'],
+    ['.practice-submit','点「模拟联机预览」，查看联机成功后的寝室成员状态。','模拟联机预览']
   ]
 };
 
@@ -1473,7 +1639,11 @@ function practicePanel(){
       <div class="field practice-money"><label for="trial-amount">总金额（元）</label><input id="trial-amount" type="number" min="0.01" max="999999.99" step="0.01" required></div>
       <fieldset class="practice-members"><legend>参与分账成员</legend>${ui.state.members.map(m=>`<label><input type="checkbox" name="participant" value="${esc(m.id)}"> ${esc(m.name)}</label>`).join('')}</fieldset>`,
     settings:`<fieldset class="frog-avatars"><legend>我的头像</legend>${avatarChoices(me().avatar).map(([id,label])=>`<label><input type="radio" name="trialAvatar" value="${esc(id)}">${avatar({...me(),avatar:id})}${label}</label>`).join('')}</fieldset>
-      <div class="field"><label for="trial-text">我的昵称</label><input id="trial-text" maxlength="20" required></div>`
+      <div class="field"><label for="trial-text">我的昵称</label><input id="trial-text" maxlength="20" required></div>`,
+    connection:`<fieldset class="practice-mode"><legend>选择联机方式</legend>
+      <label><input type="radio" name="trialNet" value="cloud" checked> ☁️ 云端服务器联机（推荐 · 仅需 6 位房间号，支持双存档同步）</label><br>
+      <label><input type="radio" name="trialNet" value="lan"> 📡 局域网联机（同 Wi-Fi · 需房主局域网 IP + 10 位配对码）</label></fieldset>
+      <div class="field"><label for="trial-text">示例房间号或寝室名称</label><input id="trial-text" maxlength="20" value="7K9M2A" required></div>`
   };
   return `<div id="practice-panel"><strong>奶蛙陪练 · 仅预览</strong>${forms[key]}
     <div class="practice-submit">${button(exercises[key].find(step=>step[0]==='.practice-submit')[2],'practice-next','small')}</div><section class="practice-result" hidden></section></div>`;
@@ -1499,6 +1669,10 @@ function practiceResult(panel,step,final){
     });
     body=`<b>${final?'已归档账单':step===4?'分摊预览':'公共账单'} · ${title}</b><p>合计 ¥${(cents/100).toFixed(2)}</p>${rows.join('')}`;
     ui.preview='全部结清啦！以后可以在公共记账下方的「已归档账单」查到它。';
+  }else if(ui.tour==='connection'){
+    const mode=panel.querySelector('input[name="trialNet"]:checked')?.value==='lan'?'📡 局域网联机（同 Wi-Fi）':'☁️ 云端服务器联机（房间号）';
+    body=`<b>联机方式预览 · ${mode}</b><p>目标标识：${title}</p><p>正式联机时：云端模式在上方登录账号后创建/输入房间号即可；局域网模式在下方开启局域网并交换 10 位配对码。</p>`;
+    ui.preview='学会啦！随时可以在「设置 → 成员与联机」自由选择云端房间号或局域网联机。';
   }else{
     const label=panel.querySelector(':checked').closest('label').lastChild.textContent.trim();
     body=`<b>资料预览</b><p>${esc(label)} · ${title}</p>`;

@@ -200,6 +200,29 @@ internal object OfflineStore {
             ?.put("equipped_title", title)
     }
 
+    // Alarm endpoints are separate from /mobile/sync. Keep drafts scoped to this archive.
+    fun changeAlarm(ctx: Context, original: JSONObject, path: String, data: JSONObject, method: String): JSONObject {
+        val state = JSONObject(original.toString())
+        val alarms = state.array("covenant_alarms")
+        if (method == "POST") {
+            require(alarms.length() < 20) { "最多设置 20 条公约定时提醒" }
+            alarms.put(JSONObject(data.toString()).put("id", "local_" + UUID.randomUUID()))
+        } else {
+            val id = path.split('/')[2]
+            val item = state.rows("covenant_alarms").first { it.getString("id") == id }
+            if (method == "DELETE") {
+                state.put("covenant_alarms", JSONArray(state.rows("covenant_alarms").filterNot { it === item }))
+            } else item.put("enabled", data.getBoolean("enabled"))
+        }
+        saveState(ctx, state)
+        return state
+    }
+
+    fun retainAlarmDrafts(local: JSONObject, latest: JSONObject) {
+        local.rows("covenant_alarms").filter { it.optString("id").startsWith("local_") }
+            .forEach { latest.array("covenant_alarms").put(it) }
+    }
+
     fun mutate(ctx: Context, original: JSONObject, actor: String, path: String, data: JSONObject, method: String): JSONObject {
         val state = JSONObject(original.toString())
         val sync = pending(ctx)
@@ -379,10 +402,12 @@ internal object OfflineStore {
         return payload
     }
 
+    private val starterXp = mapOf("agreement" to 30, "affairs" to 30, "settings" to 30, "connection" to 20)
+
     // PC stores starter XP separately from the frog's character balance.
     private fun characterBalances(growth: JSONObject?): JSONArray {
         val available = growth?.optJSONObject("available")
-        val bonus = if (available == null) 0 else (3 - available.length()).coerceIn(0, 3) * 30
+        val bonus = if (available == null) 0 else starterXp.filterKeys { !available.has(it) }.values.sum()
         return JSONArray(growth?.rows("characters").orEmpty().filter { it.optBoolean("unlocked") }.map {
             val key = it.optString("key")
             val xp = it.optInt("xp") - if (key == "milk_frog") bonus else 0
@@ -431,11 +456,11 @@ internal object OfflineStore {
             val growth = handbookGrowth(state, true)
             val steps = bundle.strings("starter_steps")
             val available = JSONObject()
-            for (step in listOf("agreement", "affairs", "settings"))
-                if (step !in steps) available.put(step, 30)
+            for ((step, xp) in starterXp)
+                if (step !in steps) available.put(step, xp)
             growth.put("available", available)
             growth.put("characters", JSONArray(bundle.rows("characters").map {
-                val bonus = if (it.optString("key") == "milk_frog") steps.size * 30 else 0
+                val bonus = if (it.optString("key") == "milk_frog") starterXp.filterKeys { it in steps }.values.sum() else 0
                 JSONObject(it.toString()).put("unlocked", true).put("xp", it.optInt("xp") + bonus)
             }))
             updateRoster(state, growth)

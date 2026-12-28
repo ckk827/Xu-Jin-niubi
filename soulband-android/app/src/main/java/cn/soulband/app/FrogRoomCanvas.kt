@@ -68,6 +68,10 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
     private var angle = 0f
     private var line = ""
     private var visible = false
+    private val visibleBounds = Rect()
+    private val scrollListener = android.view.ViewTreeObserver.OnScrollChangedListener {
+        updateVisibility(isShown && windowVisibility == VISIBLE && getGlobalVisibleRect(visibleBounds))
+    }
     private var pausedAt = 0L
     private var lightCheck = 0L
     private var night = false
@@ -169,12 +173,14 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        viewTreeObserver.addOnScrollChangedListener(scrollListener)
         if (sound == null) sound = RoomSound(context).also { it.muted = muted }
         load()
     }
 
     override fun onDetachedFromWindow() {
-        visible = false
+        viewTreeObserver.removeOnScrollChangedListener(scrollListener)
+        updateVisibility(false)
         sound?.release()
         sound = null
         release()
@@ -183,6 +189,21 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
+        updateVisibility(isVisible && isShown && windowVisibility == VISIBLE)
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        updateVisibility(isAttachedToWindow && isShown && windowVisibility == VISIBLE)
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        updateVisibility(isAttachedToWindow && isShown && visibility == VISIBLE)
+    }
+
+    private fun updateVisibility(isVisible: Boolean) {
+        if (visible == isVisible) return
         visible = isVisible
         val now = SystemClock.uptimeMillis()
         if (isVisible) {
@@ -499,6 +520,7 @@ internal class FrogRoomCanvasView(context: Context) : View(context) {
 
 
     override fun onDraw(canvas: Canvas) {
+        if (!visible) return
         val spritesA = sheetA ?: return
         val spritesB = sheetB ?: return
         val now = SystemClock.uptimeMillis()

@@ -13,7 +13,7 @@ internal class RoomSound(private val context: Context) {
         }
 
     private val pool = SoundPool.Builder()
-        .setMaxStreams(4)
+        .setMaxStreams(6)
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_GAME)
@@ -22,6 +22,7 @@ internal class RoomSound(private val context: Context) {
         )
         .build()
 
+    private val lastPlay = mutableMapOf<String, Long>()
     private val loaded = mutableMapOf<String, Int>()
     private val ready = mutableSetOf<Int>()
     private val pending = mutableMapOf<Int, Float>()
@@ -49,6 +50,9 @@ internal class RoomSound(private val context: Context) {
 
     fun play(name: String) {
         if (muted || name.isBlank()) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - (lastPlay[name] ?: -60L) < 60L) return
+        lastPlay[name] = now
         if (name == "dance") {
             playMusic("dance")
             return

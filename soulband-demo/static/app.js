@@ -153,7 +153,7 @@ function modeTag(){return `<span class="mode-tag ${['ollama','external'].include
 function empty(text,name='leaf'){return `<div class="empty">${icon(name,27)}${text}</div>`;}
 function button(text,action,kind='',name='',attrs=''){return `<button type="button" class="btn ${kind}" data-action="${action}" ${attrs} ${ui.busy?'disabled':''}>${name?icon(name,15):''}${text}</button>`;}
 function guide(title,steps,hint){return `<section class="guide" aria-label="${esc(title)}"><div class="guide-title">${icon('spark',15)}${esc(title)}</div><div class="guide-steps">${steps.map(([text,state],i)=>`${i?'<span class="guide-arrow">›</span>':''}<span class="guide-step ${state||''}">${state==='done'?icon('check',12):''}${esc(text)}</span>`).join('')}</div><p class="guide-hint">${hint}</p></section>`;}
-function go(page){ui.tour=null;ui.bookOpen=false;ui.page=page;ui.inbox=false;render();if(page==='connection')loadConnection();window.scrollTo({top:0,behavior:'smooth'});}
+function go(page){ui.tour=null;ui.bookOpen=false;ui.page=page;ui.inbox=false;pendingPaint=false;render();if(page==='connection')loadConnection();window.scrollTo({top:0,behavior:'smooth'});}
 
 const busyLabels={analysis:'判断寝室状态并安排提醒',proposal:'综合需求生成公约草案'};
 function busyBarText(runtime){
@@ -279,7 +279,7 @@ async function refresh(force=true){
 async function act(fn, success, busyText){
   if(ui.busy){toast('正在处理，请稍候。');return;}
   ui.busy=true;
-  document.querySelectorAll('button[data-action]:not(#starter-slot *)').forEach(b=>b.disabled=true);
+  document.querySelectorAll('button[data-action]:not(#starter-slot *):not(.nav [data-action="nav"])').forEach(b=>b.disabled=true);
   document.body.setAttribute('aria-busy','true');
   showActionBusy(busyText);
   try{const result=await fn();ui.busy=false;hideActionBusy();await refresh();if(success)toast(typeof success==='function'?success(result):success);return result;}
@@ -349,7 +349,7 @@ function paint(){
   </aside><main class="main"><header class="topbar"><div class="crumb">${esc(roomName)} ${icon('chevron',12)} <b>${ui.inbox?'提醒收件箱':esc(pages[ui.page][0])}</b></div>
     ${window.milkTheme?'':`    <div class="top-actions"><button class="btn small secondary model-connection-shortcut" data-action="to-models">${icon('spark',15)}切换模型来源</button>${modeTag()}${ui.state.identity?.seat?`<span class="tag" title="这台电脑上的独立演示座位 ${esc(ui.member)}">同机座位 · ${esc(current.name)}</span>`:''}<button class="inbox-button" type="button" data-action="inbox" title="我的提醒" aria-label="我的提醒">${icon('bell',20)}${unread?`<span class="count">${unread}</span>`:''}</button><div class="identity">${avatar(current)}<select id="identity-select" aria-label="切换演示成员身份">${ui.state.members.map(m=>`<option value="${m.id}" ${m.id===ui.member?'selected':''}>${m.name} · 演示身份</option>`).join('')}</select></div></div>`}
 
-  </header><div class="content ${!ui.inbox&&['agreement','affairs'].includes(ui.page)?'reading-page':''}">${ui.error?`<div class="error-bar">${esc(ui.error)}</div>`:''}${ui.state.runtime.error?`<div class="error-bar">${esc(ui.state.runtime.error)} ${button('重新判断','analyze','small secondary')}</div>`:''}
+  </header><div class="content ${!ui.inbox&&['agreement','affairs'].includes(ui.page)?'reading-page':''}" data-page-view="${ui.inbox?'inbox':esc(ui.page)}">${ui.error?`<div class="error-bar">${esc(ui.error)}</div>`:''}${ui.state.runtime.error?`<div class="error-bar">${esc(ui.state.runtime.error)}</div>`:''}
   ${ui.inbox?inboxPage():({room:()=>heading((typeof activeManualPet==='function'?activeManualPet(ui.state.identity?.growth)?.name:'奶蛙')+'的小屋')+'<div id="frog-room-slot"></div>',overview:overviewPage,models:modelsPage,agreement:agreementPage,affairs:affairsPage,workflows:workflowPage,private:()=>window.milkTheme?(heading((typeof activeManualPet==='function'?activeManualPet(ui.state.identity?.growth)?.name:'奶蛙')+'的小屋')+'<div id="frog-room-slot"></div>'):privatePage(),settings:settingsPage,connection:connectionPage}[ui.page])()}
   </div></main></div><div id="starter-slot">${guide}</div>`);
   syncGuide();
@@ -513,6 +513,7 @@ function agreementPage(){
   ${p?`${milk?milk.agreementBody(p):`<h3 class="proposal-title">${esc(p.title)}</h3>${p.conflicts.length?`<div class="conflict">待协商，暂不能确认：<br>${p.conflicts.map(esc).join('<br>')}</div>`:''}${p.clauses.map((c,i)=>`<div class="clause-block"><h3>${esc(c.title)}</h3><p>${esc(c.text)}</p><div class="clause-details">${c.kind!=='quiet'?'<small>共同文字约定 · 当前不根据设备状态自动执行</small>':''}${c.kind==='quiet'?`<small>${icon('moon',12)} 提醒适用时段：${esc(c.start)} — ${esc(c.end)}<br>${esc(scopeLabel(c))}</small>`:''}<small>${window.milkTheme?milkTheme.clauseSource(c):'来源：'+(c.sources.map(esc).join('、')||'人工补充，待审核')}</small></div></div>`).join('')}`}
   ${window.milkTheme?milkTheme.reviewPanel(p,isLatest&&p.status==="draft"):`<div class="approval-list">${ui.state.members.map(m=>`<span class="approval ${p.approvals.includes(m.id)?'done':''}">${p.approvals.includes(m.id)?icon('check',12):icon('clock',12)}${esc(m.name)}${titleBadge(m)} · ${p.approvals.includes(m.id)?'已确认':'待审核'}</span>`).join('')}</div>` }<div class="form-footer">${button('修改为新版本','revise','secondary small','edit',`data-id="${p.id}" ${!isLatest?'disabled data-fixed-disabled="true"':''}`)}<button type="button" class="btn" data-action="approve" data-id="${p.id}" ${disabled?'disabled data-fixed-disabled="true"':''}>${icon('check',15)}${isActive?'已全员确认生效':milk&&p.status!=='draft'?'此版本不可确认':milk&&p.conflicts.length?'需先解决分歧':p.approvals.includes(ui.member)?'你已确认此版本':'以'+esc(me().name)+'身份确认'}</button></div>${milk?'':'<p class="fineprint mt-3">修改后需全员重新确认。</p>'}`:milk?(ui.state.demands.length?'':'') :empty('先提交公开诉求<br>再生成可审核的共同公约','users')}
 ${milk?`<div class="draft-action">${button(p||questions.length?'重新生成草案':'生成公约草案','generate',p?'small secondary':'small','spark',modelBusy||!ui.state.demands.length?'disabled data-fixed-disabled="true"':'')}</div>`: `  <div class="mt-5">${button(modelBusy?'模型正在自动判断，稍候再生成':(p||questions.length?'重新综合需求生成草案':'综合需求，生成公约草案'),'generate','full-width ghost','spark',modelBusy?'disabled data-fixed-disabled="true"':'')}</div>` }</section>
+${milk?.alarmPanel?milk.alarmPanel():''}
 </div></div>`;
 }
 

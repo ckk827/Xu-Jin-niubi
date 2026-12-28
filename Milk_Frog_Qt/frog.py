@@ -454,7 +454,7 @@ class Frog(QWidget):
     def showEvent(self,event):
         self.resume_audio()
         if not self.timer.isActive():
-            self.timer.start(40 if self.action=="idle" else 16)
+            self.timer.start(50 if self.action=="idle" else 25)
         super().showEvent(event)
 
     def hideEvent(self,event):
@@ -566,16 +566,22 @@ class Frog(QWidget):
         clip = self.sender()
         if name and clip is self.clips.get(name) and clip.status() == QSoundEffect.Status.Ready:
             self.pending_effect = None
-            if self.action == name and self.isVisible() and self.sound and not self.quiet:
+            if self.sound and not self.quiet and (self.isVisible() or getattr(self, "_force_pending_effect", False)):
+                self._force_pending_effect = False
+                if clip.isPlaying():
+                    clip.stop()
                 clip.play()
 
-    def play_effect(self,name):
-        clip=self.clips.get(name)
-        if self.isVisible() and self.sound and not self.quiet and clip is not None:
+    def play_effect(self, name, *, force=False):
+        clip = self.clips.get(name)
+        if (self.isVisible() or force) and self.sound and not self.quiet and clip is not None:
             if name in self.stale_effects or (name in self.sources and clip.status() in (QSoundEffect.Status.Error, QSoundEffect.Status.Null)):
                 clip = self.load_effect(name)
-            if name in SIGNATURES and name in self.sources and clip.status() != QSoundEffect.Status.Ready:
+            if name in self.sources and clip.status() == QSoundEffect.Status.Loading:
                 self.pending_effect = name
+                self._force_pending_effect = bool(force)
+                return
+            if clip.status() != QSoundEffect.Status.Ready:
                 return
             if clip.isPlaying():
                 clip.stop()

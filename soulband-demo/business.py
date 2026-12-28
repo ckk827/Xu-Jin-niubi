@@ -86,7 +86,7 @@ def register_local(body: Registration, request: Request, response: Response):
 
 
 @router.put("/starter/{step}")
-def complete_starter(step: Literal["agreement","affairs","settings"], request: Request):
+def complete_starter(step: Literal["agreement","affairs","settings","connection"], request: Request):
     if not request.state.local_demo or request.state.member_id!="m1":
         raise HTTPException(403, "仅限本机账户")
     changed = False

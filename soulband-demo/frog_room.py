@@ -298,8 +298,8 @@ class FrogRoom(QWidget):
         self.direction = 1
         self.pose = None
         self.timer = QTimer(self)
-        self.timer.setTimerType(Qt.PreciseTimer)
-        self.timer.setInterval(16)
+        self.timer.setTimerType(Qt.CoarseTimer)
+        self.timer.setInterval(33)
         self.timer.timeout.connect(self.step)
         self.react("wave")
 
@@ -818,7 +818,7 @@ class FrogRoom(QWidget):
         if getattr(self, "action", None) == "dance":
             self.pet.stop_dance()
         self.previous = self.pose
-        self.timer.setInterval(16)
+        self.timer.setInterval(33)
         self.action = action if action in DURATION or action in ("doze", "yard") else "idle"
         self.start = clock()
         scene_sound = {"capy_bubbles": "capy_bubbles", "capy_splash": "capy_splash",
@@ -948,19 +948,11 @@ class FrogRoom(QWidget):
     def play_room_effect(self, name):
         if not self.pet.sound or self.pet.quiet:
             return
-        if self.pet.isVisible():
-            self.pet.play_effect(name)
+        if self.pet.isVisible() or self.isVisible():
+            self.pet.play_effect(name, force=True)
             clip = self.pet.clips.get(name)
             if clip is not None:
                 self.room_clips[name] = clip
-        elif self.isVisible():
-            # Opening chat hides the desktop pet, whose play_effect checks visibility.
-            clip = self.pet.clips.get(name)
-            if clip is not None:
-                if name in self.pet.stale_effects:
-                    clip = self.pet.load_effect(name)
-                self.room_clips[name] = clip
-                clip.play()
 
     def advance_custom(self):
         transitions = {

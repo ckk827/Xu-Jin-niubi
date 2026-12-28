@@ -97,7 +97,12 @@ internal fun MainActivity.openHandbook() = with(ui) {
     })
 
     for ((period, heading) in listOf("daily" to "每日修炼", "weekly" to "每周修炼", "starter" to "新手修炼")) {
-        val quests = growth.rows(period)
+        val quests = growth.rows(period).toMutableList()
+        if (period == "starter" && quests.none { it.optString("key") == "connection" }) {
+            val available = growth.optJSONObject("available")
+            quests.add(json("key" to "connection", "title" to "体验成员联机（云端/局域网）",
+                "xp" to 20, "done" to (available != null && !available.has("connection"))))
+        }
         if (quests.isEmpty()) continue
         body.add(row().apply {
             addView(label(heading, 17, BRAND, true))
@@ -115,12 +120,17 @@ internal fun MainActivity.openHandbook() = with(ui) {
                     add(label(title + count, 14, INK, true))
                     add(badge("+${quest.optInt("xp")} XP", 0xFFFFE39A.toInt(), BROWN), 5, false)
                 }, flex().apply { marginEnd = dp(8) })
+                if (quest.optString("key") == "connection") setOnClickListener {
+                    dialog.dismiss()
+                    navigateToQuest(4, connection = true)
+                }
                 if (quest.optBoolean("done")) {
                     addView(badge("✓ 已完成", BRAND_SOFT, BRAND))
                 } else {
                     addView(pill("去完成", BUTTER) {
                         dialog.dismiss()
-                        navigateToQuest(questTab(quest.optString("key")))
+                        val key = quest.optString("key")
+                        navigateToQuest(questTab(key), connection = key == "connection")
                     })
                 }
             })

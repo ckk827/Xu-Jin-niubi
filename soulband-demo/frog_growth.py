@@ -15,7 +15,7 @@ from storage import LOCAL_TZ
 router = APIRouter(prefix="/api/growth")
 
 LEVEL_XP = (0, 20, 50, 90)
-STARTER_XP = {"agreement": 30, "affairs": 30, "settings": 30}
+STARTER_XP = {"agreement": 30, "affairs": 30, "settings": 30, "connection": 20}
 
 
 @dataclass(frozen=True)
@@ -313,7 +313,7 @@ def duty_done(state, conn, item, owner, now=None):
 
 
 @router.put("/starter/{step}")
-def local_starter(step: Literal["agreement", "affairs", "settings"], request: Request):
+def local_starter(step: Literal["agreement", "affairs", "settings", "connection"], request: Request):
     """Invited members keep their starter progress in their own local database."""
     owner_mobile = (request.state.member_id == "m1"
                     and getattr(request.state, "platform", None) == "android")
