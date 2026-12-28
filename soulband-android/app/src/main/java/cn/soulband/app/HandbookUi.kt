@@ -120,18 +120,16 @@ internal fun MainActivity.openHandbook() = with(ui) {
                     add(label(title + count, 14, INK, true))
                     add(badge("+${quest.optInt("xp")} XP", 0xFFFFE39A.toInt(), BROWN), 5, false)
                 }, flex().apply { marginEnd = dp(8) })
-                if (quest.optString("key") == "connection") setOnClickListener {
+                val key = quest.optString("key")
+                fun openQuest() {
                     dialog.dismiss()
-                    navigateToQuest(4, connection = true)
+                    navigateToQuest(questTab(key), openDorm = key == "connection")
                 }
+                if (key == "connection") setOnClickListener { openQuest() }
                 if (quest.optBoolean("done")) {
                     addView(badge("✓ 已完成", BRAND_SOFT, BRAND))
                 } else {
-                    addView(pill("去完成", BUTTER) {
-                        dialog.dismiss()
-                        val key = quest.optString("key")
-                        navigateToQuest(questTab(key), connection = key == "connection")
-                    })
+                    addView(pill("去完成", BUTTER) { openQuest() })
                 }
             })
         }

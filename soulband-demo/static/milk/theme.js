@@ -1125,8 +1125,8 @@ function settings(){
   if(id==='activity')return heading('寝室动态','',button('返回寝室','to-overview','secondary small'))+
     `<section class="panel">${events(30)}</section>`;
   const groups=[
-    ['我的设置',[['personal','个人与通知','bell']]],
-    ['寝室管理',[['connection','成员与联机','users'],['models','模型与存储','spark'],['advanced','高级设置','settings']]]
+    ['我的设置',[['personal','个人与通知','bell'],['account','账号与存档','shield']]],
+    ['寝室管理',[['connection','寝室联机','users'],['models','模型与存储','spark'],['advanced','高级设置','settings']]]
   ];
   const tabs=groups.map(([group,items])=>`<div><span>${group}</span>${items.map(([key,label,glyph])=>{
     const target=['connection','models'].includes(key)?`data-action="to-${key}"`:`data-action="settings-section" data-section="${key}"`;
@@ -1139,7 +1139,8 @@ function settings(){
       ${host?'':button('退出当前设备登录','logout','secondary small')}${localAccountControls()}
       ${characterPanel(s.identity)}
       ${achievementPanel(s.identity)}</section>${notificationPanel()}`,
-    connection:()=>`${ui.tour==='connection'&&ui.lesson>=0?practicePanel():''}${cloudSyncCard(host)}<div style="margin-top:18px;padding-top:14px;border-top:2px dashed #dce6df"><div style="display:flex;align-items:center;gap:8px;margin-bottom:10px"><strong style="font-size:16px;color:#164638">📡 方式二：局域网联机</strong><span class="tag" style="background:#eef3f0;color:#4a665b">同一 Wi-Fi · 需地址与配对码</span></div><p class="fineprint" style="margin-bottom:10px">无需云端服务器，室友连接同一宿舍 Wi-Fi 后，输入房主电脑的局域网 IP 地址与 10 位配对码即可直接联机。</p>${connectionPage(true,memberSettings(s))}</div>`,
+    account:()=>cloudAccountCard(host),
+    connection:()=>`${ui.tour==='connection'&&ui.lesson>=0?practicePanel():''}${netConnectPanel(host,s)}`,
     models:()=>'<div class="settings-caption">模型与存储</div>'+modelPanel(),
     advanced:()=>`<div class="settings-grid">
       ${s.identity?.edition==='developer'||s.clock.mode!=='real'?`<section class="panel"><div class="panel-title">寝室时间</div>
@@ -1212,6 +1213,19 @@ document.addEventListener('click',event=>{
     act(()=>api('/covenant-alarms/'+encodeURIComponent(alarmDel.dataset.id),'DELETE'),'已删除该定时提醒');
     return;
   }
+  const netTab=event.target.closest('[data-action="net-tab"]');
+  if(netTab){
+    event.preventDefault();
+    cloudUi.netTab=netTab.dataset.tab==='lan'?'lan':'cloud';
+    render();
+    return;
+  }
+  const goAcc=event.target.closest('[data-action="go-cloud-account"]');
+  if(goAcc){
+    event.preventDefault();
+    ui.page='settings';ui.settingsSection='account';render();
+    return;
+  }
   const cloudBtn=event.target.closest('[data-action^="cloud-"]');
   if(cloudBtn){
     event.preventDefault();
@@ -1220,7 +1234,7 @@ document.addEventListener('click',event=>{
   }
 });
 
-const cloudUi={loaded:false,linked:false,busy:false,base_url:'https://8.148.77.1:8766',username:'',member_name:'',last_sync_at:0,room:null,err:''};
+const cloudUi={loaded:false,linked:false,busy:false,netTab:'cloud',base_url:'https://8.148.77.1:8766',username:'',member_name:'',last_sync_at:0,room:null,err:''};
 async function loadCloudRoom(){
   if(!cloudUi.linked)return;
   try{
@@ -1241,7 +1255,47 @@ async function loadCloudStatus(){
     }
   }catch(_){}
 }
+function cloudAccountCard(host){
+  if(!host)return '<section class="panel"><div class="panel-title">账号与云端存档</div><p class="fineprint">请在宿伴本机端管理云端账号与存档同步。</p></section>';
+  if(!cloudUi.loaded)setTimeout(loadCloudStatus,0);
+  const ts=cloudUi.last_sync_at?new Date(cloudUi.last_sync_at*1000).toLocaleString('zh-CN',{hour12:false}):'尚未同步';
+  if(cloudUi.linked){
+    return `<section class="panel">
+      <div class="panel-title">账号与云端存档 <span class="badge" style="margin-left:8px;background:#dff0d8;color:#205a49">已登录 · ${esc(cloudUi.username)}</span></div>
+      <p class="fineprint">每个账号独立拥有本地存档与云端存档，互不自动覆盖，可随时手动确认同步；宠物进度与成就称号跟随账号保存。</p>
+      <p class="fineprint">最近同步：${esc(ts)}</p>
+      ${cloudUi.relay_active?`<p class="fineprint" style="color:#205a49;margin-top:4px">✦ 本地大模型中继在线：手机端可通过云端直接调用本机 Ollama（<code>${esc(cloudUi.relay_model)}</code>）</p>`:(ui.state?.mode==='ollama'?`<p class="fineprint" style="color:#795013;margin-top:4px">本地模型中继待命：${esc(cloudUi.relay_error||'正在连接云端中继…')}</p>`:`<p class="fineprint" style="margin-top:4px">提示：在「模型与存储」切换为本地 Ollama 后，手机端即可自动通过云端免费调用本机模型。</p>`)}
+      <div class="inline-actions" style="margin-top:10px">
+        <button type="button" class="btn small" data-action="cloud-push" ${cloudUi.busy?'disabled':''}>${cloudUi.busy?'处理中…':'本地同步到云端'}</button>
+        <button type="button" class="btn small secondary" data-action="cloud-pull" ${cloudUi.busy?'disabled':''}>云端覆盖本地存档</button>
+        <button type="button" class="btn small secondary" data-action="cloud-logout" ${cloudUi.busy?'disabled':''}>退出账号（切回纯离线）</button>
+      </div>
+      ${cloudUi.err?`<p class="fineprint" style="color:#b43a3a;margin-top:6px">${esc(cloudUi.err)}</p>`:''}
+    </section>`;
+  }
+  return `<section class="panel">
+    <div class="panel-title">账号与云端存档 <span class="badge" style="margin-left:8px;background:#fff4cc;color:#6c5310">当前离线本地模式</span></div>
+    <p class="fineprint">登录或注册账号后，可启用本地/云端双存档同步，并可在「寝室管理 → 寝室联机」中通过 6 位房间号加入或创建云端寝室。</p>
+    <div style="display:grid;gap:8px;margin-top:10px;max-width:460px">
+      <input id="cloud-user" type="text" value="${esc(cloudUi.username)}" placeholder="账号（1-20 个字符）">
+      <input id="cloud-pass" type="password" placeholder="密码（6 位以上）">
+      <input id="cloud-nick" type="text" placeholder="昵称（注册新账号时选填）">
+      <div class="inline-actions">
+        <button type="button" class="btn small" data-action="cloud-login" ${cloudUi.busy?'disabled':''}>${cloudUi.busy?'处理中…':'登录云端账号'}</button>
+        <button type="button" class="btn small secondary" data-action="cloud-register" ${cloudUi.busy?'disabled':''}>注册新账号</button>
+      </div>
+    </div>
+    ${cloudUi.err?`<p class="fineprint" style="color:#b43a3a;margin-top:6px">${esc(cloudUi.err)}</p>`:''}
+  </section>`;
+}
 function cloudRoomBox(){
+  if(!cloudUi.linked){
+    return `<div style="margin-top:10px;padding:14px;border-radius:14px;background:#fffbf0;border:1px solid #efe2b8">
+      <strong style="color:#164638">请先登录账号再使用云端寝室</strong>
+      <p class="fineprint" style="margin:6px 0 10px">账号与联机已分开管理：登录你的云端账号后，即可在这里创建寝室生成 6 位房间号，或直接输入室友房间号加入。</p>
+      <button type="button" class="btn small" data-action="go-cloud-account">前往「账号与存档」登录</button>
+    </div>`;
+  }
   const rm=cloudUi.room;
   if(!rm)return '<p class="fineprint" style="margin-top:10px">正在读取云端寝室信息…</p>';
   if(rm.in_room){
@@ -1273,52 +1327,38 @@ function cloudRoomBox(){
     </div>`;
   }
   return `<div style="margin-top:12px;padding:12px;border-radius:14px;background:#f8fbf8;border:1px solid #dce8df">
-    <strong style="color:#164638">尚未加入云端寝室</strong>
-    <p class="fineprint" style="margin:4px 0 8px">创建寝室可获得独一无二的「寝室房间号」（仅房主可见）；或直接输入室友发来的房间号加入，无需填写服务器地址。</p>
+    <strong style="color:#164638">云端寝室房间</strong>
+    <p class="fineprint" style="margin:4px 0 8px">创建寝室可获得独一无二的「寝室房间号」（仅房主可见）；或直接输入室友发来的 6 位房间号加入，无需填写服务器地址。</p>
     <div style="display:grid;gap:8px;grid-template-columns:1fr auto;max-width:460px">
-      <input id="cloud-create-name" type="text" maxlength="24" value="${esc(ui.state.room_name||'我们的寝室')}" placeholder="输入寝室名称">
-      <button type="button" class="btn small" data-action="cloud-room-create" ${cloudUi.busy?'disabled':''}>创建寝室</button>
+      <input id="cloud-join-code" type="text" maxlength="12" placeholder="输入 6 位寝室房间号（如 7K9M2A）">
+      <button type="button" class="btn small" data-action="cloud-room-join" ${cloudUi.busy?'disabled':''}>加入寝室</button>
     </div>
     <div style="display:grid;gap:8px;margin-top:8px;grid-template-columns:1fr auto;max-width:460px">
-      <input id="cloud-join-code" type="text" maxlength="12" placeholder="输入 6 位寝室房间号（如 7K9M2A）">
-      <button type="button" class="btn small secondary" data-action="cloud-room-join" ${cloudUi.busy?'disabled':''}>加入寝室</button>
+      <input id="cloud-create-name" type="text" maxlength="24" value="${esc(ui.state.room_name||'我们的寝室')}" placeholder="输入新寝室名称">
+      <button type="button" class="btn small secondary" data-action="cloud-room-create" ${cloudUi.busy?'disabled':''}>创建寝室</button>
     </div>
   </div>`;
 }
-function cloudSyncCard(host){
-  if(!host)return '';
-  if(!cloudUi.loaded)setTimeout(loadCloudStatus,0);
-  const ts=cloudUi.last_sync_at?new Date(cloudUi.last_sync_at*1000).toLocaleString('zh-CN',{hour12:false}):'尚未同步';
-  if(cloudUi.linked){
-    return `<section class="panel" style="margin-bottom:14px">
-      <div class="panel-title">☁️ 方式一：云端服务器联机 <span class="badge" style="margin-left:8px;background:#dff0d8;color:#205a49">已登录 · ${esc(cloudUi.username)}</span></div>
-      <p class="fineprint">跨网络互通（无需同 Wi-Fi，无需填地址）。本地存档与云端存档互不自动覆盖，可随时手动同步。</p>
-      <p class="fineprint">最近同步：${esc(ts)}</p>
-      ${cloudUi.relay_active?`<p class="fineprint" style="color:#205a49;margin-top:4px">✦ 本地大模型中继在线：手机端可通过云端直接调用本机 Ollama（<code>${esc(cloudUi.relay_model)}</code>）</p>`:(ui.state?.mode==='ollama'?`<p class="fineprint" style="color:#795013;margin-top:4px">本地模型中继待命：${esc(cloudUi.relay_error||'正在连接云端中继…')}</p>`:`<p class="fineprint" style="margin-top:4px">提示：在「模型与存储」切换为本地 Ollama 模型后，手机端即可自动通过云端免费调用本机模型。</p>`)}
-      <div class="inline-actions" style="margin-top:8px">
-        <button type="button" class="btn small" data-action="cloud-push" ${cloudUi.busy?'disabled':''}>${cloudUi.busy?'处理中…':'本地同步到云端'}</button>
-        <button type="button" class="btn small secondary" data-action="cloud-pull" ${cloudUi.busy?'disabled':''}>云端覆盖本地存档</button>
-        <button type="button" class="btn small secondary" data-action="cloud-logout" ${cloudUi.busy?'disabled':''}>退出云端（切回纯离线）</button>
-      </div>
+function netConnectPanel(host,s){
+  if(host&&!cloudUi.loaded)setTimeout(loadCloudStatus,0);
+  const isCloud=cloudUi.netTab!=='lan';
+  const seg=`<div role="tablist" aria-label="联机方式切换" style="display:grid;grid-template-columns:1fr 1fr;gap:0;padding:4px;border-radius:14px;background:#eef3ec;border:1px solid #d5e2d8;margin-bottom:14px">
+    <button type="button" role="tab" aria-selected="${isCloud}" data-action="net-tab" data-tab="cloud" style="border:0;border-radius:10px;padding:10px 14px;font-size:14px;font-weight:700;cursor:pointer;background:${isCloud?'#1b5c49':'transparent'};color:${isCloud?'#fff':'#2b5548'}">☁️ 云端服务器（推荐）</button>
+    <button type="button" role="tab" aria-selected="${!isCloud}" data-action="net-tab" data-tab="lan" style="border:0;border-radius:10px;padding:10px 14px;font-size:14px;font-weight:700;cursor:pointer;background:${!isCloud?'#1b5c49':'transparent'};color:${!isCloud?'#fff':'#2b5548'}">📡 局域网联机（同 Wi-Fi）</button>
+  </div>`;
+  if(isCloud){
+    return `<section class="panel">${seg}
+      <p class="fineprint">跨网络互通，无需同 Wi-Fi，默认连接宿伴云端服务器，输入 6 位房间号即可加入寝室。</p>
       ${cloudRoomBox()}
+      <details style="margin-top:12px;font-size:12px;color:#637672"><summary style="cursor:pointer">高级：云端服务器地址（默认已配置）</summary>
+        <input id="cloud-base" type="text" value="${esc(cloudUi.base_url)}" style="margin-top:6px;max-width:460px" placeholder="https://8.148.77.1:8766">
+      </details>
       ${cloudUi.err?`<p class="fineprint" style="color:#b43a3a;margin-top:6px">${esc(cloudUi.err)}</p>`:''}
     </section>`;
   }
-  return `<section class="panel" style="margin-bottom:14px">
-    <div class="panel-title">☁️ 方式一：云端服务器联机 <span class="badge" style="margin-left:8px;background:#fff4cc;color:#6c5310">推荐 · 仅需房间号</span></div>
-    <p class="fineprint">登录或注册云端账号后，可使用双存档同步，并通过「创建寝室 / 输入寝室房间号」跨网与室友联机（默认已内置云端服务器）。</p>
-    <div style="display:grid;gap:8px;margin-top:10px;max-width:460px">
-      <input id="cloud-user" type="text" value="${esc(cloudUi.username)}" placeholder="账号（1-20 个字符）">
-      <input id="cloud-pass" type="password" placeholder="密码（6 位以上）">
-      <input id="cloud-nick" type="text" placeholder="昵称（注册新账号时选填）">
-      <details style="font-size:12px;color:#637672"><summary style="cursor:pointer">高级：自定义云端服务器地址（默认已配置）</summary><input id="cloud-base" type="text" value="${esc(cloudUi.base_url)}" style="margin-top:6px" placeholder="https://8.148.77.1:8766"></details>
-      <div class="inline-actions">
-        <button type="button" class="btn small" data-action="cloud-login" ${cloudUi.busy?'disabled':''}>${cloudUi.busy?'处理中…':'登录云端账号'}</button>
-        <button type="button" class="btn small secondary" data-action="cloud-register" ${cloudUi.busy?'disabled':''}>注册新云端账号</button>
-      </div>
-    </div>
-    ${cloudUi.err?`<p class="fineprint" style="color:#b43a3a;margin-top:6px">${esc(cloudUi.err)}</p>`:''}
-  </section>`;
+  return `<section class="panel">${seg}
+    <p class="fineprint" style="margin-bottom:10px">无需云端服务器，室友连接同一宿舍 Wi-Fi 后，填写房主电脑的局域网地址与 10 位配对码即可直接联机。</p>
+  </section>${connectionPage(true,memberSettings(s))}`;
 }
 async function handleCloudAction(action){
   if(cloudUi.busy)return;
@@ -1612,16 +1652,20 @@ const exercises={
     ['.practice-submit','点「预览资料」，看看头像和昵称的搭配。','预览资料']
   ],
   connection:[
-    ['.practice-mode','宿伴支持两种联机方式：先选一种试试看！☁️ 云端模式只需输入 6 位寝室房间号即可跨网加入；📡 局域网模式适合同 Wi-Fi 下通过 IP 和配对码直连。'],
-    ['.field','试着输入一个示范房间号（如 7K9M2A）或寝室名，体验加入/创建流程。'],
-    ['.practice-submit','点「模拟联机预览」，查看联机成功后的寝室成员状态。','模拟联机预览']
+    ['.practice-mode','宿伴支持两种联机方式：☁️ 云端服务器联机（跨网互通，输入 6 位房间号即可加入）与 📡 局域网联机（同 Wi-Fi 下填地址和配对码直连）。先试着选一种！'],
+    ['.field','输入一个示例 6 位房间号（如 7K9M2A）或寝室名称，看看加入寝室需要什么信息。'],
+    ['.practice-submit','点「预览联机流程」，模拟一次加入/创建寝室。','预览联机流程'],
+    ['.practice-result','确认联机方式与需求项：云端模式只需房间号，局域网模式需房主 IP 与 10 位配对码。','模拟加入寝室']
   ]
 };
 
 function practiceNote(){
   const steps=exercises[ui.tour],n=ui.lesson;
   const preview=n===steps.length;
-  const tip=n<0?`先点导航里的「${pages[ui.tour][0]}」。`:preview?ui.preview:steps[n][1];
+  const navTip=ui.tour==='connection'
+    ?((ui.page==='settings'||ui.page==='connection')?'再点左侧菜单里的「寝室联机」。':'先点顶部导航里的「设置」，我们去认识云端和局域网两种联机方式。')
+    :`先点导航里的「${pages[ui.tour][0]}」。`;
+  const tip=n<0?navTip:preview?ui.preview:steps[n][1];
   return `<svg id="practice-shade" class="guide-shade" aria-hidden="true"><path fill="#0b251f" fill-opacity=".79" fill-rule="evenodd"/></svg><aside class="guide-note" aria-label="奶蛙指引">
     <b><img src="/static/milk/frog.png" width="40" alt="奶蛙"> 练习模式 · ${n+2} / ${steps.length+2}</b>
     <p aria-live="polite">${esc(tip)}</p>
@@ -1670,9 +1714,11 @@ function practiceResult(panel,step,final){
     body=`<b>${final?'已归档账单':step===4?'分摊预览':'公共账单'} · ${title}</b><p>合计 ¥${(cents/100).toFixed(2)}</p>${rows.join('')}`;
     ui.preview='全部结清啦！以后可以在公共记账下方的「已归档账单」查到它。';
   }else if(ui.tour==='connection'){
-    const mode=panel.querySelector('input[name="trialNet"]:checked')?.value==='lan'?'📡 局域网联机（同 Wi-Fi）':'☁️ 云端服务器联机（房间号）';
-    body=`<b>联机方式预览 · ${mode}</b><p>目标标识：${title}</p><p>正式联机时：云端模式在上方登录账号后创建/输入房间号即可；局域网模式在下方开启局域网并交换 10 位配对码。</p>`;
-    ui.preview='学会啦！随时可以在「设置 → 成员与联机」自由选择云端房间号或局域网联机。';
+    const isLan=panel.querySelector('input[name="trialNet"]:checked')?.value==='lan';
+    const mode=isLan?'📡 局域网联机（同 Wi-Fi）':'☁️ 云端服务器联机（推荐 · 房间号）';
+    const status=final?'已成功加入寝室 · 联机就绪':'联机信息核对';
+    body=`<b>${status} · ${mode}</b><p>${isLan?'需要：房主局域网地址 + 10 位配对码':'只需要：6 位寝室房间号（无需填服务器地址）'}</p><p>示例标识：${title}</p>`;
+    ui.preview='学会啦！云端账号和存档在「账号与存档」管理，云端/局域网两种联机方式随时可在「寝室联机」顶部左右切换。';
   }else{
     const label=panel.querySelector(':checked').closest('label').lastChild.textContent.trim();
     body=`<b>资料预览</b><p>${esc(label)} · ${title}</p>`;

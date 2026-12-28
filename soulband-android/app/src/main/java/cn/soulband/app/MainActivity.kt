@@ -12,6 +12,9 @@ import java.time.LocalTime
 import java.util.Locale
 import java.util.concurrent.Executors
 
+private const val ACCOUNT_PANEL = "账号与云端存档"
+private const val DORM_PANEL = "寝室联机"
+
 class MainActivity : Activity() {
     internal val ui = MilkTheme(this)
     internal var state = JSONObject()
@@ -72,7 +75,7 @@ class MainActivity : Activity() {
             if (error is java.net.SocketException || error is java.net.SocketTimeoutException ||
                 error is java.net.UnknownHostException || error is java.io.EOFException) {
                 connected = false
-                if (offline != null) offline() else failed("暂时无法连接寝室，请检查网络")
+                if (offline != null) offline() else failed("寝室联机暂时不可用，请检查网络")
             } else failed(error.message ?: "连接失败，请检查寝室宿主")
         }, done)
         return true
@@ -178,8 +181,8 @@ class MainActivity : Activity() {
     }
 
     internal val activePet get() = petRoom.active()
-    internal fun navigateToQuest(index: Int, connection: Boolean = false) =
-        render(index, openConnection = connection)
+    internal fun navigateToQuest(index: Int, openDorm: Boolean = false) =
+        render(index, openPanel = if (openDorm) DORM_PANEL else null)
     internal fun refreshModelPanel() {
         if (tab == 4) render(4, true)
     }
@@ -423,13 +426,13 @@ class MainActivity : Activity() {
         if (paired) refresh(automatic = true)
     }
 
-    private fun render(index: Int, preserve: Boolean = false, openConnection: Boolean = false): Unit = with(ui) {
+    private fun render(index: Int, preserve: Boolean = false, openPanel: String? = null): Unit = with(ui) {
         saveConnection?.invoke()
         saveConnection = null
         live = null
         reminderSummary = null
         if (index != tab) expanded.clear()
-        if (openConnection) expanded["连接寝室"] = true
+        if (openPanel != null) expanded[openPanel] = true
         val offset = if (preserve) content.getChildAt(0)?.scrollY ?: 0 else 0
         tab = index
         header.text = state.optString("room_name").ifBlank { "我们的寝室" }
@@ -449,7 +452,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(ctx).apply { isFillViewport = true; addView(page) }
         content.addView(scroll, -1, -1)
         when {
-            tab == 4 -> settings(page, openConnection)
+            tab == 4 -> settings(page, openPanel)
             tab == 1 -> petRoom.show(page)
             people.isEmpty() -> page.card("等待同步寝室信息").add(pill("重新连接") { refresh() })
             tab == 0 -> overview(page)
@@ -757,13 +760,13 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun settings(page: LinearLayout, openConnection: Boolean) = with(ui) {
+    private fun settings(page: LinearLayout, openPanel: String?) = with(ui) {
         val me = member(actor)
         val identity = state.optJSONObject("identity")
         profileHero(page, me, identity, connected)
         val items = achievements(identity)
         val count = items.count { it.optBoolean("unlocked") }
-        fun panel(title: String, summary: String, initial: Boolean = false): LinearLayout {
+        fun panel(title: String, summary: String): LinearLayout {
             val box = page.card()
             box.pad(14, 8)
             val headerRow = row()
@@ -782,7 +785,8 @@ class MainActivity : Activity() {
             headerRow.addView(arrow)
             box.add(headerRow)
             box.add(body)
-            expand(expanded[title] ?: initial)
+            expand(expanded[title] == true)
+            if (title == openPanel) box.post { (page.parent as? ScrollView)?.smoothScrollTo(0, box.top) }
             headerRow.setOnClickListener {
                 android.transition.TransitionManager.beginDelayedTransition(page,
                     android.transition.AutoTransition().apply { duration = 90 })
@@ -790,31 +794,24 @@ class MainActivity : Activity() {
             }
             return body
         }
-        profilePicker(panel("个人资料与头像", "修改资料"), me)
-        val chars = identity?.optJSONObject("growth")?.rows("characters").orEmpty()
-        val unlockedPets = chars.count { it.optBoolean("unlocked") }.coerceAtLeast(1)
-        val totalPets = if (chars.any { it.optString("key") == "soy_milk" && it.optBoolean("unlocked") }) 6 else 5
-        petRoster(panel("奶家伙伴", "已解锁 $unlockedPets / $totalPets"), identity)
-        medalGrid(panel("成就与称号", "已解锁 $count / ${items.size}"), items, identity)
-        modelConfigSection(panel("模型与 AI 配置", DirectLlm.summary(ctx, state, connected).take(24)))
+        profilePicker(panel("个人资料", "修改资料"), me)
+        val cloud = paired && !usingLan
+        val lan = paired && usingLan
+        val ascii = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        fun asciiField(title: String, value: String) = field(title, value).apply {
+            inputType = ascii
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII
+        }
+        val cloudAddress = asciiField("云端服务器地址", cloudDraft ?: Store.get(ctx, "cloud_address").ifBlank {
+            if (cloud) Store.get(ctx, "base").ifBlank { defaultCloudBase } else defaultCloudBase
+        })
+        val account = panel(ACCOUNT_PANEL, if (cloud) "已登录" else "离线模式")
         val pending = OfflineStore.pendingCount(ctx)
-        val syncStatus = when {
-            !paired -> "离线本地模式（数据已保存在本机）"
-            legacyHost && pending > 0 -> "宿主不支持同步（待同步 $pending 项）"
-            pending > 0 -> "离线模式（待同步 $pending 项）"
-            !connected -> "离线模式（暂无待同步项）"
-            usingLan -> "局域网已连接"
-            else -> "云端已同步 · ${name(actor)}"
-        }
-        val connect = panel("连接寝室", if (paired) "已登录" else "本地模式", !paired || pending > 0)
-        if (openConnection) connect.post {
-            val scroll = page.parent as? ScrollView
-            scroll?.smoothScrollTo(0, (connect.parent as View).top)
-        }
-        connect.add(badge(syncStatus, if (connected && pending == 0) BRAND_SOFT else BUTTER), full = false)
-        if (paired && !usingLan) {
-            cloudRooms(connect)
-            connect.add(row().apply {
+        var saveAccount: (() -> Unit)? = null
+        if (cloud) {
+            account.add(label("当前账号：${Store.get(ctx, "member_name").ifBlank { name(actor) }}", 16, INK, true))
+            if (pending > 0) account.add(badge("待同步 $pending 项", BUTTER), full = false)
+            account.add(row().apply {
                 addView(pill("本地同步到云端", BRAND) {
                     confirm("确认将当前手机本地存档上传覆盖该账号的云端存档？云端原有存档将被本机数据替换。") { pushArchiveToCloud() }
                 }, spaced())
@@ -822,23 +819,73 @@ class MainActivity : Activity() {
                     confirm("确认用该账号的云端存档覆盖当前手机本地存档？本机尚未上传的数据将被替换。") { pullArchiveFromCloud() }
                 }, spaced())
             })
+            account.add(pill("退出账号（切回离线）", DANGER_SOFT) {
+                confirm("退出账号并保留本机数据？") { logout() }
+            })
+        } else {
+            account.add(label("每个账号独立拥有本地与云端双存档，可随时手动确认同步；宠物进度和成就称号跟随账号保存。"))
+            val user = asciiField("账号 (1-20 个字符)", userDraft)
+            val password = field("密码 (6 位以上)").apply {
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            val nickname = field("昵称 (注册时选填)", nickDraft)
+            account.add(user)
+            account.add(password, 0)
+            account.add(nickname, 0)
+            saveAccount = {
+                userDraft = user.text.toString()
+                nickDraft = nickname.text.toString()
+            }
+            fun authenticate(register: Boolean) {
+                cloudAuth(cloudAddress.text.toString(), user.text.toString(), password.text.toString(),
+                    nickname.text.toString(), register)
+            }
+            account.add(row().apply {
+                addView(pill("登录", BRAND) { authenticate(false) }, spaced())
+                addView(pill("注册新账号", BRAND_SOFT) { authenticate(true) }, spaced())
+            })
         }
-        val ascii = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-        val address = field("服务器地址 https://地址:8766", if (lanMode) lanDraft ?: Store.get(ctx, "lan_address").ifBlank { Store.get(ctx, "base") }
-            else cloudDraft ?: Store.get(ctx, "cloud_address").ifBlank { if (usingLan) defaultCloudBase else Store.get(ctx, "base").ifBlank { defaultCloudBase } }).apply {
-            inputType = ascii
-            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII
+
+        val connect = panel(DORM_PANEL, when {
+            cloud -> "云端房间"
+            lan -> "局域网已连"
+            else -> "未联机"
+        })
+        val modes = row().apply {
+            background = shape(0xFFEEF3EC.toInt(), 13, 0xFFD5E2D8.toInt())
+            pad(3)
         }
-        val modeRow = column()
-        val modeBody = column()
-        val userInput = field("账号（1-20 个字符）", userDraft).apply {
-            inputType = ascii
-            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII
+        connect.add(modes)
+        val cloudBody = column()
+        val lanBody = column()
+        connect.add(cloudBody)
+        connect.add(lanBody)
+        cloudBody.add(label("跨网互通，默认连接宿伴云端服务器，输入 6 位房间号即可加入寝室。"))
+        val rooms = column()
+        if (cloud) {
+            cloudBody.add(rooms, 0)
+        } else {
+            val tip = cloudBody.card(fill = BUTTER)
+            tip.add(label("请先在「账号与云端存档」登录云端账号，再创建或加入云端寝室。"))
+            tip.add(pill("前往「账号与云端存档」登录", BRAND) {
+                expanded[DORM_PANEL] = false
+                render(4, openPanel = ACCOUNT_PANEL)
+            })
         }
-        val passInput = field("密码（6 位以上）", "").apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        cloudAddress.visibility = View.GONE
+        val advanced = pill("高级：云端服务器地址 ▸", BG) {}
+        advanced.setOnClickListener {
+            val show = cloudAddress.visibility == View.GONE
+            cloudAddress.visibility = if (show) View.VISIBLE else View.GONE
+            advanced.text = if (show) "高级：云端服务器地址 ▾" else "高级：云端服务器地址 ▸"
         }
-        val nickInput = field("昵称（注册时选填）", nickDraft)
+        cloudBody.add(advanced, full = false)
+        cloudBody.add(cloudAddress)
+
+        lanBody.add(label("同一宿舍 Wi-Fi 下直连电脑宿主，需填写房主局域网地址与 10 位配对码。"))
+        val lanAddress = asciiField("局域网地址 https://地址:8766", lanDraft ?: Store.get(ctx, "lan_address").ifBlank {
+            if (usingLan) Store.get(ctx, "base") else ""
+        })
         val allow = CheckBox(ctx).apply {
             setText(R.string.allow_http_test)
             textSize = 13f
@@ -851,62 +898,50 @@ class MainActivity : Activity() {
             filters = arrayOf(InputFilter.LengthFilter(10))
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII
         }
+        lanBody.add(lanAddress)
+        lanBody.add(allow, 0)
+        lanBody.add(code, 0)
+        lanBody.add(pill("使用配对码绑定这台手机", BRAND) {
+            pair(lanAddress.text.toString(), code.text.toString().trim().uppercase(), allow.isChecked)
+        })
+        if (lan) {
+            if (pending > 0) lanBody.add(badge(if (legacyHost) "宿主不支持同步（待同步 $pending 项）" else "待同步 $pending 项", BUTTER))
+            lanBody.add(pill("解除局域网绑定", DANGER_SOFT) {
+                confirm("解除局域网绑定并保留本机数据？") { logout() }
+            })
+        }
         saveConnection = {
-            if (lanMode) lanDraft = address.text.toString() else cloudDraft = address.text.toString()
+            saveAccount?.invoke()
+            cloudDraft = cloudAddress.text.toString()
+            lanDraft = lanAddress.text.toString()
             codeDraft = code.text.toString()
-            userDraft = userInput.text.toString()
-            nickDraft = nickInput.text.toString()
             httpDraft = allow.isChecked
         }
-        fun switchMode(lan: Boolean) {
-            if (lan == lanMode) return
-            saveConnection?.invoke()
-            lanMode = lan
-            address.setText(if (lan) lanDraft ?: Store.get(ctx, "lan_address")
-                else cloudDraft ?: Store.get(ctx, "cloud_address").ifBlank { defaultCloudBase })
-        }
-        fun renderConnectMode() {
-            modeRow.removeAllViews()
-            modeBody.removeAllViews()
-            modeRow.add(pill("☁️ 云端服务器（推荐 · 房间号）", if (!lanMode) BRAND else BG) { switchMode(false); renderConnectMode() })
-            modeRow.add(pill("📡 局域网联机（同 Wi-Fi）", if (lanMode) BRAND else BG) { switchMode(true); renderConnectMode() })
-            if (!lanMode) {
-                modeBody.add(label("跨网互通，默认连接云端服务器，无需填地址。登录账号后可同步双存档，并创建或输入 6 位房间号加入寝室。"))
-                address.visibility = if (address.text.toString() == defaultCloudBase) View.GONE else View.VISIBLE
-                modeBody.add(pill("云端服务器地址 ▾", BG) {
-                    address.visibility = if (address.visibility == View.GONE) View.VISIBLE else View.GONE
-                }, full = false)
-                modeBody.add(address)
-                modeBody.add(userInput)
-                modeBody.add(passInput, 0)
-                modeBody.add(nickInput, 0)
-                modeBody.add(row().apply {
-                    addView(pill("登录", BRAND) {
-                        cloudAuth(address.text.toString(), userInput.text.toString(), passInput.text.toString(), "", false, allow.isChecked)
-                    }, spaced())
-                    addView(pill("注册新账号", BRAND_SOFT) {
-                        cloudAuth(address.text.toString(), userInput.text.toString(), passInput.text.toString(), nickInput.text.toString(), true, allow.isChecked)
-                    }, spaced())
-                })
-            } else {
-                modeBody.add(label("同一宿舍 Wi-Fi 下直连电脑宿主，需填写房主电脑局域网地址与 10 位配对码。"))
-                address.visibility = View.VISIBLE
-                modeBody.add(address)
-                modeBody.add(allow, 0)
-                modeBody.add(code, 0)
-                modeBody.add(pill("使用配对码绑定这台手机", BRAND) {
-                    pair(address.text.toString(), code.text.toString().trim().uppercase(), allow.isChecked)
-                })
+        fun selectMode(selectLan: Boolean) {
+            lanMode = selectLan
+            cloudBody.visibility = if (selectLan) View.GONE else View.VISIBLE
+            lanBody.visibility = if (selectLan) View.VISIBLE else View.GONE
+            for (i in 0 until modes.childCount) {
+                val active = (i == 1) == selectLan
+                (modes.getChildAt(i) as Button).apply {
+                    isSelected = active
+                    background = shape(if (active) BRAND else android.graphics.Color.TRANSPARENT, 10)
+                    setTextColor(if (active) android.graphics.Color.WHITE else BRAND_DARK)
+                    setTypeface(null, if (active) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                }
             }
-            if (paired) {
-                modeBody.add(pill("退出登录（切回离线本地模式）", DANGER_SOFT) {
-                    confirm("退出登录并保留本机数据？") { logout() }
-                }, 12)
-            }
+            if (cloud && !selectLan && rooms.childCount == 0) cloudRoomSection(rooms)
         }
-        connect.add(modeRow)
-        connect.add(modeBody, 0)
-        renderConnectMode()
+        modes.addView(pill("☁️ 云端服务器") { selectMode(false) }, flex())
+        modes.addView(pill("📡 局域网联机") { selectMode(true) }, flex())
+        selectMode(lanMode)
+
+        val chars = identity?.optJSONObject("growth")?.rows("characters").orEmpty()
+        val unlockedPets = chars.count { it.optBoolean("unlocked") }.coerceAtLeast(1)
+        val totalPets = if (chars.any { it.optString("key") == "soy_milk" && it.optBoolean("unlocked") }) 6 else 5
+        petRoster(panel("奶家伙伴", "已解锁 $unlockedPets / $totalPets"), identity)
+        medalGrid(panel("成就与称号", "已解锁 $count / ${items.size}"), items, identity)
+        modelConfigSection(panel("模型与 AI 配置", DirectLlm.summary(ctx, state, connected).take(24)))
         val access = panel("通知与提醒权限", "")
         access.add(label("用于接收寝室公约定时广播、值日提醒与室友留言，不采集任何手机使用记录。"))
         val permissions = label("", 14, BRAND, true)
@@ -924,8 +959,8 @@ class MainActivity : Activity() {
         }
         live?.invoke()
         val prefs = panel("通知偏好", if (me != null) "提醒设备" else "待同步")
-        if (me != null) preferences(prefs, me) else prefs.add(label("连接寝室后可设置偏好。"))
-        page.add(label("Soulband  ·  Milk Edition  v0.8.0", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
+        if (me != null) preferences(prefs, me) else prefs.add(label("完成寝室联机后可设置偏好。"))
+        page.add(label("Soulband  ·  Milk Edition  v0.8.1", 12, MUTED).apply { gravity = Gravity.CENTER }, 18)
     }
 
     private fun preferences(box: LinearLayout, me: JSONObject) = with(ui) {
@@ -966,6 +1001,7 @@ class MainActivity : Activity() {
         refreshing = false
         refreshPending = false
         saveConnection = null
+        lanMode = usingLan
         cloudDraft = null
         lanDraft = null
         codeDraft = ""
@@ -1021,12 +1057,11 @@ class MainActivity : Activity() {
         legacyHost = false
         inbox = emptyList()
         unread.visibility = View.GONE
-        expanded["连接寝室"] = true
-        toast("已退出登录")
+        toast(if (usingLan) "已解除局域网绑定" else "已退出账号")
         render(4)
     }
 
-    private fun cloudAuth(address: String, username: String, password: String, nickname: String, register: Boolean, allow: Boolean) {
+    private fun cloudAuth(address: String, username: String, password: String, nickname: String, register: Boolean) {
         val u = username.trim()
         if (u.isEmpty()) return toast("请输入账号")
         if (password.length < 6) return toast("密码至少需要 6 位")
@@ -1037,11 +1072,11 @@ class MainActivity : Activity() {
         val payload = json("username" to u, "password" to password, "installation_id" to Store.installation(this))
         if (register && nickname.isNotBlank()) payload.put("nickname", nickname.trim())
         execute({
-            val base = Api.validateBase(address, allow)
+            val base = Api.validateBase(address, allowHttp = false)
             val result = Api.request(base, endpoint, body = payload)
             val saved = Store.prefs(this).edit().putString("base", base).putString("token", result.getString("token"))
                 .putString("member_name", result.getString("member_name")).putString("member_id", result.getString("member_id"))
-                .putString("connection_mode", "cloud").putString("cloud_address", base).putBoolean("allow_http", allow)
+                .putString("connection_mode", "cloud").putString("cloud_address", base).putBoolean("allow_http", false)
                 .putStringSet("shown", emptySet()).commit()
             check(saved) { "无法保存登录凭据，请重试" }
             result

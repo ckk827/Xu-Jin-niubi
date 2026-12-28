@@ -114,8 +114,8 @@ async function api(path, method='GET', data){
   if(response.status===401){if(typeof loginView==='function')loginView();throw Error('请使用宿主机生成的登录码登录');}
   if(!response.ok){throw Error(typeof result.detail==='string'?result.detail:'输入格式不正确，请检查填写内容。');}return result;
 }
-function person(id){return ui.state.members.find(m=>m.id===id);}
-function me(){return person(ui.member);}
+function person(id){return ui.state?.members?.find(m=>m.id===id)||{id:String(id||''),name:id==='m4'?'往期成员':('成员 '+(id||'')),color:'slate',avatar:'initial',devices:[],title:''};}
+function me(){return ui.state?.members?.find(m=>m.id===ui.member)||ui.state?.members?.[0]||person(ui.member);}
 function active(){return ui.state.proposals.find(p=>p.id===ui.state.active_id);}
 function latest(){return ui.state.proposals.at(-1);}
 function avatar(m,cls=''){
@@ -153,7 +153,7 @@ function modeTag(){return `<span class="mode-tag ${['ollama','external'].include
 function empty(text,name='leaf'){return `<div class="empty">${icon(name,27)}${text}</div>`;}
 function button(text,action,kind='',name='',attrs=''){return `<button type="button" class="btn ${kind}" data-action="${action}" ${attrs} ${ui.busy?'disabled':''}>${name?icon(name,15):''}${text}</button>`;}
 function guide(title,steps,hint){return `<section class="guide" aria-label="${esc(title)}"><div class="guide-title">${icon('spark',15)}${esc(title)}</div><div class="guide-steps">${steps.map(([text,state],i)=>`${i?'<span class="guide-arrow">›</span>':''}<span class="guide-step ${state||''}">${state==='done'?icon('check',12):''}${esc(text)}</span>`).join('')}</div><p class="guide-hint">${hint}</p></section>`;}
-function go(page){ui.tour=null;ui.bookOpen=false;ui.page=page;ui.inbox=false;pendingPaint=false;render();if(page==='connection')loadConnection();window.scrollTo({top:0,behavior:'smooth'});}
+function go(page){ui.tour=null;ui.bookOpen=false;ui.page=page;ui.inbox=false;pendingPaint=false;render();if(page==='connection')loadConnection();window.scrollTo(0,0);}
 
 const busyLabels={analysis:'判断寝室状态并安排提醒',proposal:'综合需求生成公约草案'};
 function busyBarText(runtime){
@@ -369,6 +369,9 @@ function updateGuide(){
 function syncGuide(){
   const manual=document.querySelector('.manual-layer,.gift-scene');
   const layout=document.querySelector('.layout');
+  if(!layout)return;
+  layout.querySelectorAll('[inert]').forEach(el=>{el.inert=false;});
+  layout.querySelectorAll('.guide-focus').forEach(el=>el.classList.remove('guide-focus'));
   if(layout.inert!==!!manual)layout.inert=!!manual;
   if(manual){
     if(!manual.contains(document.activeElement))(manual.querySelector('.manual-close')||manual.querySelector('button')).focus({preventScroll:true});
@@ -377,7 +380,18 @@ function syncGuide(){
   const steps=exercises[ui.tour],n=ui.lesson;
   const panel=document.getElementById('practice-panel');
   const selector=steps[n]?.[0]||'.practice-result';
-  const target=n<0?document.querySelector(`.nav [data-page="${ui.tour}"]`):panel?.querySelector(selector);
+  let target=null;
+  if(n<0){
+    if(ui.tour==='connection'){
+      target=(ui.page==='settings'||ui.page==='connection')
+        ?document.querySelector('.settings-menu [data-action="to-connection"]')
+        :document.querySelector('.nav [data-page="settings"]');
+    }else{
+      target=document.querySelector(`.nav [data-page="${ui.tour}"]`);
+    }
+  }else{
+    target=panel?.querySelector(selector);
+  }
   if(panel){
     const result=panel.querySelector('.practice-result');
     for(const field of [...panel.children].slice(1)){
@@ -762,6 +776,14 @@ document.addEventListener('click',async event=>{
       });
     });
     return openNative(true);
+  }
+  if(action==='nav'&&ui.tour==='connection'&&b.dataset.page==='settings'&&ui.lesson===-1){
+    ui.settingsSection='personal';ui.page='settings';ui.justVisited=true;
+    render();return;
+  }
+  if(action==='to-connection'&&ui.tour==='connection'&&ui.lesson===-1){
+    ui.page='connection';ui.lesson=0;ui.justVisited=true;
+    render();loadConnection();return;
   }
   if(action==='nav'&&ui.tour===b.dataset.page&&ui.lesson===-1){
     ui.settingsSection='personal';ui.page=ui.tour;ui.lesson=0;ui.justVisited=true;

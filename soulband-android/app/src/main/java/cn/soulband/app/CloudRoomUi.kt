@@ -7,7 +7,7 @@ import android.widget.LinearLayout
 import org.json.JSONObject
 import java.util.Locale
 
-internal fun MainActivity.cloudRooms(parent: LinearLayout) = with(ui) {
+internal fun MainActivity.cloudRoomSection(parent: LinearLayout) = with(ui) {
     parent.add(label("云端寝室房间", 17, INK, true), 16)
     val box = column()
     parent.add(box)
