@@ -193,7 +193,7 @@ def main():
         view.page().runJavaScript("""JSON.stringify(typeof ui !== 'undefined' && ui.state && ui.state.identity?.member_id===ui.member
             ? {owner:ui.member, pet:{...ui.state.identity.companion, growth:ui.state.identity.growth, offline:!!ui.error,
                 setup_pending:!!ui.state.identity.companion?.setup_pending || !!document.querySelector(".gift-scene")}, items:ui.state.reminders.filter(r=>r.target===ui.member && !r.read && r.devices.includes('pc'))
-              .map(({id,kind,target,devices,message})=>({id,kind,target,devices,message:window.soulbandCompanion?'':message}))}
+              .map(({id,kind,target,devices,message})=>({id,kind,target,devices,message:window.soulbandCompanion&&kind!=='covenant_alarm'?'':message}))}
             : (typeof ui!=='undefined' && ui.localLocked ? {owner:'locked',pet:{setup_pending:true}} : {}))""", received)
     notifier = QTimer(window)
     notifier.timeout.connect(notifications)

@@ -630,7 +630,41 @@ class Companion(QObject):
         if self.pet.settings:
             self.pet.settings.setValue(key, json.dumps(history))
 
-    def show_hint(self,hint,page,badge,action):
+    def _play_alarm_chime(self, urgent: bool = True):
+        """Play a gentle, clear chime asynchronously so broadcast reminders are noticed."""
+        if self.trial or self.stopping or sys.platform != "win32":
+            return
+        try:
+            import io, math, struct, wave, winsound
+            cache_key = "_chime_urgent" if urgent else "_chime_soft"
+            wav_bytes = getattr(self, cache_key, None)
+            if wav_bytes is None:
+                sr = 22050
+                notes = [(587.33, 0.00, 0.18, 0.30), (783.99, 0.14, 0.22, 0.34), (1046.50, 0.29, 0.42, 0.38)] if urgent else [(659.25, 0.00, 0.16, 0.22), (880.00, 0.13, 0.28, 0.24)]
+                total = int(sr * (0.76 if urgent else 0.46))
+                buf = [0.0] * total
+                for freq, start, dur, amp in notes:
+                    i0 = int(start * sr)
+                    n = min(total - i0, int(dur * sr))
+                    for i in range(n):
+                        t = i / sr
+                        env = min(1.0, t / 0.015) * math.exp(-t * 5.2)
+                        val = (0.72 * math.sin(2 * math.pi * freq * t) + 0.28 * math.sin(2 * math.pi * freq * 2 * t)) * amp * env
+                        buf[i0 + i] += val
+                bio = io.BytesIO()
+                with wave.open(bio, "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(sr)
+                    pcm = b"".join(struct.pack("<h", max(-32767, min(32767, int(v * 32767)))) for v in buf)
+                    wf.writeframes(pcm)
+                wav_bytes = bio.getvalue()
+                setattr(self, cache_key, wav_bytes)
+            winsound.PlaySound(wav_bytes, winsound.SND_MEMORY | winsound.SND_ASYNC)
+        except Exception:
+            pass
+
+    def show_hint(self,hint,page,badge,action,duration_ms=10000):
         self.destination = page
         asset = Path(__file__).parent/"static"/"milk"/"icons"/(badge+".png")
         self.bubble.setIcon(QIcon(str(asset)))
@@ -638,21 +672,36 @@ class Companion(QObject):
         self.bubble.adjustSize()
         self.position_bubble()
         self.bubble.show()
-        self.timeout.start(10000)
+        self.timeout.start(duration_ms)
         if not self.pet.quiet and self.pet.action=="idle" and not self.pet.down and not self.pet.menu_open:
             self.pet.act(action)
 
     def notify(self, reminder):
         if self.stopping:
             return
-        message = reminder.get("kind") == "peer_message"
-        hint = "有舍友给你留言了" if message else "收到一条公约提醒"
+        kind = reminder.get("kind")
+        message = kind == "peer_message"
+        alarm = kind == "covenant_alarm"
+        raw_text = (reminder.get("message") or "").strip()
+        if alarm and raw_text:
+            short = raw_text if len(raw_text) <= 28 else raw_text[:27] + "…"
+            hint = short
+        else:
+            hint = "有舍友给你留言了" if message else "收到一条公约提醒"
+        self._play_alarm_chime(urgent=alarm)
         if not self.pet.isVisible():
-            self.tray.showMessage("宿伴", hint, QSystemTrayIcon.Information, 10000)
+            title = "宿伴 · 舍友留言" if message else ("宿伴 · 公约定时广播" if alarm else "宿伴")
+            self.tray.showMessage(title, raw_text or hint, QSystemTrayIcon.Information, 12000)
             return
-        if self.bubble.isVisible() and self.destination=="inbox":
+        if self.bubble.isVisible() and self.destination=="inbox" and not alarm:
             hint = "有多条新提醒"
-        self.show_hint(hint,"inbox","message" if message else "reminder","wave" if message else "tilt")
+        self.show_hint(
+            hint,
+            "inbox",
+            "message" if message else "reminder",
+            "wave" if (message or alarm) else "tilt",
+            duration_ms=15000 if alarm else 10000,
+        )
 
     def activated(self, reason):
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
