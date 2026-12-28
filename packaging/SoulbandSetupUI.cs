@@ -334,7 +334,7 @@ namespace SoulbandSetup
                 );
                 SystemIntegration.CreateShortcut(
                     Path.Combine(startDir, SystemIntegration.AppName + ".lnk"),
-                    mainExe, "", installDir, iconLoc, "启动 宿伴 Soulband（用户版）"
+                    mainExe, "", installDir, iconLoc, "启动 宿伴 Soulband"
                 );
                 SystemIntegration.CreateShortcut(
                     Path.Combine(startDir, SystemIntegration.AppName + " · 开发者版.lnk"),

@@ -104,8 +104,10 @@ def main():
     window = QMainWindow()
     first_run = os.getenv("SOULBAND_FIRST_RUN") == "1"
     window.setWindowTitle("宿伴 Soulband · 首次体验（重新启动将创建新寝室）" if first_run else "宿伴 Soulband")
-    if edition in ("user","developer"):
-        window.setWindowTitle("宿伴 Soulband · "+("用户版" if edition=="user" else "开发者版"))
+    if edition == "developer":
+        window.setWindowTitle("宿伴 Soulband · 开发者版")
+    elif edition == "user":
+        window.setWindowTitle("宿伴 Soulband")
     app.setApplicationVersion(VERSION)
     window.resize(1440, 980)
     window.setMinimumSize(800, 650)

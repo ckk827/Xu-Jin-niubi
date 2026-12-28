@@ -46,7 +46,7 @@ def main() -> int:
     if not smoke and (port_in_use(port) or port_in_use(port + 1)):
         ctypes.windll.user32.MessageBoxW(
             None,
-            f"宿伴（{'开发者版' if edition == 'developer' else '用户版'}）似乎已在运行，或端口 {port} 被占用。\n请检查右下角系统托盘图标。",
+            f"{'宿伴 · 开发者版' if edition == 'developer' else '宿伴 Soulband'} 似乎已在运行，或端口 {port} 被占用。\n请检查右下角系统托盘图标。",
             "宿伴 Soulband",
             0x40,
         )

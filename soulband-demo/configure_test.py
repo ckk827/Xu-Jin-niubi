@@ -23,7 +23,7 @@ def main():
         if os.getenv("SOULBAND_EDITION")=="user":
             if not state.get("room_setup_pending") and not state.get("profile_ready"):
                 db.ensure_local_account(state, conn)
-            state["environment"]="宿伴 · 用户版"
+            state["environment"]="宿伴 Soulband"
             state["clock"]["mode"]="real"
         if os.getenv("SOULBAND_MILK_UI") != "1":
             db.trace(state, "宿主环境已准备", "模型由用户选择；本库重启不清空")
