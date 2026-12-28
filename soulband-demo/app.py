@@ -378,11 +378,13 @@ async def lifespan(app):
         LOG.exception("startup backup failed")
     ticker = asyncio.create_task(scheduler_worker())
     relay = asyncio.create_task(cloud_relay.relay_worker_loop())
+    room_sync = asyncio.create_task(cloud_rooms.room_sync_worker_loop())
     yield
     await connection_api.stop()
     ticker.cancel()
     relay.cancel()
-    await asyncio.gather(ticker, relay, return_exceptions=True)
+    room_sync.cancel()
+    await asyncio.gather(ticker, relay, room_sync, return_exceptions=True)
 
 
 app = FastAPI(title="宿伴 Soulband Demo", version=sensing.VERSION, lifespan=lifespan)
@@ -470,9 +472,10 @@ class RoomNameInput(BaseModel):
 
 @app.put("/api/room/name")
 def rename_room(body: RoomNameInput, request: Request):
+    self_id = getattr(request.state, "local_self_id", "m1")
     owner_mobile = (request.state.member_id == "m1"
                     and getattr(request.state, "platform", None) == "android")
-    if (not request.state.local_demo and not owner_mobile) or request.state.member_id != "m1":
+    if (not request.state.local_demo and not owner_mobile) or request.state.member_id != self_id:
         raise HTTPException(403, "仅限本机房主修改寝室名称")
     name = body.name.strip()
     if not 1 <= len(name) <= 24:
@@ -483,12 +486,13 @@ def rename_room(body: RoomNameInput, request: Request):
 
 @app.get("/api/state")
 def state_view(request: Request, x_member_id: str = Header(default="m1"), since: int | None = None):
+    self_id = getattr(request.state, "local_self_id", "m1")
     with db.read_snapshot() as (raw, conn):
         if request.state.local_demo and not any(m["id"] == x_member_id for m in raw["members"]):
             x_member_id = raw["members"][0]["id"]
         password_set = local_login.credential(conn) is not None
         growth = None
-        local_owner = request.state.local_demo and x_member_id == "m1"
+        local_owner = request.state.local_demo and x_member_id == self_id
         owner_mobile = (not request.state.local_demo and x_member_id == "m1"
                         and getattr(request.state, "platform", None) == "android")
         account = local_login.account_name(conn) if (local_owner or owner_mobile) else None
@@ -582,7 +586,7 @@ def state_view(request: Request, x_member_id: str = Header(default="m1"), since:
     for key in ("adjustments", "swaps"):
         state.setdefault(key, [])
     for person in state["members"]:
-        if person["id"] == "m1":
+        if person["id"] == self_id:
             person["title"] = (titles["equipped_title"] or {}).get("title", "")
         else:
             person.setdefault("title", "")
@@ -1059,7 +1063,7 @@ def toggle_task(task_id: str, request: Request, x_member_id: str = Header(defaul
         owner_mobile = (x_member_id == "m1"
                         and getattr(request.state, "platform", None) == "android")
         if item["done"] and (request.state.local_demo or owner_mobile):
-            frog_growth.duty_done(state, conn, item, x_member_id)
+            frog_growth.duty_done(state, conn, item, x_member_id, self_id=getattr(request.state, "local_self_id", "m1"))
         return item
     return db.transact(change)
 
@@ -1330,7 +1334,7 @@ def index():
     # Revalidate every load: the desktop window keeps its own HTTP cache, and a
     # stale index.html would hide static asset updates (scripts, styles).
     html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-    theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=085"><script defer src="/static/milk/theme.js?v=089"></script>'
+    theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=085"><script defer src="/static/milk/theme.js?v=090"></script>'
     return Response(html.replace("</head>", theme + "</head>"), media_type="text/html",
                     headers={"Cache-Control": "no-cache"})
 

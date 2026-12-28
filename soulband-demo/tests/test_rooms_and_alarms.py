@@ -131,6 +131,127 @@ class RoomsAndAlarmsTests(unittest.TestCase):
             self.assertEqual(me1.status_code, 200, me1.text)
             self.assertEqual(me2.status_code, 200, me2.text)
 
+    def test_cloud_room_shared_state_sync_and_personal_save_isolation(self):
+        import cloud_rooms
+        import cloud_sync
+
+        # Register Alice (owner) and Bob (roommate)
+        a = self.client.post("/api/mobile/register", json={
+            "username": "alice_sync", "password": "secret123", "nickname": "奶龙壹号", "installation_id": "pc-alice-00001"
+        }).json()
+        b = self.client.post("/api/mobile/register", json={
+            "username": "bob_sync", "password": "secret123", "nickname": "阿波", "installation_id": "pc-bob-0000002"
+        }).json()
+        ha = {"Authorization": "Bearer " + a["token"]}
+        hb = {"Authorization": "Bearer " + b["token"]}
+
+        with TestClient(app.app, client=("192.0.2.30", 1234)) as remote:
+            # 1. Alice creates room "奶屋" with initial shared task, proposal, and alarm
+            init_shared = {
+                "room_name": "奶屋",
+                "tasks": [{"id": "t_clean", "title": "倒垃圾", "owner": a["member_id"], "due": "今天", "done": False}],
+                "proposals": [{
+                    "id": "p_quiet", "version": 1, "status": "待确认",
+                    "approvals": [a["member_id"]],
+                    "clauses": [{"id": "c1", "kind": "quiet", "title": "安静时间", "rule": "23:30-07:00"}],
+                }],
+                "covenant_alarms": [{"id": "al1", "enabled": True, "time": "23:30", "repeat": "daily", "message": "准备睡觉"}],
+            }
+            created = remote.post("/api/rooms/create", json={
+                "room_name": "奶屋",
+                "initial_shared": init_shared,
+                "profile": {"name": "奶龙壹号", "avatar": "milk_frog", "title": "最强VS最强"},
+            }, headers=ha)
+            self.assertEqual(created.status_code, 200, created.text)
+            room = created.json()
+            code = room["room_code"]
+            rev1 = room["rev"]
+
+            # 2. Bob joins with room_code & his profile -> immediately receives Alice's tasks, proposal, alarm, and real members
+            joined = remote.post("/api/rooms/join", json={
+                "room_code": code,
+                "profile": {"name": "伙伴阿波", "avatar": "milk_dog", "title": "温暖的家"},
+            }, headers=hb)
+            self.assertEqual(joined.status_code, 200, joined.text)
+            bob_view = joined.json()
+            self.assertEqual(bob_view["room_name"], "奶屋")
+            self.assertEqual([m["name"] for m in bob_view["members"]], ["奶龙壹号", "伙伴阿波"])
+            self.assertEqual([t["title"] for t in bob_view["shared"]["tasks"]], ["倒垃圾"])
+            self.assertEqual(len(bob_view["shared"]["covenant_alarms"]), 1)
+            self.assertGreater(bob_view["rev"], rev1)
+
+            # 3. Bob adds a task and approves the covenant proposal -> approvals merge & auto-activate!
+            bob_tasks = list(bob_view["shared"]["tasks"]) + [
+                {"id": "t_paper", "title": "买抽纸", "owner": b["member_id"], "due": "明天", "done": False}
+            ]
+            u_task = remote.put("/api/rooms/state", json={
+                "scope": "tasks", "base_rev": bob_view["rev"],
+                "shared": {**bob_view["shared"], "tasks": bob_tasks},
+            }, headers=hb)
+            self.assertEqual(u_task.status_code, 200, u_task.text)
+
+            bob_props = [{**bob_view["shared"]["proposals"][0], "approvals": [b["member_id"]]}]
+            u_cov = remote.put("/api/rooms/state", json={
+                "scope": "covenant", "base_rev": u_task.json()["rev"],
+                "shared": {**u_task.json()["shared"], "proposals": bob_props},
+            }, headers=hb)
+            self.assertEqual(u_cov.status_code, 200, u_cov.text)
+            prop_after = u_cov.json()["shared"]["proposals"][0]
+            self.assertEqual(set(prop_after["approvals"]), {a["member_id"], b["member_id"]})
+            self.assertEqual(prop_after["status"], "已生效")
+
+            # 4. Alice polls with since_rev=rev1 -> gets changed=True with Bob's new task & activated covenant
+            alice_poll = remote.get(f"/api/rooms/state?since_rev={rev1}", headers=ha).json()
+            self.assertTrue(alice_poll["changed"])
+            self.assertEqual({t["title"] for t in alice_poll["shared"]["tasks"]}, {"倒垃圾", "买抽纸"})
+            self.assertEqual(alice_poll["shared"]["active_id"], "p_quiet")
+            # Polling again with latest rev returns changed=False (lightweight)
+            alice_same = remote.get(f"/api/rooms/state?since_rev={alice_poll['rev']}", headers=ha).json()
+            self.assertFalse(alice_same["changed"])
+
+            # 5. Personal cloud archives remain strictly isolated per account and never clobber shared dorm
+            remote.post("/api/mobile/sync", json={
+                "mode": "push",
+                "profile": {"name": "奶龙壹号", "avatar": "milk_frog", "title": "最强VS最强"},
+                "growth": {"characters": [{"key": "milk_frog", "xp": 120, "active": True}], "active_character": "milk_frog"},
+            }, headers=ha)
+            remote.post("/api/mobile/sync", json={
+                "mode": "push",
+                "profile": {"name": "伙伴阿波", "avatar": "milk_dog", "title": "温暖的家"},
+                "growth": {"characters": [{"key": "milk_frog", "xp": 25, "active": True}], "active_character": "milk_frog"},
+            }, headers=hb)
+            bob_pull = remote.post("/api/mobile/sync", json={"mode": "pull"}, headers=hb).json()
+            alice_pull = remote.post("/api/mobile/sync", json={"mode": "pull"}, headers=ha).json()
+            self.assertEqual(bob_pull["snapshot"]["growth"]["characters"][0]["xp"], 25)
+            self.assertEqual(alice_pull["snapshot"]["growth"]["characters"][0]["xp"], 120)
+            # Both still see the exact same shared dorm tasks
+            self.assertEqual({t["title"] for t in bob_pull["snapshot"]["tasks"]}, {"倒垃圾", "买抽纸"})
+
+            # 6. Apply snapshot to Bob's local PC database -> Bob becomes his own real member_id (not m1 owner!)
+            old_db = db.DB_PATH
+            old_ed = os.environ.get("SOULBAND_EDITION")
+            with tempfile.TemporaryDirectory() as bob_dir:
+                db.DB_PATH = Path(bob_dir) / "bob_local.sqlite3"
+                os.environ["SOULBAND_EDITION"] = "user"
+                cloud_sync._invalidate_identity_cache()
+                try:
+                    cloud_sync._save_cloud_link("https://8.148.77.1:8766", "bob_sync", b["member_id"], "伙伴阿波", b["token"])
+                    cloud_rooms.apply_cloud_room_snapshot(u_cov.json())
+                    with TestClient(app.app) as bob_local:
+                        st = bob_local.get("/api/state").json()
+                        self.assertEqual(st["room_name"], "奶屋")
+                        self.assertEqual(st["identity"]["member_id"], b["member_id"])
+                        self.assertEqual([m["name"] for m in st["members"]], ["奶龙壹号", "伙伴阿波"])
+                        self.assertEqual({t["title"] for t in st["tasks"]}, {"倒垃圾", "买抽纸"})
+                        self.assertIn("not_alone", st["identity"].get("achievements", []))
+                finally:
+                    db.DB_PATH = old_db
+                    if old_ed is None:
+                        os.environ.pop("SOULBAND_EDITION", None)
+                    else:
+                        os.environ["SOULBAND_EDITION"] = old_ed
+                    cloud_sync._invalidate_identity_cache()
+
 
 if __name__ == "__main__":
     unittest.main()

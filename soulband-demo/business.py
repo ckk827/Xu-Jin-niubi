@@ -87,7 +87,8 @@ def register_local(body: Registration, request: Request, response: Response):
 
 @router.put("/starter/{step}")
 def complete_starter(step: Literal["agreement","affairs","settings","connection"], request: Request):
-    if not request.state.local_demo or request.state.member_id!="m1":
+    self_id = getattr(request.state, "local_self_id", "m1")
+    if not request.state.local_demo or request.state.member_id != self_id:
         raise HTTPException(403, "仅限本机账户")
     changed = False
     def save(state, conn):
@@ -163,7 +164,8 @@ def profile(body: PersonalProfile, request: Request):
         raise HTTPException(400, "昵称不能为空")
     def save(state, conn):
         person = editable_profile(state, request)
-        if (person["id"] == "m1"
+        self_id = getattr(request.state, "local_self_id", "m1")
+        if (person["id"] == self_id
                 and body.avatar in frog_growth.PET_AVATARS and body.avatar != person.get("avatar")):
             growth = frog_growth.progress(state.get("starter_steps", []), conn, state=state)
             if body.avatar not in growth["unlocked_avatars"]:
@@ -496,7 +498,7 @@ def complete(identity: str, request: Request, x_member_id: str = Header(default=
         if not target["done"]:
             target["done"] = True
             if request.state.local_demo:
-                frog_growth.duty_done(state, conn, target, x_member_id)
+                frog_growth.duty_done(state, conn, target, x_member_id, self_id=getattr(request.state, "local_self_id", "m1"))
         return target
     return db.transact(save)
 

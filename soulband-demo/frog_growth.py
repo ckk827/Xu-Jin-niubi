@@ -65,6 +65,8 @@ ACHIEVEMENTS = (
 
 
 def has_roommate(state):
+    if str(state.get("room_id") or "").startswith("rm_") and len(state.get("members", [])) >= 2:
+        return True
     others = {m["id"] for m in state["members"]} - {"m1"}
     now = time.time()
     return any(
@@ -73,6 +75,22 @@ def has_roommate(state):
         for table in ("client_sessions", "mobile_sessions")
         for session in state.get(table, {}).values()
     )
+
+
+def _self_id(request: Request) -> str:
+    return getattr(request.state, "local_self_id", "m1")
+
+
+def _is_local_or_owner_mobile(request: Request, *, allow_mobile: bool = True) -> tuple[bool, bool]:
+    sid = _self_id(request)
+    is_local_self = bool(request.state.local_demo and request.state.member_id == sid)
+    owner_mobile = bool(
+        allow_mobile
+        and not request.state.local_demo
+        and request.state.member_id == "m1"
+        and getattr(request.state, "platform", None) == "android"
+    )
+    return is_local_self, owner_mobile
 
 
 def equipped_key(conn):
@@ -115,7 +133,7 @@ class DevCheatRequest(BaseModel):
 def dev_cheat(body: DevCheatRequest, request: Request):
     if os.getenv("SOULBAND_EDITION") != "developer":
         raise HTTPException(403, "仅限开发者版使用")
-    if not (request.state.local_demo and request.state.member_id == "m1"):
+    if not (request.state.local_demo and request.state.member_id == _self_id(request)):
         raise HTTPException(403, "仅限本机账户")
 
     def save(state, conn):
@@ -222,10 +240,8 @@ def complete_boss(request: Request):
 
 
 def change_character(request, action, key):
-    owner_mobile = (request.state.member_id == "m1"
-                    and getattr(request.state, "platform", None) == "android"
-                    and action in ("select", "unlock"))
-    if (not request.state.local_demo and not owner_mobile) or request.state.member_id != "m1":
+    is_local_self, owner_mobile = _is_local_or_owner_mobile(request, allow_mobile=action in ("select", "unlock"))
+    if not is_local_self and not owner_mobile:
         raise HTTPException(403, "仅限本机账户")
 
     def save(state, conn):
@@ -278,9 +294,8 @@ class TitleChoice(BaseModel):
 
 @router.post("/title")
 def change_title(body: TitleChoice, request: Request):
-    owner_mobile = (request.state.member_id == "m1"
-                    and getattr(request.state, "platform", None) == "android")
-    if (not request.state.local_demo and not owner_mobile) or request.state.member_id != "m1":
+    is_local_self, owner_mobile = _is_local_or_owner_mobile(request)
+    if not is_local_self and not owner_mobile:
         raise HTTPException(403, "仅限本机账户")
 
     def save(state, conn):
@@ -299,15 +314,16 @@ def change_title(body: TitleChoice, request: Request):
     return db.transact(save)
 
 
-def is_duty(item, day):
-    return item.get("owner") == "m1" and item.get("due") in ("今天", day)
+def is_duty(item, day, self_id="m1"):
+    return item.get("owner") == self_id and item.get("due") in ("今天", day)
 
 
-def duty_done(state, conn, item, owner, now=None):
-    if owner != "m1" or "starter_steps" not in state or not item["done"]:
+def duty_done(state, conn, item, owner, now=None, self_id=None):
+    expected = self_id or "m1"
+    if owner != expected or "starter_steps" not in state or not item["done"]:
         return False
     now = now or datetime.now(LOCAL_TZ)
-    if not is_duty(item, periods(now)["daily"]):
+    if not is_duty(item, periods(now)["daily"], self_id=expected):
         return False
     return record(conn, "duty", f"{state.get('room_id')}:{item['id']}", now)
 
@@ -315,9 +331,8 @@ def duty_done(state, conn, item, owner, now=None):
 @router.put("/starter/{step}")
 def local_starter(step: Literal["agreement", "affairs", "settings", "connection"], request: Request):
     """Invited members keep their starter progress in their own local database."""
-    owner_mobile = (request.state.member_id == "m1"
-                    and getattr(request.state, "platform", None) == "android")
-    if (not request.state.local_demo and not owner_mobile) or request.state.member_id != "m1":
+    is_local_self, owner_mobile = _is_local_or_owner_mobile(request)
+    if not is_local_self and not owner_mobile:
         raise HTTPException(403, "仅限本机账户")
     changed = False
 
@@ -342,9 +357,8 @@ class GrowthEvent(BaseModel):
 
 @router.post("/event")
 def interaction(body: GrowthEvent, request: Request):
-    owner_mobile = (request.state.member_id == "m1"
-                    and getattr(request.state, "platform", None) == "android")
-    if (not request.state.local_demo and not owner_mobile) or request.state.member_id != "m1":
+    is_local_self, owner_mobile = _is_local_or_owner_mobile(request)
+    if not is_local_self and not owner_mobile:
         raise HTTPException(403, "仅限本机账户")
     with db.read_snapshot() as (state, conn):
         room_ok = (body.room == (state.get("room_id") or "initial")) or (owner_mobile and body.room in ("mobile", "cloud-dorm", "initial"))

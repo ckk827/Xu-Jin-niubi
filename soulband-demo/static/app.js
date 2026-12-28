@@ -506,7 +506,10 @@ function inboxPage(){return heading('我的提醒','提醒是共同生活的提�
 function openModal(content){const modal=document.getElementById('modal');modal.innerHTML=content;modal.showModal();}
 function closeModal(){document.getElementById('modal').close();}
 function roomNameModal(){
-  if(!ui.state?.identity?.local_demo||ui.member!=='m1')return;
+  const inCloud=String(ui.state?.room_id||'').startsWith('rm_');
+  const me=(ui.state?.members||[]).find(m=>m.id===ui.member);
+  const canRename=ui.state?.identity?.local_demo&&(inCloud?!!me?.is_owner:true);
+  if(!canRename)return;
   const current=ui.state.room_name||'我们的寝室';
   openModal(`<div class="modal-header"><h2>修改寝室名称</h2><button class="close" type="button" data-action="close-modal" aria-label="关闭">×</button></div>
     <form id="room-name-form"><div class="field"><label for="room-name-input">寝室名称</label><input id="room-name-input" value="${esc(current)}" required maxlength="30" autocomplete="off" placeholder="例如：我们的寝室"></div>

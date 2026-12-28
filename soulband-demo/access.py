@@ -64,13 +64,18 @@ async def protect(request, call_next):
     if path in ("/api/sensing", "/api/mobile/pair-code", "/api/mobile/revoke") and not request.state.local_demo:
         return JSONResponse({"detail":"请使用宿主本机身份管理设备"},status_code=403)
     request.state.seat = False
+    request.state.local_self_id = "m1"
     if request.state.local_demo:
         if path.rstrip("/") not in ("/api/local-account/login", "/api/local-account/register") and not await run_in_threadpool(local_login.authorize, request):
             return JSONResponse({"detail":"请登录本机账户","local_login":True}, status_code=401,
                                 headers={"Cache-Control":"no-store"})
-        if user_edition:
-            request.scope["headers"] = [(k,v) for k,v in request.scope["headers"] if k.lower()!=b"x-member-id"] + [(b"x-member-id",b"m1")]
-        request.state.member_id = "m1" if user_edition else request.headers.get("x-member-id","m1")
+        import cloud_sync
+        cloud_room_id, cloud_member_id = cloud_sync.active_cloud_room_identity()
+        self_id = cloud_member_id if (cloud_room_id and cloud_member_id) else "m1"
+        request.state.local_self_id = self_id
+        if user_edition or (cloud_room_id and not request.headers.get("x-member-id")):
+            request.scope["headers"] = [(k,v) for k,v in request.scope["headers"] if k.lower()!=b"x-member-id"] + [(b"x-member-id", self_id.encode())]
+        request.state.member_id = self_id if user_edition else request.headers.get("x-member-id", self_id)
     else:
         try:
             if not token.startswith("Bearer "):
@@ -95,7 +100,15 @@ async def protect(request, call_next):
     controls = ("/api/settings", "/api/clock", "/api/devices/", "/api/members", "/api/access/code", "/api/access/revoke")
     if request.method != "GET" and any(path.startswith(p) for p in controls) and not request.state.local_demo and not owner_mobile_model:
         return JSONResponse({"detail": "演示控制及设备授权管理仅在宿主本机的管理页面操作"}, status_code=403)
-    return await call_next(request)
+    response = await call_next(request)
+    if (
+        request.state.local_demo
+        and 200 <= response.status_code < 300
+        and request.method in ("POST", "PUT", "PATCH", "DELETE")
+    ):
+        import cloud_rooms
+        await run_in_threadpool(cloud_rooms.sync_after_local_write, path, request.method)
+    return response
 
 
 class CodeInput(BaseModel):

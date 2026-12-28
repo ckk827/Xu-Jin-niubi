@@ -33,7 +33,9 @@ window.milkTheme = (() => {
     const agreement=`<div class="home-line">${art(quiet?'quiet':'agreement')}<div><b>${quiet?'安静时间 · '+esc(quiet.start)+' — '+esc(quiet.end):esc(proposal?.title||'一起定下寝室公约')}</b><small>${proposal?proposal.approvals.length+' / '+members.length+' 已确认':'从大家的诉求开始'}</small></div>${button(review?'去确认':proposal?'查看':'去共建','to-agreement','small')}</div>`;
     const ledger=bill?`<div class="home-line">${art('expenses')}<div><b>${esc(bill.title)}　¥${(bill.total_cents/100).toFixed(2)}</b><small>${bill.shares.length} 人分摊${share?' · 我的份额 ¥'+(share.cents/100).toFixed(2):''}</small></div>${link('明细','home-bill')}</div>`:'<p class="fineprint">暂无待结清账单</p>';
     const roomName=ui.state.room_name||'我们的寝室';
-    const canRenameRoom=ui.state.identity?.local_demo&&ui.member==='m1';
+    const inCloudRoom=String(ui.state.room_id||'').startsWith('rm_');
+    const selfMember=(ui.state.members||[]).find(m=>m.id===ui.member);
+    const canRenameRoom=ui.state.identity?.local_demo&&(inCloudRoom?!!selfMember?.is_owner:true);
     return `<div class="home-head"><div class="room-heading"><h1>${esc(roomName)}</h1>${canRenameRoom?`<button type="button" class="room-rename-btn" data-action="room-rename" aria-label="修改寝室名称" title="修改寝室名称">${icon('edit',13)}<span>改名</span></button>`:''}</div><small>周${'日一二三四五六'[date.getDay()]}　·　${date.getMonth()+1} 月 ${date.getDate()} 日</small></div>
       <section class="room-banner"><svg viewBox="0 0 620 220" aria-hidden="true"><circle cx="408" cy="134" r="108" fill="#427b60"/><circle cx="408" cy="134" r="91" fill="#649875"/><path fill="#37745d" d="M0 220Q120 112 278 161T620 91V220"/><path fill="#609175" d="M141 220Q234 151 364 188T620 145V220"/><path fill="#83aa77" d="M213 220Q362 174 620 212V220"/><g fill="#ffe590"><path id="star" d="M0 -10Q1 0 9 0Q1 1 0 10Q-1 1 -9 0Q-1 -1 0 -10" transform="translate(277 65)"/><use href="#star" x="261" y="18"/><use href="#star" x="-45" y="56"/><circle cx="566" cy="36" r="3"/><circle cx="309" cy="107" r="3"/></g><g fill="#bdd3ab"><path d="M557 220q-44-45-22-45t22 45q3-69 28-62t-28 62"/><path d="M244 220q-49-31-31-36t31 36q3-54 18-43t-18 43"/></g></svg><img class="frog" alt="奶蛙" src="/static/milk/frog.png">
         <h2>${greeting}，${esc(me().name)}。</h2>
@@ -1198,14 +1200,14 @@ function settings(){
         <p class="fineprint">本机可切换成员并以该身份操作。切换后会关闭当前聊天。</p>
         <details id="seat-tools"><summary>同机演示</summary><div class="seat-links">${s.members.map(m=>`<a class="btn small secondary" href="/?seat=${encodeURIComponent(m.id)}" target="_blank" rel="noopener">${esc(m.name)}</a>`).join('')}</div>
         </details></section>`:''}
-      ${host&&s.identity?.member_id==='m1'?`<section class="panel"><div class="panel-title">数据备份与恢复</div>
+      ${host?`<section class="panel"><div class="panel-title">数据备份与恢复</div>
         <div class="inline-actions">
           <button type="button" class="btn small secondary" data-action="export-backup">导出寝室备份</button>
           <button type="button" class="btn small secondary" data-action="import-backup">从备份恢复</button>
         </div>
         <input id="backup-import-file" type="file" accept=".sqlite3,.db" hidden>
       </section>`:''}
-      ${s.identity?.edition==='developer'&&host&&s.identity.member_id==='m1'
+      ${s.identity?.edition==='developer'&&host
         ?devCheatPanel(s.identity.growth?.characters||[]):''}</div>`
   };
   return heading('设置')+`<div class="settings-layout">
@@ -1336,6 +1338,7 @@ async function loadCloudRoom(){
       cloudUi.room=data;
       cloudUi.roomErr='';
       cloudUi.roomAuthExpired=false;
+      if(typeof refresh==='function')refresh(true).catch(()=>{});
     }else if(r.status===401){
       cloudUi.room=null;
       cloudUi.roomAuthExpired=true;
@@ -1372,7 +1375,7 @@ function cloudAccountCard(host){
   if(cloudUi.linked){
     return `<section class="panel">
       <div class="panel-title">账号与云端存档 <span class="badge" style="margin-left:8px;background:#dff0d8;color:#205a49">已登录 · ${esc(cloudUi.username)}</span></div>
-      <p class="fineprint">每个账号独立拥有本地存档与云端存档，互不自动覆盖，可随时手动确认同步；宠物进度与成就称号跟随账号保存。</p>
+      <p class="fineprint">个人存档（昵称、头像、宠物等级与成就称号）按账号独立保存，支持本地与云端手动确认互相同步；已加入的云端寝室（待办、记账、公约、定时广播与成员列表）由云端实时自动同步，互不冲突。</p>
       <p class="fineprint">最近同步：${esc(ts)}</p>
       ${cloudUi.relay_active?`<p class="fineprint" style="color:#205a49;margin-top:4px">✦ 本地大模型中继在线：手机端可通过云端直接调用本机 Ollama（<code>${esc(cloudUi.relay_model)}</code>）</p>`:(ui.state?.mode==='ollama'?`<p class="fineprint" style="color:#795013;margin-top:4px">本地模型中继待命：${esc(cloudUi.relay_error||'正在连接云端中继…')}</p>`:`<p class="fineprint" style="margin-top:4px">提示：在「模型与存储」切换为本地 Ollama 后，手机端即可自动通过云端免费调用本机模型。</p>`)}
       <div class="inline-actions" style="margin-top:10px">
@@ -1598,22 +1601,23 @@ async function handleCloudAction(action){
     const data=await resp.json().catch(()=>({}));
     if(!resp.ok)throw new Error(data.detail||('请求失败 HTTP '+resp.status));
     if(action==='cloud-logout'){
-      cloudUi.linked=false;cloudUi.last_sync_at=0;cloudUi.room=null;cloudUi.roomErr='';cloudUi.roomAuthExpired=false;toast('已切回纯离线本地模式，本地数据已保留');
+      cloudUi.linked=false;cloudUi.last_sync_at=0;cloudUi.room=null;cloudUi.roomErr='';cloudUi.roomAuthExpired=false;toast('已切回纯离线本地模式，个人宠物与成就已保留');
+      if(typeof refresh==='function')await refresh(true);
     }else if(action.startsWith('cloud-room-')){
       cloudUi.room=data;cloudUi.roomErr='';cloudUi.roomAuthExpired=false;
-      const msg=action==='cloud-room-create'?'已创建寝室，专属房间号：'+data.room_code:action==='cloud-room-join'?'已成功加入寝室「'+data.room_name+'」':action==='cloud-room-reset'?'已重置新房间号：'+data.room_code:'已退出当前云端寝室';
+      const msg=action==='cloud-room-create'?'已创建云端寝室，专属房间号：'+data.room_code:action==='cloud-room-join'?'已加入寝室「'+data.room_name+'」，待办、公约与账单已自动同步':action==='cloud-room-reset'?'已重置新房间号：'+data.room_code:'已退出当前云端寝室，已保留你的个人宠物与成就';
       toast(msg);
-      if(typeof refresh==='function')await refresh();
+      if(typeof refresh==='function')await refresh(true);
     }else{
       cloudUi.linked=true;
       cloudUi.room=null;cloudUi.roomErr='';cloudUi.roomAuthExpired=false;
       if(data.username)cloudUi.username=data.username;
       if(data.base_url)cloudUi.base_url=data.base_url;
       if(data.synced_at)cloudUi.last_sync_at=data.synced_at;
-      const msg=action==='cloud-push'?'已将本地存档上传覆盖至云端':action==='cloud-pull'?'已用云端存档覆盖本地存档':'云端账号登录成功，现在可创建或输入房间号加入寝室';
+      const msg=action==='cloud-push'?'已将个人本地存档上传至云端':action==='cloud-pull'?'已用云端个人存档覆盖本地（共享寝室保持实时同步）':'云端账号登录成功，现在可创建或输入房间号加入寝室';
       toast(msg);
       loadCloudRoom();
-      if(action==='cloud-pull'&&typeof refresh==='function')await refresh();
+      if(action==='cloud-pull'&&typeof refresh==='function')await refresh(true);
     }
   }catch(e){
     cloudUi.err=String(e.message||e);
