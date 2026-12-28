@@ -51,7 +51,7 @@ body,.layout,.main,.content{background:var(--surface-2)}
 .milk-bottom img.milk-art{width:60px}
 .task-line .milk-art{width:52px}
 .milk-tasks .check{order:2}
-.milk-tasks .task-avatar{display:none}
+.milk-tasks .task-avatar,.milk-tasks .task-owner{display:none}
 .milk-tasks{align-self:start}
 .milk-tasks progress{display:block;width:100%;height:6px;border:0;border-radius:6px;overflow:hidden;margin-bottom:10px;accent-color:#65ac8a}
 progress::-webkit-progress-bar{background:#efeee6}
@@ -239,7 +239,10 @@ progress::-webkit-progress-value{background:#65ac8a}
 .home-grid .task-line{gap:12px;flex-wrap:nowrap;padding:17px 0}
 .home-grid .task-line:last-child{padding-bottom:0}
 .home-grid .milk-art{width:56px;height:56px;object-fit:contain;flex:none}
-.home-grid .task-avatar{display:none}
+.home-grid .task-avatar,.home-grid .task-owner{display:none}
+.task-owner{display:inline-flex;align-items:center;gap:6px;flex:none;padding:3px 10px 3px 4px;border-radius:999px;background:#fcfbf3;border:1px solid #e7e5d2;min-width:0}
+.task-owner .task-avatar{width:24px;height:24px;border-radius:50%;font-size:12px;flex:none}
+.task-owner-name{font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap;max-width:7em;overflow:hidden;text-overflow:ellipsis}
 .home-grid .check{order:1;margin-left:auto;width:22px;height:22px;border-radius:3px}
 .home-grid .check.done{background:var(--brand);color:white}
 .home-grid .event-body p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
