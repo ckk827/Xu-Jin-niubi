@@ -1326,15 +1326,13 @@ async def import_backup(request: Request):
 
 
 @app.get("/")
-def index(theme: str = ''):
+def index():
     # Revalidate every load: the desktop window keeps its own HTTP cache, and a
     # stale index.html would hide static asset updates (scripts, styles).
-    if theme == "milk" or os.environ.get("SOULBAND_MILK_UI") == "1":
-        html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=085"><script defer src="/static/milk/theme.js?v=087"></script>'
-        return Response(html.replace("</head>", theme + "</head>"), media_type="text/html",
-                        headers={"Cache-Control": "no-cache"})
-    return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-cache"})
+    html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+    theme = '<link rel="stylesheet" href="/static/milk/theme.css?v=085"><script defer src="/static/milk/theme.js?v=088"></script>'
+    return Response(html.replace("</head>", theme + "</head>"), media_type="text/html",
+                    headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/downloads/soulband.apk",include_in_schema=False)

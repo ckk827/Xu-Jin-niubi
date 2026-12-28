@@ -29,19 +29,17 @@ function modelPanel(firstRun=false){
 function modelLabel(){return ({demo:'演示模式 · 模拟推断',ollama:'本地模型 · Ollama',external:'外部模型 · API',unconfigured:'尚未选择模型'})[ui.state.mode]||'尚未选择模型';}
 
 function modelsPage(){
-  if(window.milkTheme)return milkTheme.settings();
-  return heading('模型连接')+modelPanel();
+  return window.milkTheme ? milkTheme.settings() : heading('模型与存储') + modelPanel();
 }
 
 function modelSetupPage(){
   if(!ui.state.identity?.local_demo)return `<main class="model-onboarding"><h1>等待宿主配置模型</h1><p class="panel-sub">请在宿主电脑选择本地模型或外部 API。</p></main>`;
-  if(window.milkTheme)return `<main class="model-onboarding"><h1>为寝室选择 AI</h1>
+  return `<main class="model-onboarding"><h1>为寝室选择 AI</h1>
     ${modelPanel(true)}
     <div class="inline-actions" style="justify-content:center;margin-top:12px;flex-wrap:wrap">
       <button type="button" class="btn small secondary" data-action="skip-model-setup">暂不配置模型，先进入宿伴</button>
       <button type="button" class="btn small secondary" data-action="onboarding-to-connection">前往寝室联机（云端 / 局域网）</button>
     </div></main>`;
-  return `<main class="model-onboarding"><h1>选择你的大模型</h1>${modelPanel(true)}${button('设备联机','to-connection','secondary')}</main>`;
 }
 
 function modelSetupProgress(){
@@ -74,7 +72,7 @@ document.addEventListener('submit',event=>{
     if(wasOnboarding)ui.page='overview';
     const input=document.getElementById('model-api-key');if(input)input.value='';
     if(payload.mode==='ollama')ui.localSetup=await api('/settings/local-setup','POST');
-  },wasOnboarding?'':payload.mode==='ollama'?'已选择本地模型，准备进度见下方。':'模型连接已保存。');
+  },payload.mode==='ollama'?(wasOnboarding?'已开始准备本地模型，可在「设置 → 模型与存储」查看下载进度。':'已选择本地模型，准备进度见下方。'):'模型连接已保存。');
 });
 
 document.addEventListener('click',async event=>{

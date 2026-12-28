@@ -61,8 +61,7 @@ if ($env:SOULBAND_FROG -eq '1') {
 }
 & $readyPython configure_test.py
 if ($LASTEXITCODE -ne 0) { throw 'Acceptance database setup failed.' }
-if ($Lan) { & .\Launch-MobileHost.ps1 }
-elseif ($SmokeTest) { & $readyPython desktop.py --port $uiPort --smoke-test }
+if ($SmokeTest) { & $readyPython desktop.py --port $uiPort --smoke-test }
 elseif ($Browser) { & $readyPython desktop.py --browser }
 else { & $readyPython desktop.py --port $uiPort }
 if ($LASTEXITCODE -ne 0) { throw 'Soulband UI failed to start. See data/desktop.log and data/server.log.' }
