@@ -191,10 +191,16 @@ class Frog(QWidget):
         self.clips={}
         self.sources = {}
         self.stale_effects = set()
+        self._effect_play_counts = {}
+        self._effect_last_at = {}
+        self._audio_device_id = b""
         self.audio_shown = False
         if not trial:
             self.outputs = QMediaDevices(self)
-            self.outputs.audioOutputsChanged.connect(self.refresh_audio)
+            self.outputs.audioOutputsChanged.connect(self._on_audio_outputs_changed)
+            default_out = QMediaDevices.defaultAudioOutput()
+            if not default_out.isNull():
+                self._audio_device_id = bytes(default_out.id())
             for file in (ASSETS/'sounds').glob('*.wav'):
                 self.sources[file.stem] = QUrl.fromLocalFile(str(file))
                 self.load_effect(file.stem)
@@ -535,17 +541,31 @@ class Frog(QWidget):
         self.audio_shown = True
         self.refresh_audio()
 
+    def _on_audio_outputs_changed(self):
+        # Mark all clips stale when Windows audio devices change or wake from idle.
+        self.stale_effects.update(self.sources.keys())
+        self.refresh_audio()
+
     def load_effect(self, name):
         self.stale_effects.discard(name)
         old = self.clips.get(name)
         if old is not None:
-            old.stop()
-            old.deleteLater()
+            try:
+                old.stop()
+                old.deleteLater()
+            except RuntimeError:
+                pass
         clip = QSoundEffect(self)
+        output = QMediaDevices.defaultAudioOutput()
+        if not output.isNull():
+            clip.setAudioDevice(output)
+            self._audio_device_id = bytes(output.id())
         clip.setVolume(.85 if name == "splash_wave" else .24 if name.startswith("step") else .45)
         clip.statusChanged.connect(self.effect_ready)
         clip.setSource(self.sources[name])
         self.clips[name] = clip
+        self._effect_play_counts[name] = 0
+        self._effect_last_at[name] = clock()
         return clip
 
     def refresh_audio(self):
@@ -554,12 +574,22 @@ class Frog(QWidget):
         output = QMediaDevices.defaultAudioOutput()
         if output.isNull():
             return
+        out_id = bytes(output.id())
+        device_changed = bool(self._audio_device_id and out_id != self._audio_device_id)
+        self._audio_device_id = out_id
         for name in self.sources:
-            clip = self.clips[name]
-            device = clip.audioDevice()
-            if (clip.status() in (QSoundEffect.Status.Error, QSoundEffect.Status.Null)
-                    or not device.isNull() and device.id() != output.id()):
+            clip = self.clips.get(name)
+            if clip is None:
                 self.load_effect(name)
+                continue
+            device = clip.audioDevice()
+            if (device_changed
+                    or clip.status() in (QSoundEffect.Status.Error, QSoundEffect.Status.Null)
+                    or (not device.isNull() and bytes(device.id()) != out_id)):
+                if not clip.isPlaying():
+                    self.load_effect(name)
+                else:
+                    self.stale_effects.add(name)
 
     def effect_ready(self):
         name = self.pending_effect
@@ -571,11 +601,28 @@ class Frog(QWidget):
                 if clip.isPlaying():
                     clip.stop()
                 clip.play()
+                self._effect_play_counts[name] = self._effect_play_counts.get(name, 0) + 1
+                self._effect_last_at[name] = clock()
 
     def play_effect(self, name, *, force=False):
         clip = self.clips.get(name)
         if (self.isVisible() or force) and self.sound and not self.quiet and clip is not None:
-            if name in self.stale_effects or (name in self.sources and clip.status() in (QSoundEffect.Status.Error, QSoundEffect.Status.Null)):
+            now_ms = clock()
+            # Guard against Windows Qt6 WASAPI silent-ready stall after repeated plays or long idle.
+            output = QMediaDevices.defaultAudioOutput()
+            out_id = bytes(output.id()) if not output.isNull() else self._audio_device_id
+            device_changed = bool(out_id and self._audio_device_id and out_id != self._audio_device_id)
+            if device_changed:
+                self._audio_device_id = out_id
+                self.stale_effects.update(self.sources.keys())
+            plays = self._effect_play_counts.get(name, 0)
+            idle_ms = now_ms - self._effect_last_at.get(name, now_ms)
+            need_reload = (
+                name in self.stale_effects
+                or (name in self.sources and clip.status() in (QSoundEffect.Status.Error, QSoundEffect.Status.Null))
+                or (name in self.sources and not clip.isPlaying() and (plays >= 16 or idle_ms >= 90000))
+            )
+            if need_reload:
                 clip = self.load_effect(name)
             if name in self.sources and clip.status() == QSoundEffect.Status.Loading:
                 self.pending_effect = name
@@ -586,6 +633,8 @@ class Frog(QWidget):
             if clip.isPlaying():
                 clip.stop()
             clip.play()
+            self._effect_play_counts[name] = self._effect_play_counts.get(name, 0) + 1
+            self._effect_last_at[name] = now_ms
 
     def tick(self):
         self.quiet_bounce_stop=False

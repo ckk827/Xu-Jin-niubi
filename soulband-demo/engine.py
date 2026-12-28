@@ -95,10 +95,107 @@ class ModelOutputError(RuntimeError):
         self.previous = str(content)[:6000]
 
 
-def validate_model_output(schema, content, message):
+def _strip_json_wrappers(content: str) -> str:
+    text = str(content or "").strip()
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.I)
+        text = re.sub(r"\s*```$", "", text).strip()
+    return text
+
+
+def extract_partial_json_string(buf: str, field: str = "reply") -> str:
+    """Incrementally decode the current prefix of a JSON string field while streaming."""
+    match = re.search(rf'"{re.escape(field)}"\s*:\s*"', buf)
+    if not match:
+        return ""
+    i = match.end()
+    n = len(buf)
+    out: list[str] = []
+    while i < n:
+        ch = buf[i]
+        if ch == '"':
+            break
+        if ch == "\\":
+            if i + 1 >= n:
+                break
+            nxt = buf[i + 1]
+            if nxt == "n":
+                out.append("\n")
+                i += 2
+            elif nxt == "r":
+                i += 2
+            elif nxt == "t":
+                out.append("\t")
+                i += 2
+            elif nxt in ('"', "\\", "/"):
+                out.append(nxt)
+                i += 2
+            elif nxt == "u":
+                if i + 6 > n:
+                    break
+                hex_part = buf[i + 2 : i + 6]
+                try:
+                    out.append(chr(int(hex_part, 16)))
+                except ValueError:
+                    pass
+                i += 6
+            else:
+                out.append(nxt)
+                i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def validate_model_output(schema, content, message, *, lenient_reply: bool = False):
+    cleaned = _strip_json_wrappers(content)
     try:
-        return schema.model_validate_json(content)
+        return schema.model_validate_json(cleaned)
     except ValidationError as error:
+        # Try slicing the outermost JSON object if the model added prose before/after JSON
+        start, end = cleaned.find("{"), cleaned.rfind("}")
+        if start >= 0 and end > start:
+            sliced = cleaned[start : end + 1]
+            try:
+                return schema.model_validate_json(sliced)
+            except ValidationError:
+                pass
+            if lenient_reply:
+                try:
+                    raw_obj = json.loads(sliced)
+                except Exception:
+                    raw_obj = None
+                if isinstance(raw_obj, dict) and isinstance(raw_obj.get("reply"), str) and raw_obj["reply"].strip():
+                    fields = getattr(schema, "model_fields", {})
+                    defaults = {
+                        "relation": "延续", "mood": "平静", "intent": "闲聊",
+                        "reaction": "nod", "memory_hint": "", "evidence": "",
+                    }
+                    patched = {k: raw_obj.get(k, defaults.get(k)) for k in fields if k in raw_obj or k in defaults}
+                    patched["reply"] = raw_obj["reply"].strip()[:2500]
+                    try:
+                        return schema.model_validate(patched)
+                    except ValidationError:
+                        pass
+        if lenient_reply:
+            # Last-resort rescue: partial JSON reply or plain natural Chinese text
+            rescued = extract_partial_json_string(cleaned, "reply").strip()
+            if not rescued and cleaned and not cleaned.startswith("{"):
+                rescued = cleaned[:2500]
+            if rescued:
+                fields = getattr(schema, "model_fields", {})
+                defaults = {
+                    "relation": "延续", "mood": "平静", "intent": "闲聊",
+                    "reaction": "nod", "memory_hint": "", "evidence": "",
+                }
+                patched = {k: defaults[k] for k in fields if k in defaults}
+                patched["reply"] = rescued[:2500]
+                try:
+                    return schema.model_validate(patched)
+                except ValidationError:
+                    pass
         raise ModelOutputError(message, error, content) from None
 
 
@@ -263,7 +360,7 @@ def model_messages(system, task, payload, dialogue):
     return [*messages, {"role": "user", "content": current}]
 
 
-async def ollama(state, task, payload, schema, *, system_text=None, dialogue=None):
+async def ollama(state, task, payload, schema, *, system_text=None, dialogue=None, on_delta=None, lenient_reply: bool = False):
     if state["mode"] == "unconfigured":
         import cloud_relay
         if cloud_relay.is_worker_online():
@@ -272,45 +369,121 @@ async def ollama(state, task, payload, schema, *, system_text=None, dialogue=Non
                 schema.model_json_schema(),
                 dialogue_mode=(dialogue is not None),
             )
-            return validate_model_output(schema, content, "电脑本地模型输出校验失败，请检查模型及输出格式；本次没有改用模拟结果。")
+            parsed = validate_model_output(
+                schema, content, "电脑本地模型输出校验失败，请检查模型及输出格式；本次没有改用模拟结果。",
+                lenient_reply=lenient_reply,
+            )
+            if on_delta and getattr(parsed, "reply", ""):
+                on_delta(parsed.reply)
+            return parsed
         raise RuntimeError("请先在模型连接中选择本地模型或外部 API")
     if state["mode"] == "external":
-        return await external_model(state, task, payload, schema, system_text=system_text, dialogue=dialogue)
+        return await external_model(
+            state, task, payload, schema,
+            system_text=system_text, dialogue=dialogue, on_delta=on_delta, lenient_reply=lenient_reply,
+        )
     import cache_settings
     base = cache_settings.model_base_url()
+    use_stream = on_delta is not None
+    req_body = {
+        "model": state["model"], "stream": use_stream,
+        "format": "json" if lenient_reply else schema.model_json_schema(),
+        "keep_alive": "10m",
+        # Keep Qwen3 structured responses interactive and free of reasoning text.
+        **({"think": False} if state["model"].lower().startswith("qwen3:") else {}),
+        "options": (
+            {"temperature": 0.65, "top_p": 0.9, "repeat_penalty": 1.12, "num_predict": 380, "num_ctx": 4096}
+            if dialogue is not None
+            else {"temperature": 0, "num_predict": 3000, "num_ctx": 8192}
+        ),
+        "messages": model_messages(SYSTEM if system_text is None else system_text, task, payload, dialogue),
+    }
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(120, connect=4), trust_env=False) as client:
-            result = await client.post(base + "/api/chat", json={
-                "model": state["model"], "stream": False, "format": schema.model_json_schema(),
-                # Keep Qwen3 structured responses interactive and free of reasoning text.
-                **({"think": False} if state["model"].lower().startswith("qwen3:") else {}),
-                "options": ({"temperature": 0.45, "repeat_penalty": 1.08, "num_predict": 640, "num_ctx": 8192}
-                            if dialogue is not None else {"temperature": 0, "num_predict": 3000, "num_ctx": 8192}),
-                "messages": model_messages(SYSTEM if system_text is None else system_text, task, payload, dialogue),
-            })
-            result.raise_for_status()
-            content = result.json()["message"]["content"]
+            if use_stream:
+                chunks: list[str] = []
+                last_emitted = ""
+                async with client.stream("POST", base + "/api/chat", json=req_body) as resp:
+                    resp.raise_for_status()
+                    async for line in resp.aiter_lines():
+                        if not line:
+                            continue
+                        try:
+                            packet = json.loads(line)
+                        except ValueError:
+                            continue
+                        piece = (packet.get("message") or {}).get("content") or ""
+                        if piece:
+                            chunks.append(piece)
+                            partial = extract_partial_json_string("".join(chunks), "reply")
+                            if partial and partial != last_emitted:
+                                last_emitted = partial
+                                on_delta(partial)
+                        if packet.get("done"):
+                            break
+                content = "".join(chunks)
+            else:
+                result = await client.post(base + "/api/chat", json=req_body)
+                result.raise_for_status()
+                content = result.json()["message"]["content"]
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise RuntimeError("Ollama 调用或结果校验失败。请检查服务、模型及输出格式；本次没有改用模拟结果。" +
                            f"（{type(exc).__name__}）") from exc
-    return validate_model_output(schema, content, "Ollama 输出校验失败，请检查模型及输出格式；本次没有改用模拟结果。")
+    return validate_model_output(
+        schema, content, "Ollama 输出校验失败，请检查模型及输出格式；本次没有改用模拟结果。",
+        lenient_reply=lenient_reply,
+    )
 
 
-async def external_model(state, task, payload, schema, *, system_text=None, api_key=None, dialogue=None):
+async def external_model(state, task, payload, schema, *, system_text=None, api_key=None, dialogue=None, on_delta=None, lenient_reply: bool = False):
     try:
         base = model_connection.normalize_base(state.get("api_base_url", ""))
         key = api_key or model_connection.saved_key(base)
         if not key:
             raise RuntimeError("尚未配置外部 API Key，请在宿主本机的模型连接中填写")
         system = (SYSTEM if system_text is None else system_text) + "\nReturn a JSON object matching this schema:\n" + json.dumps(schema.model_json_schema(), ensure_ascii=False)
+        use_stream = on_delta is not None
+        req_body = {
+            "model": state["model"],
+            "stream": use_stream,
+            "temperature": 0.65 if dialogue is not None else 0,
+            "response_format": {"type": "json_object"},
+            "messages": model_messages(system, task, payload, dialogue),
+        }
         async with httpx.AsyncClient(timeout=httpx.Timeout(120, connect=10), follow_redirects=False) as client:
-            response = await client.post(base + "/chat/completions",
-                headers={"Authorization": "Bearer " + key}, json={
-                    "model": state["model"], "stream": False, "temperature": 0,
-                    "response_format": {"type": "json_object"},
-                    "messages": model_messages(system, task, payload, dialogue)})
-            response.raise_for_status()
-            content = response.json()["choices"][0]["message"]["content"]
+            if use_stream:
+                chunks: list[str] = []
+                last_emitted = ""
+                async with client.stream(
+                    "POST", base + "/chat/completions",
+                    headers={"Authorization": "Bearer " + key}, json=req_body,
+                ) as resp:
+                    resp.raise_for_status()
+                    async for line in resp.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if raw == "[DONE]":
+                            break
+                        try:
+                            packet = json.loads(raw)
+                            piece = ((packet.get("choices") or [{}])[0].get("delta") or {}).get("content") or ""
+                        except (ValueError, IndexError, AttributeError):
+                            piece = ""
+                        if piece:
+                            chunks.append(piece)
+                            partial = extract_partial_json_string("".join(chunks), "reply")
+                            if partial and partial != last_emitted:
+                                last_emitted = partial
+                                on_delta(partial)
+                content = "".join(chunks)
+            else:
+                response = await client.post(
+                    base + "/chat/completions",
+                    headers={"Authorization": "Bearer " + key}, json=req_body,
+                )
+                response.raise_for_status()
+                content = response.json()["choices"][0]["message"]["content"]
     except httpx.HTTPStatusError as exc:
         code = exc.response.status_code
         hint = {401: "API Key 无效", 403: "没有模型访问权限", 404: "请核对 API 地址和模型名称",
@@ -318,7 +491,10 @@ async def external_model(state, task, payload, schema, *, system_text=None, api_
         raise RuntimeError(f"外部模型调用失败（HTTP {code}）：{hint}；未改用模拟结果") from None
     except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
         raise RuntimeError("外部模型连接或 JSON 输出校验失败；请核对网络及服务的 OpenAI 兼容能力，未改用模拟结果") from None
-    return validate_model_output(schema, content, "外部模型 JSON 输出校验失败，请检查服务的 OpenAI 兼容能力，未改用模拟结果")
+    return validate_model_output(
+        schema, content, "外部模型 JSON 输出校验失败，请检查服务的 OpenAI 兼容能力，未改用模拟结果",
+        lenient_reply=lenient_reply,
+    )
 
 
 def quiet_intent(text):
