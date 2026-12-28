@@ -1,38 +1,66 @@
-﻿param([string]$Version = "0.8.2")
+﻿param([string]$Version = "0.8.2", [switch]$SkipStaging)
 $ErrorActionPreference = 'Stop'
 $projectRoot = "D:\大三上大模型软件课设"
 $packDir = Join-Path $projectRoot "packaging"
 $staging = Join-Path $projectRoot "output\_staging\Soulband"
+$fw = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319"
 
-# 1. Refresh staging with latest code (reuses cached embedded runtime -> fast)
-& (Join-Path $packDir "Prepare-Staging.ps1") -Version $Version -StagingRoot $staging
-if ($LASTEXITCODE -ne 0) { throw "Prepare-Staging failed" }
+# 1. Compile native launcher Soulband.exe and custom Soulband-themed WPF Setup UI
+$tmp = Join-Path $env:TEMP "sb_csc_release"
+if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $packDir "assets") | Out-Null
 
-# 2. Ensure UTF-8 with BOM on Inno Setup scripts/text so Chinese renders cleanly
-$utf8Bom = New-Object System.Text.UTF8Encoding($true)
-foreach ($f in @("Soulband.iss", "ChineseSimplified.isl", "使用说明.txt")) {
-    $p = Join-Path $packDir $f
-    $txt = [IO.File]::ReadAllText($p, [Text.Encoding]::UTF8)
-    [IO.File]::WriteAllText($p, $txt, $utf8Bom)
+Copy-Item (Join-Path $packDir "SoulbandLauncher.cs") "$tmp\SoulbandLauncher.cs"
+Copy-Item (Join-Path $packDir "SoulbandSetupUI.cs") "$tmp\SoulbandSetupUI.cs"
+Copy-Item (Join-Path $projectRoot "soulband-demo\static\milk\brand.ico") "$tmp\brand.ico"
+Copy-Item (Join-Path $projectRoot "soulband-demo\static\milk\frog.png") "$tmp\frog.png"
+
+Write-Host "[1/4] Compiling native Soulband.exe launcher..."
+& "$fw\csc.exe" /nologo /target:winexe /optimize+ /utf8output /win32icon:"$tmp\brand.ico" /out:"$tmp\Soulband.exe" /r:"$fw\System.Windows.Forms.dll" "$tmp\SoulbandLauncher.cs"
+if ($LASTEXITCODE -ne 0) { throw "Failed to compile Soulband.exe" }
+Copy-Item "$tmp\Soulband.exe" (Join-Path $packDir "assets\Soulband.exe") -Force
+
+Write-Host "[2/4] Compiling custom Soulband-themed WPF Setup UI..."
+& "$fw\csc.exe" /nologo /target:winexe /optimize+ /utf8output /win32icon:"$tmp\brand.ico" /resource:"$tmp\frog.png",frog.png /out:"$tmp\SoulbandSetupUI.exe" /r:"$fw\WPF\PresentationFramework.dll" /r:"$fw\WPF\PresentationCore.dll" /r:"$fw\WPF\WindowsBase.dll" /r:"$fw\System.Xaml.dll" /r:"$fw\System.IO.Compression.dll" /r:"$fw\System.IO.Compression.FileSystem.dll" /r:"$fw\System.Windows.Forms.dll" /r:"$fw\Microsoft.CSharp.dll" "$tmp\SoulbandSetupUI.cs"
+if ($LASTEXITCODE -ne 0) { throw "Failed to compile SoulbandSetupUI.exe" }
+$uiExe = Join-Path $packDir "assets\SoulbandSetupUI.exe"
+Copy-Item "$tmp\SoulbandSetupUI.exe" $uiExe -Force
+
+# 2. Refresh staging and portable zip unless skipped (reuses existing fresh zip when SkipStaging is set)
+$zipPath = Join-Path $projectRoot "output\Soulband-Portable-v$Version-Windows.zip"
+if (-not $SkipStaging) {
+    & (Join-Path $packDir "Prepare-Staging.ps1") -Version $Version -StagingRoot $staging
+    if ($LASTEXITCODE -ne 0) { throw "Prepare-Staging failed" }
+    if (Test-Path -LiteralPath $zipPath) { Remove-Item -Force $zipPath }
+    Write-Host "[3/4] Creating portable archive: $zipPath ..."
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory($staging, $zipPath, [IO.Compression.CompressionLevel]::Optimal, $true)
+} else {
+    if (-not (Test-Path -LiteralPath $zipPath)) { throw "Missing portable archive: $zipPath" }
+    Write-Host "[3/4] Reusing fresh portable archive: $zipPath"
 }
 
-# 3. Build official Windows Setup EXE via Inno Setup 6
-$iscc = @(
-    (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
-    "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-    "C:\Program Files\Inno Setup 6\ISCC.exe"
-) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-if (-not $iscc) { throw "ISCC.exe (Inno Setup 6) not found" }
+# 3. Assemble single-file Soulband-Setup-vX.Y.Z.exe = [WPF UI EXE] + [ZIP Payload] + [Int64 Offset + "SBNDZIP1"]
+$setupPath = Join-Path $projectRoot "output\Soulband-Setup-v$Version.exe"
+Write-Host "[4/4] Assembling single-file Soulband-themed installer: $setupPath ..."
+$uiBytes = [IO.File]::ReadAllBytes($uiExe)
+$offsetBytes = [BitConverter]::GetBytes([Int64]$uiBytes.Length)
+$magicBytes = [Text.Encoding]::ASCII.GetBytes("SBNDZIP1")
 
-Write-Host "Compiling Soulband-Setup-v$Version.exe with $iscc ..."
-& $iscc (Join-Path $packDir "Soulband.iss")
-if ($LASTEXITCODE -ne 0) { throw "ISCC compilation failed with exit code $LASTEXITCODE" }
+$outStream = [IO.File]::Create($setupPath)
+try {
+    $outStream.Write($uiBytes, 0, $uiBytes.Length)
+    $zipStream = [IO.File]::OpenRead($zipPath)
+    try {
+        $zipStream.CopyTo($outStream, 1048576)
+    } finally {
+        $zipStream.Dispose()
+    }
+    $outStream.Write($offsetBytes, 0, $offsetBytes.Length)
+    $outStream.Write($magicBytes, 0, $magicBytes.Length)
+} finally {
+    $outStream.Dispose()
+}
 
-# 4. Also refresh Portable ZIP (no .installed marker -> portable self-contained folder)
-$zipPath = Join-Path $projectRoot "output\Soulband-Portable-v$Version-Windows.zip"
-if (Test-Path -LiteralPath $zipPath) { Remove-Item -Force $zipPath }
-Write-Host "Creating portable archive: $zipPath ..."
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory($staging, $zipPath, [IO.Compression.CompressionLevel]::Optimal, $true)
-
-Get-Item (Join-Path $projectRoot "output\Soulband-Setup-v$Version.exe"), $zipPath | Select-Object Name,@{N='SizeMB';E={[math]::Round($_.Length/1MB,1)}},LastWriteTime
+Get-Item $setupPath, $zipPath | Select-Object Name,@{N='SizeMB';E={[math]::Round($_.Length/1MB,1)}},LastWriteTime
