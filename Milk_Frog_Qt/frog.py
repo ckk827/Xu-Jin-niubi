@@ -814,7 +814,7 @@ class Frog(QWidget):
     def closeEvent(self,e):
         if self.companion and not self.companion.stopping:
             e.ignore()
-            self.companion.hide_pet()
+            self.companion.hide_pet(self)
             return
         self.timer.stop()
         super().closeEvent(e)

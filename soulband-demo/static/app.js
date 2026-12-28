@@ -370,11 +370,12 @@ function syncGuide(){
   const manual=document.querySelector('.manual-layer,.gift-scene');
   const layout=document.querySelector('.layout');
   if(!layout)return;
+  document.body.classList.toggle('manual-open',!!manual);
   layout.querySelectorAll('[inert]').forEach(el=>{el.inert=false;});
   layout.querySelectorAll('.guide-focus').forEach(el=>el.classList.remove('guide-focus'));
   if(layout.inert!==!!manual)layout.inert=!!manual;
   if(manual){
-    if(!manual.contains(document.activeElement))(manual.querySelector('.manual-close')||manual.querySelector('button')).focus({preventScroll:true});
+    if(!manual.contains(document.activeElement))(manual.hasAttribute('tabindex')?manual:manual.querySelector('.manual-close')||manual.querySelector('button')).focus({preventScroll:true});
   }
   if(!ui.tour||ui.inbox){guideResize.disconnect();return;}
   const steps=exercises[ui.tour],n=ui.lesson;
@@ -626,7 +627,11 @@ function reviseModal(id){
 document.addEventListener('click',async event=>{
   const b=event.target.closest('[data-action]');if(!b||b.disabled)return;
   const action=b.dataset.action;
-  if(action==='manual-section'){ui.manualSection=b.dataset.section;updateGuide();return;}
+  if(action==='manual-section'){
+    if(ui.manualSection!==b.dataset.section){ui.manualSection=b.dataset.section;updateGuide();}
+    if(event.detail>0)b.blur();
+    return;
+  }
   if(action==='gift-show')return presentManual();
   if(action==='gift-take'){
     const from=b.getBoundingClientRect();

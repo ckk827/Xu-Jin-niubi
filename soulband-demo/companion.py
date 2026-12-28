@@ -65,6 +65,8 @@ class Companion(QObject):
         self.window, self.tray = window, tray
         self.stopping = False
         self.trial = trial
+        self.pets_hidden = False
+        self._pending_hide: dict[str, float] = {}
         self.extra_pets: dict[str, Frog] = {}
         self.pet = DesktopFrog(trial=trial, companion=self)
         self.menu = QMenu(window)
@@ -129,6 +131,7 @@ class Companion(QObject):
         mode.stack.currentChanged.connect(self.page_changed)
         self.prepare(mode.host_view)
         mode.host_view.loadStarted.connect(self.detach_room)
+        mode.host_view.loadFinished.connect(lambda _ok: self._notify_web_hidden(self.pets_hidden))
 
     def page_changed(self, index):
         self.detach_room()
@@ -326,7 +329,10 @@ class Companion(QObject):
         self.mode.host_view.page().runJavaScript("""
         (async event=>{
           if(typeof ui==='undefined'||ui.member!=='m1'||!ui.state?.identity?.growth)return;
-          if(ui.state.identity.growth.daily.some(t=>t.key===event.kind&&t.done))return;
+          const g=ui.state.identity.growth;
+          const keys=[event.kind,'weekly_'+event.kind];
+          const relevant=[...(g.daily||[]),...(g.weekly||[])].filter(t=>keys.includes(t.key));
+          if(relevant.length&&relevant.every(t=>t.done))return;
           const result=await api('/growth/event','POST',event);
           if(result.changed)await poll();
         })(""" + event + """).catch(()=>{ /* Task service unavailable, keep the pet responsive. */ });
@@ -470,8 +476,12 @@ class Companion(QObject):
         pet.move(best)
 
     def sync_extras(self, growth):
+        now = time.monotonic()
+        for k in [k for k, exp in self._pending_hide.items() if exp <= now]:
+            self._pending_hide.pop(k, None)
         active = growth.get("active_character", "milk_frog")
-        keys = growth.get("desktop_characters", []) if growth.get("multi_pet_unlocked") else []
+        raw_keys = growth.get("desktop_characters", []) if growth.get("multi_pet_unlocked") else []
+        keys = [k for k in raw_keys if k not in self._pending_hide]
         for key in list(self.extra_pets):
             if key == active or key not in keys:
                 self.remove_extra(key)
@@ -492,7 +502,7 @@ class Companion(QObject):
             if new:
                 self.place_extra(pet)
                 self.extra_pets[key] = pet
-                if self.pet.isVisible():
+                if self.pet.isVisible() and not self.pets_hidden:
                     pet.show()
                 else:
                     pet.timer.stop()
@@ -504,10 +514,13 @@ class Companion(QObject):
         self.sync_extras(self.pet.growth or {})
         if self.pet.growth:
             key = self.pet.growth.get("active_character", "milk_frog")
-            if getattr(self.pet, "character", None) != key and hasattr(self.pet, "set_character"):
-                self.pet.set_character(key)
-            if self.chat and self.chat.room.character != key:
-                self.chat.set_character(key)
+            if key not in self._pending_hide:
+                if getattr(self.pet, "character", None) != key and hasattr(self.pet, "set_character"):
+                    self.pet.set_character(key)
+                if self.chat and self.chat.room.character != key:
+                    self.chat.set_character(key)
+            if not self.waiting:
+                self.toggle.setText(("显示" if self.pets_hidden else "隐藏") + self.pet.profile[0])
         context = (bool(self.mode and self.mode.member),owner) if state and owner else None
         room = state.get("room", "initial") if state else "initial"
         if self.context != context or self.memory_room != room:
@@ -653,11 +666,90 @@ class Companion(QObject):
         self.window.raise_()
         self.window.activateWindow()
 
-    def hide_pet(self):
+    def _notify_web_hidden(self, hidden: bool):
+        if self.stopping or not self.mode or self.mode.member is not None:
+            return
+        view = getattr(self.mode, "host_view", None)
+        if not view:
+            return
+        flag = "true" if hidden else "false"
+        view.page().runJavaScript(
+            f"(() => {{ window.soulbandDesktopHidden = {flag}; if (typeof render === 'function' && typeof ui !== 'undefined' && ui.state) render(); }})()"
+        )
+
+    def _request_desktop_toggle(self, key: str):
+        if self.stopping or not self.mode or self.mode.member is not None:
+            self._pending_hide.pop(key, None)
+            return
+        view = getattr(self.mode, "host_view", None)
+        if not view:
+            self._pending_hide.pop(key, None)
+            return
+        def done(_result=None):
+            self._pending_hide.pop(key, None)
+        view.page().runJavaScript("""
+        (async key => {
+          if (typeof ui === 'undefined' || ui.member !== 'm1' || !ui.state?.identity?.growth) return false;
+          try {
+            await api('/growth/desktop/toggle', 'POST', {key});
+            await poll();
+            return true;
+          } catch (e) {
+            return false;
+          }
+        })(""" + json.dumps(key) + """)
+        """, done)
+
+    def show_pet_from_ui(self, key: str = ""):
+        if self.stopping or self.waiting:
+            return
+        self.pets_hidden = False
+        if not (self.chat and self.chat.isVisible() and not self.chat.isWindow()):
+            self.set_pets_visible(True, "idle")
+        self.toggle.setText("隐藏" + self.pet.profile[0])
+        self._notify_web_hidden(False)
+
+    def hide_pet(self, pet=None):
+        if pet is not None and self.extra_pets:
+            key = getattr(pet, "character", None)
+            if key:
+                self._pending_hide[key] = time.monotonic() + 5.0
+                if pet is not self.pet and key in self.extra_pets:
+                    self.remove_extra(key)
+                    if isinstance(self.pet.growth, dict):
+                        cur = list(self.pet.growth.get("desktop_characters") or [])
+                        self.pet.growth = dict(self.pet.growth, desktop_characters=[k for k in cur if k != key])
+                    self._request_desktop_toggle(key)
+                    return
+                if pet is self.pet:
+                    desktop_list = list((self.pet.growth or {}).get("desktop_characters") or [])
+                    next_key = next((k for k in desktop_list if k != key and k in self.extra_pets), None)
+                    if next_key is None:
+                        next_key = next(iter(self.extra_pets))
+                    extra = self.extra_pets[next_key]
+                    extra_pos = extra.pos()
+                    self.bubble.hide()
+                    self._hide_encounter_bubble(key)
+                    self._hide_encounter_bubble(next_key)
+                    self.remove_extra(next_key)
+                    if isinstance(self.pet.growth, dict):
+                        new_desktop = [k for k in desktop_list if k != key]
+                        if next_key not in new_desktop:
+                            new_desktop.insert(0, next_key)
+                        self.pet.growth = dict(self.pet.growth, active_character=next_key, desktop_characters=new_desktop)
+                    self.pet.set_character(next_key)
+                    self.pet.move(extra_pos)
+                    if not self.pet.isVisible():
+                        self.pet.show()
+                    self.toggle.setText("隐藏" + self.pet.profile[0])
+                    self._request_desktop_toggle(key)
+                    return
+        self.pets_hidden = True
         self.bubble.hide()
         self.clear_encounter_bubbles()
         self.set_pets_visible(False)
-        self.toggle.setText("显示奶蛙")
+        self.toggle.setText("显示" + self.pet.profile[0])
+        self._notify_web_hidden(True)
         if not self.tray.isSystemTrayAvailable():
             self.open_window()
 
@@ -667,8 +759,7 @@ class Companion(QObject):
         if self.pet.isVisible():
             self.hide_pet()
         else:
-            self.set_pets_visible(True, "idle")
-            self.toggle.setText("隐藏奶蛙")
+            self.show_pet_from_ui()
 
     def eventFilter(self, obj, event):
         if obj is self.pet and event.type() in (QEvent.Move, QEvent.Resize) and self.bubble.isVisible():

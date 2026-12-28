@@ -52,6 +52,26 @@ class MemberMode(QObject):
             chat.entry.setText(draft[:1000])
         return True
 
+    def _is_host_page(self):
+        url = self.host_view.url()
+        origin = f"{url.scheme()}://{url.authority()}".rstrip("/")
+        return (self.companion is not None and not self.companion.stopping and not self.member
+                and origin == self.base.rstrip("/") and url.path() in ("", "/"))
+
+    @Slot(str, result=bool)
+    def show_desktop_pet(self, key=""):
+        if not self._is_host_page():
+            return False
+        self.companion.show_pet_from_ui(key)
+        return True
+
+    @Slot(result=bool)
+    def hide_all_desktop_pets(self):
+        if not self._is_host_page():
+            return False
+        self.companion.hide_pet()
+        return True
+
     @Slot(result=str)
     def open(self):
         if self.member:

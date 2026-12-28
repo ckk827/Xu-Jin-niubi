@@ -168,7 +168,7 @@ class BubbleMenu(QDialog):
             self.add_bounce_toggle()
             self.add(character+'偏好','prefs','prefs')
             if host:
-                self.add('隐藏'+character,'hide',host.hide_pet)
+                self.add('隐藏'+character,'hide',lambda p=pet: host.hide_pet(p))
         elif page=='dorm':
             for label,symbol,key in [('我的提醒','bell','inbox'),('公共待办','list','affairs'),
                                      ('寝室公约','heart','agreement'),('室友留言','mail','private')]:

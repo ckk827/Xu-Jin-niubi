@@ -383,7 +383,20 @@ function partnerProgress(character){
   return {maxed:false,value,max,label:`再得 ${Math.max(0,nextValue-xp)} 经验升级`,detail:`累计 ${xp} 经验`};
 }
 
-function partnerCard(c,activeKey,desktop){
+function callDesktopHost(method,...args){
+  if(!window.qt?.webChannelTransport||typeof QWebChannel==='undefined')return Promise.resolve(false);
+  return new Promise(resolve=>{
+    try{
+      new QWebChannel(qt.webChannelTransport,channel=>{
+        const fn=channel?.objects?.memberMode?.[method];
+        if(typeof fn!=='function')return resolve(false);
+        fn(...args,res=>resolve(Boolean(res)));
+      });
+    }catch{resolve(false);}
+  });
+}
+
+function partnerCard(c,activeKey,desktop,desktopHidden=false){
   const key=String(c?.key||'');
   const name=c.unlocked?String(c.name||key):'???';
   const tag=c.unlocked?(c.persona_tag||'奶家伙伴'):(c.prereq_name?`需先将 ${c.prereq_name} 练至满级`:'待解锁伙伴');
@@ -396,12 +409,15 @@ function partnerCard(c,activeKey,desktop){
   if(unlocked){
     const attrs=`data-key="${esc(key)}"`;
     if(desktop){
-      const placed=desktop.has(key);
-      const lock=placed&&desktop.size===1?'disabled data-fixed-disabled="true"':'';
+      const placed=!desktopHidden&&desktop.has(key);
+      const canHideLast=Boolean(window.soulbandCompanion);
+      const lock=placed&&desktop.size===1&&!canHideLast?'disabled data-fixed-disabled="true"':'';
       action=active?'<span class="partner-state is-active">当前主伙伴</span>':
         button('设为主伙伴','character-select','small','',attrs);
       action+=button(placed?'已在桌面':'放上桌面','desktop-toggle','small partner-toggle','',
         `${attrs} aria-pressed="${placed}" ${lock}`);
+    }else if(active&&desktopHidden&&window.soulbandCompanion){
+      action=button('放上桌面','desktop-toggle','small partner-toggle','',`${attrs} aria-pressed="false"`);
     }else{
       action=active?'':button('切换出战','character-select','small','',attrs);
     }
@@ -424,7 +440,7 @@ function partnerCard(c,activeKey,desktop){
       <small class="partner-xp-note">${progress.label}</small>
     </div>
     <div class="partner-foot">
-      ${desktop&&unlocked?'':`<span class="partner-state ${active?'is-active':unlocked?'is-unlocked':'is-locked'}">${active?'出战中':unlocked?'已解锁':'未解锁'}</span>`}
+      ${desktop&&unlocked?'':`<span class="partner-state ${active?'is-active':unlocked?'is-unlocked':'is-locked'}">${active?(desktopHidden?'已隐藏':'出战中'):unlocked?'已解锁':'未解锁'}</span>`}
       ${action}
     </div>
   </article>`;
@@ -434,6 +450,29 @@ document.addEventListener('click',event=>{
   const toggle=event.target.closest('.partner-panel [data-action="desktop-toggle"]');
   if(!toggle||toggle.disabled||ui.busy)return;
   const key=toggle.dataset.key;
+  const growth=ui.state?.identity?.growth;
+  const backendDesktop=Array.isArray(growth?.desktop_characters)?growth.desktop_characters:[];
+  const hidden=Boolean(window.soulbandCompanion&&window.soulbandDesktopHidden);
+  if(hidden){
+    return act(async()=>{
+      if(growth?.multi_pet_unlocked){
+        if(!backendDesktop.includes(key))await api('/growth/desktop/toggle','POST',{key});
+        for(const prev of backendDesktop){
+          if(prev!==key)await api('/growth/desktop/toggle','POST',{key:prev});
+        }
+      }else if(growth?.active_character!==key){
+        await api('/growth/character/select','POST',{key});
+      }
+      window.soulbandDesktopHidden=false;
+      await callDesktopHost('show_desktop_pet',key);
+    });
+  }
+  if(window.soulbandCompanion&&backendDesktop.length<=1&&backendDesktop.includes(key)){
+    return act(async()=>{
+      window.soulbandDesktopHidden=true;
+      await callDesktopHost('hide_all_desktop_pets');
+    });
+  }
   return act(()=>api('/growth/desktop/toggle','POST',{key}));
 });
 
@@ -442,14 +481,16 @@ function characterPanel(identity){
   const characters=Array.isArray(growth?.characters)?growth.characters.filter(c=>c&&c.key):null;
   if(!characters||!characters.length)return '';
   const activeKey=growth.active_character||characters.find(c=>c.active)?.key||'milk_frog';
+  const desktopHidden=Boolean(window.soulbandCompanion&&window.soulbandDesktopHidden);
   const desktop=growth.multi_pet_unlocked?new Set(growth.desktop_characters||[activeKey]):null;
+  const desktopCount=desktop?(desktopHidden?0:desktop.size):0;
   const visible=characters.filter(c=>c.unlocked||(!c.hidden&&c.key!=='soy_milk'));
   const unlockedCount=visible.filter(c=>c.unlocked).length;
-  const cards=visible.map(c=>partnerCard(c,activeKey,desktop)).join('');
+  const cards=visible.map(c=>partnerCard(c,activeKey,desktop,desktopHidden)).join('');
   return `<section class="partner-panel" aria-label="奶家伙伴">
     <div class="partner-head">
       <div class="partner-head-title"><strong>奶家伙伴</strong><span class="partner-count">已解锁 ${unlockedCount} / ${visible.length}</span>
-        ${desktop?`<span class="partner-desktop-count">多宠同屏 · ${desktop.size} 只在桌面</span>`:''}</div>
+        ${desktop?`<span class="partner-desktop-count">多宠同屏 · ${desktopCount} 只在桌面</span>`:''}</div>
     </div>
     <div class="partner-list">${cards}</div>
     ${invasionAvailable(growth)?`<aside class="invasion-banner"><strong>${invasionMessage}</strong>
@@ -1490,19 +1531,18 @@ function growthSummary(growth){
   </section>`;
 }
 
-// Rasterize the SVG noise once while idle, outside the click-to-open path.
+// Preload handbook illustrations while idle so opening the manual never flashes blank.
 function warmManual(){
-  const pet=activeManualPet(ui.state?.identity?.growth);
-  const art=new Image();
-  art.src=pet.art;
-  const paper=new Image();
-  paper.onload=()=>{
-    const tile=document.createElement('canvas');
-    tile.width=paper.width;tile.height=paper.height;
-    tile.getContext('2d').drawImage(paper,0,0);
-    document.documentElement.style.setProperty('--manual-grain',`url(${tile.toDataURL()})`);
-  };
-  paper.src='/static/milk/paper.svg';
+  const growth=ui.state?.identity?.growth;
+  const pet=activeManualPet(growth);
+  const urls=new Set([pet.art,pet.cover]);
+  for(const c of (growth?.characters||[])){
+    if(c?.unlocked&&MANUAL_PET_ASSETS[c.key]){
+      urls.add(MANUAL_PET_ASSETS[c.key].art);
+      urls.add(MANUAL_PET_ASSETS[c.key].cover);
+    }
+  }
+  for(const src of urls){const img=new Image();img.src=src;}
 }
 
 function giftScene(book){
@@ -1560,18 +1600,18 @@ function starter(){
       </span></button>`;
   }
   if(!ui.bookOpen)return `<button class="guide-launch ${pending?'new':''}" data-action="starter-open" aria-label="${esc(pet.title)}">${book}</button>`;
-  return `<div class="manual-layer" role="dialog" aria-modal="true" aria-labelledby="manual-title">
-    <div class="manual-spread">
-      <section class="manual-sheet manual-life">
+  return `<div id="manual-layer" class="manual-layer" role="dialog" aria-modal="true" aria-labelledby="manual-title" tabindex="-1">
+    <div id="manual-spread" class="manual-spread">
+      <section id="manual-life" class="manual-sheet manual-life">
         <h2 id="manual-title">${esc(pet.title)}</h2>
-        <img src="${esc(pet.art)}" alt="${esc(pet.alt)}">
+        <img src="${esc(pet.art)}" alt="${esc(pet.alt)}" decoding="sync">
         ${growthSummary(growth)}
         ${growth?.boss_challenge?.cleared?`<button type="button" class="manual-boss-replay" data-action="replay-hidden-boss">
           <span class="manual-boss-icon" aria-hidden="true">⚔</span>
           <span class="manual-boss-text"><b>隐藏关 · 奶家守卫战</b><small>再次挑战</small></span>
         </button>`:''}
       </section>
-      <section class="manual-sheet manual-list">
+      <section id="manual-list" class="manual-sheet manual-list">
         ${manualChecklist(tasks,steps,growth,finished,pet)}
         <button data-action="starter-close" class="manual-close">收起手册</button>
       </section>
@@ -1593,7 +1633,7 @@ function manualChecklist(tasks,steps,growth,finished,pet){
       ${sections.map(([id,label])=>`<button data-action="manual-section" data-section="${id}" aria-pressed="${active===id}">${label}<span class="manual-read">任务</span></button>`).join('')}
       ${items.length?`<small aria-label="完成进度">${items.filter(item=>item.done).length} / ${items.length}</small>`:''}
     </div>
-    <div class="manual-entries">${items.length?items.map(item=>manualRow(item,starter)).join(''):`
+    <div id="manual-entries" class="manual-entries">${items.length?items.map(item=>manualRow(item,starter)).join(''):`
       <div class="manual-empty">
         <svg aria-hidden="true" viewBox="0 0 120 64" fill="none" stroke="#436655" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path fill="#c3d9a3" d="M12 45C9 25 103 24 107 42L72 46 101 51C75 65 15 58 12 45Z"/>
