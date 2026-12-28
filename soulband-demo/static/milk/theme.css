@@ -443,13 +443,13 @@ progress::-webkit-progress-value{background:#65ac8a}
 .connection-member .device-line span{margin-right:auto}
 
 /* Open handbook. Keep paper, ink and binding independent of the growth rules. */
-#starter-slot{display:contents}
+#starter-slot{display:block}
 /* Keep the underlying page width fixed while the handbook is open. */
 html{scrollbar-gutter:stable}
 body.manual-open{overflow:hidden}
-.manual-layer{position:fixed;inset:0;z-index:90;display:flex;overflow:auto;padding:32px 20px;background:#11271fa6;color:#483c30;font:21px/1.4 "KaiTi","STKaiti",cursive;contain:layout paint;transform:translateZ(0);backface-visibility:hidden}
+.manual-layer{position:fixed;top:0;left:0;width:100vw;height:100vh;inset:0;z-index:90;display:flex;overflow-y:auto;overscroll-behavior:contain;padding:32px 20px;background:rgba(17,39,31,0.65);color:#483c30;font:21px/1.4 "KaiTi","STKaiti",cursive}
 .manual-layer:focus{outline:none}
-.manual-spread{--ink:#2d624e;--cover:#315847;display:grid;grid-template-columns:1fr 1.12fr;width:min(876px,100%);margin:auto;background:var(--cover);padding:9px 10px 15px;border-radius:20px;box-shadow:0 3px #172f26,0 20px 48px #14221970,inset 0 0 0 4px #497460;transform:translateZ(0)}
+.manual-spread{--ink:#2d624e;--cover:#315847;display:grid;grid-template-columns:1fr 1.12fr;width:min(876px,100%);margin:auto;background:var(--cover);padding:9px 10px 15px;border-radius:20px;box-shadow:0 3px #172f26,0 20px 48px rgba(20,34,25,0.44),inset 0 0 0 4px #497460}
 .manual-sheet{position:relative;min-width:0;padding:40px clamp(19px,4vw,48px);border-radius:10px 5% 4% 9px;background:linear-gradient(to right,#fff8df,#fffbea 76%,#f8edd1 93%,#d5c7a9);box-shadow:0 2px #b8aa89,0 4px #fff8df,0 5px #b8aa89,0 7px #eee5ce}
 .manual-list{border-radius:5% 10px 9px 4%;background:linear-gradient(to right,#caba98,#f7eccf 7%,#fffae6 23%,#fff8e0);display:flex;flex-direction:column}
 .manual-list:before{content:"";position:absolute;right:10%;top:-10px;width:26px;height:53px;background:linear-gradient(90deg,#b55539,#d3744e 12% 88%,#b55539);clip-path:polygon(0 0,100% 0,100% 100%,50% 78%,0 100%)}

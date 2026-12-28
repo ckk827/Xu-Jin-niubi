@@ -76,9 +76,14 @@ def main():
         os.environ.setdefault("QT_OPENGL", "software")
         os.environ.setdefault("QT_QUICK_BACKEND", "software")
         os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu")
-    elif sys.platform == "win32" and os.environ.get("SOULBAND_WEBENGINE_SW") == "1":
+    elif sys.platform == "win32" and os.environ.get("SOULBAND_WEBENGINE_GPU") != "1":
+        # Prevent Windows QtWebEngine6 D3D11 DirectComposition tile tearing
+        # (diagonal white bands / clipped fixed overlays) and cut Chromium RAM footprint
+        # while keeping native PySide6 QPainter desktop pets at full 60fps.
         flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "").strip()
-        extra = "--disable-gpu --disable-gpu-compositing"
+        extra = "--disable-direct-composition --disable-gpu-compositing --renderer-process-limit=1 --js-flags=--max-old-space-size=128"
+        if os.environ.get("SOULBAND_WEBENGINE_SW") == "1":
+            extra = "--disable-gpu " + extra
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = f"{flags} {extra}".strip() if flags else extra
     prepare_qt_runtime()
     from PySide6.QtCore import QTimer, QUrl, Qt
@@ -101,6 +106,13 @@ def main():
         return 1
     if process:
         app.aboutToQuit.connect(process.terminate)
+    def _release_local_model():
+        try:
+            import engine
+            engine.unload_ollama_models()
+        except Exception:
+            pass
+    app.aboutToQuit.connect(_release_local_model)
     window = QMainWindow()
     first_run = os.getenv("SOULBAND_FIRST_RUN") == "1"
     window.setWindowTitle("宿伴 Soulband · 首次体验（重新启动将创建新寝室）" if first_run else "宿伴 Soulband")
@@ -115,8 +127,9 @@ def main():
     profile = QWebEngineProfile("SoulbandHost", view)
     from qt_cache import configure, attach_chooser
     configure(profile, "first-run/" + Path(os.environ["SOULBAND_DB"]).parent.name if first_run else edition)
-    # Keep persistent profile data, but avoid stale or locked Chromium HTTP caches.
+    # Keep persistent profile data, but cap memory HTTP cache so RAM stays lean.
     profile.setHttpCacheType(QWebEngineProfile.MemoryHttpCache)
+    profile.setHttpCacheMaximumSize(16 * 1024 * 1024)
     def handle_download(download):
         from PySide6.QtWidgets import QFileDialog
         suggested = download.downloadFileName() or "soulband-backup.sqlite3"

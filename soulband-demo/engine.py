@@ -388,7 +388,7 @@ async def ollama(state, task, payload, schema, *, system_text=None, dialogue=Non
     req_body = {
         "model": state["model"], "stream": use_stream,
         "format": "json" if lenient_reply else schema.model_json_schema(),
-        "keep_alive": "10m",
+        "keep_alive": "90s" if dialogue is not None else "60s",
         # Keep Qwen3 structured responses interactive and free of reasoning text.
         **({"think": False} if state["model"].lower().startswith("qwen3:") else {}),
         "options": (
@@ -433,6 +433,31 @@ async def ollama(state, task, payload, schema, *, system_text=None, dialogue=Non
         schema, content, "Ollama 输出校验失败，请检查模型及输出格式；本次没有改用模拟结果。",
         lenient_reply=lenient_reply,
     )
+
+
+def unload_ollama_models(timeout: float = 1.5) -> int:
+    """Ask local Ollama to immediately evict loaded models from RAM/VRAM (keep_alive=0)."""
+    import cache_settings
+    base = cache_settings.model_base_url().rstrip("/")
+    unloaded = 0
+    try:
+        with httpx.Client(timeout=timeout, trust_env=False) as client:
+            ps = client.get(base + "/api/ps")
+            if ps.status_code != 200:
+                return 0
+            models = (ps.json() or {}).get("models") or []
+            for item in models:
+                name = item.get("name") or item.get("model")
+                if not name:
+                    continue
+                try:
+                    client.post(base + "/api/generate", json={"model": name, "keep_alive": 0})
+                    unloaded += 1
+                except httpx.HTTPError:
+                    pass
+    except Exception:
+        pass
+    return unloaded
 
 
 async def external_model(state, task, payload, schema, *, system_text=None, api_key=None, dialogue=None, on_delta=None, lenient_reply: bool = False):

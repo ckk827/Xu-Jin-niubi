@@ -1073,6 +1073,11 @@ class Chat(QDialog):
         self.poll = QTimer(self)
         self.poll.setInterval(45)
         self.poll.timeout.connect(self.receive)
+        # Release local Ollama RAM/VRAM automatically 45s after closing the chat window.
+        self._idle_unload_timer = QTimer(self)
+        self._idle_unload_timer.setSingleShot(True)
+        self._idle_unload_timer.setInterval(45000)
+        self._idle_unload_timer.timeout.connect(self._unload_idle_model)
         self.reset()
 
     def resizeEvent(self, event):
@@ -1097,8 +1102,16 @@ class Chat(QDialog):
         if self.pet.isVisible() or self.avatar.pixmap().isNull():
             self.avatar.setPixmap(self.pet.grab().scaled(48, 48, Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
+    def _unload_idle_model(self):
+        if self.isVisible() or self.queue is not None:
+            return
+        if (self.config or {}).get("mode") != "ollama":
+            return
+        Thread(target=engine.unload_ollama_models, daemon=True).start()
+
     def showEvent(self, event):
         super().showEvent(event)
+        self._idle_unload_timer.stop()
         self.pet.companion.room_visibility(True)
         self.update_portrait()
         self.portrait_timer.start()
@@ -1106,6 +1119,8 @@ class Chat(QDialog):
     def hideEvent(self, event):
         self.portrait_timer.stop()
         self.pet.companion.room_visibility(False)
+        if (self.config or {}).get("mode") == "ollama":
+            self._idle_unload_timer.start()
         super().hideEvent(event)
 
     def reset(self):
