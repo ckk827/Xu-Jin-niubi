@@ -18,7 +18,7 @@ Copy-Item (Join-Path $projectRoot "soulband-demo\static\milk\brand.ico") "$tmp\b
 Copy-Item (Join-Path $projectRoot "soulband-demo\static\milk\frog.png") "$tmp\frog.png"
 
 Write-Host "[1/4] Compiling native Soulband.exe launcher..."
-& "$fw\csc.exe" /nologo /target:winexe /optimize+ /utf8output /win32icon:"$tmp\brand.ico" /out:"$tmp\Soulband.exe" /r:"$fw\System.Windows.Forms.dll" "$tmp\SoulbandLauncher.cs"
+& "$fw\csc.exe" /nologo /platform:x64 /target:winexe /optimize+ /utf8output /win32icon:"$tmp\brand.ico" /win32manifest:"$tmp\app.manifest" /out:"$tmp\Soulband.exe" /r:"$fw\System.Windows.Forms.dll" "$tmp\SoulbandLauncher.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile Soulband.exe" }
 Copy-Item "$tmp\Soulband.exe" (Join-Path $packDir "assets\Soulband.exe") -Force
 

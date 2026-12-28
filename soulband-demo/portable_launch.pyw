@@ -32,9 +32,13 @@ def resolve_data_root(demo_root: Path, installed: bool) -> Path:
 def main() -> int:
     demo_root = Path(__file__).resolve().parent
     bundle_root = demo_root.parent
-    python_exe = bundle_root / "runtime" / "python.exe"
-    if not python_exe.is_file():
-        python_exe = Path(sys.executable)
+    cur_exe = Path(sys.executable)
+    if cur_exe.name.lower() == "soulband.exe" and cur_exe.is_file():
+        python_exe = cur_exe
+    else:
+        python_exe = bundle_root / "runtime" / "python.exe"
+        if not python_exe.is_file():
+            python_exe = cur_exe
 
     edition = "developer" if "--developer" in sys.argv else "user"
     smoke = "--smoke-test" in sys.argv
