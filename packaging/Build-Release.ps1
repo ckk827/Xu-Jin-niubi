@@ -13,6 +13,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $packDir "assets") | Out-Nu
 
 Copy-Item (Join-Path $packDir "SoulbandLauncher.cs") "$tmp\SoulbandLauncher.cs"
 Copy-Item (Join-Path $packDir "SoulbandSetupUI.cs") "$tmp\SoulbandSetupUI.cs"
+Copy-Item (Join-Path $packDir "app.manifest") "$tmp\app.manifest"
 Copy-Item (Join-Path $projectRoot "soulband-demo\static\milk\brand.ico") "$tmp\brand.ico"
 Copy-Item (Join-Path $projectRoot "soulband-demo\static\milk\frog.png") "$tmp\frog.png"
 
@@ -22,7 +23,7 @@ if ($LASTEXITCODE -ne 0) { throw "Failed to compile Soulband.exe" }
 Copy-Item "$tmp\Soulband.exe" (Join-Path $packDir "assets\Soulband.exe") -Force
 
 Write-Host "[2/4] Compiling custom Soulband-themed WPF Setup UI..."
-& "$fw\csc.exe" /nologo /target:winexe /optimize+ /utf8output /win32icon:"$tmp\brand.ico" /resource:"$tmp\frog.png",frog.png /out:"$tmp\SoulbandSetupUI.exe" /r:"$fw\WPF\PresentationFramework.dll" /r:"$fw\WPF\PresentationCore.dll" /r:"$fw\WPF\WindowsBase.dll" /r:"$fw\System.Xaml.dll" /r:"$fw\System.IO.Compression.dll" /r:"$fw\System.IO.Compression.FileSystem.dll" /r:"$fw\System.Windows.Forms.dll" /r:"$fw\Microsoft.CSharp.dll" "$tmp\SoulbandSetupUI.cs"
+& "$fw\csc.exe" /nologo /target:winexe /optimize+ /utf8output /win32icon:"$tmp\brand.ico" /win32manifest:"$tmp\app.manifest" /resource:"$tmp\frog.png",frog.png /out:"$tmp\SoulbandSetupUI.exe" /r:"$fw\WPF\PresentationFramework.dll" /r:"$fw\WPF\PresentationCore.dll" /r:"$fw\WPF\WindowsBase.dll" /r:"$fw\System.Xaml.dll" /r:"$fw\System.IO.Compression.dll" /r:"$fw\System.IO.Compression.FileSystem.dll" /r:"$fw\System.Windows.Forms.dll" /r:"$fw\Microsoft.CSharp.dll" "$tmp\SoulbandSetupUI.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile SoulbandSetupUI.exe" }
 $uiExe = Join-Path $packDir "assets\SoulbandSetupUI.exe"
 Copy-Item "$tmp\SoulbandSetupUI.exe" $uiExe -Force

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -27,6 +26,31 @@ using WinForms = System.Windows.Forms;
 
 namespace SoulbandSetup
 {
+    internal static class NativeDpi
+    {
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+
+        [DllImport("shcore.dll")]
+        private static extern int SetProcessDpiAwareness(int awareness);
+
+        public static void EnableCrispHighDpi()
+        {
+            try
+            {
+                // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+                if (!SetProcessDpiAwarenessContext(new IntPtr(-4)))
+                {
+                    SetProcessDpiAwareness(2);
+                }
+            }
+            catch
+            {
+                try { SetProcessDpiAwareness(2); } catch { }
+            }
+        }
+    }
+
     internal sealed class SubStream : Stream
     {
         private readonly Stream _base;
@@ -220,8 +244,8 @@ namespace SoulbandSetup
             "正在为奶蛙布置桌面小屋…",
             "正在准备寝室公约与定时广播…",
             "正在整理奶家伙伴的互动道具…",
-            "正在配置本地与云端双存档引擎…",
-            "正在生成快捷方式与系统入口…"
+            "正在配置本地与云端双存档…",
+            "正在创建桌面与开始菜单快捷方式…"
         };
 
         public static void RunInstall(
@@ -254,7 +278,6 @@ namespace SoulbandSetup
                 {
                     done++;
                     string rel = entry.FullName.Replace('/', '\\');
-                    // Strip optional leading "Soulband\" folder if present
                     if (rel.StartsWith("Soulband\\", StringComparison.OrdinalIgnoreCase))
                         rel = rel.Substring("Soulband\\".Length);
                     if (string.IsNullOrEmpty(rel)) continue;
@@ -276,16 +299,14 @@ namespace SoulbandSetup
                     {
                         lastPct = pct;
                         string tip = FriendlyTips[Math.Min(FriendlyTips.Length - 2, pct / 24)];
-                        if (progress != null) progress(pct, tip, "正在释放文件 (" + done + " / " + totalEntries + ")");
+                        if (progress != null) progress(pct, tip, "正在释放文件 " + done + " / " + totalEntries);
                     }
                 }
             }
 
-            // Write .installed marker so Soulband.exe routes user data into %LOCALAPPDATA%\Soulband\data
             File.WriteAllText(Path.Combine(installDir, ".installed"), "installed\r\n", Encoding.ASCII);
 
-            // Copy pure UI stub (first payloadOffset bytes) as Uninstall.exe (lightweight ~220KB uninstaller!)
-            if (progress != null) progress(95, FriendlyTips[4], "正在生成同款卸载程序…");
+            if (progress != null) progress(95, FriendlyTips[4], "正在生成卸载程序…");
             string uninstExe = Path.Combine(installDir, "Uninstall.exe");
             using (var src = new FileStream(selfExe, FileMode.Open, FileAccess.Read, FileShare.Read))
             using (var dst = new FileStream(uninstExe, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -301,8 +322,7 @@ namespace SoulbandSetup
                 }
             }
 
-            // Shortcuts & Windows Apps registration
-            if (progress != null) progress(98, FriendlyTips[4], "正在创建快捷方式与注册信息…");
+            if (progress != null) progress(98, FriendlyTips[4], "正在写入快捷方式与系统信息…");
             string mainExe = Path.Combine(installDir, "Soulband.exe");
             string iconLoc = mainExe + ",0";
 
@@ -348,7 +368,7 @@ namespace SoulbandSetup
 
             SystemIntegration.SetAutoStart(installDir, autoStart);
             SystemIntegration.WriteUninstallRegistry(installDir, totalExtractedBytes);
-            if (progress != null) progress(100, "安装完成，奶蛙已就位！", "全部组件安装完成");
+            if (progress != null) progress(100, "安装完成，奶蛙已就位！", "全部组件已准备就绪");
         }
 
         public static void RunUninstall(string installDir, bool removeUserData, Action<int, string> progress)
@@ -366,7 +386,7 @@ namespace SoulbandSetup
                 try { if (Directory.Exists(dataDir)) Directory.Delete(dataDir, true); } catch { }
             }
 
-            if (progress != null) progress(70, "正在删除程序文件…");
+            if (progress != null) progress(70, "正在移除程序文件…");
             if (Directory.Exists(installDir))
             {
                 string selfPath = Path.GetFullPath(Assembly.GetExecutingAssembly().Location);
@@ -384,7 +404,6 @@ namespace SoulbandSetup
 
             if (progress != null) progress(100, "卸载完成");
 
-            // Schedule self-cleanup of Uninstall.exe & empty installDir after process exits
             try
             {
                 string cmdArgs = "/c ping 127.0.0.1 -n 3 > nul & rd /s /q \"" + installDir + "\"";
@@ -406,29 +425,33 @@ namespace SoulbandSetup
         private const string WindowXaml = @"
 <Window xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
         xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
-        Title='宿伴 Soulband 安装向导'
-        Width='704' Height='560'
+        Title='宿伴 Soulband'
+        Width='576' SizeToContent='Height'
         WindowStartupLocation='CenterScreen'
         WindowStyle='None'
         AllowsTransparency='True'
         Background='Transparent'
         ResizeMode='NoResize'
+        UseLayoutRounding='True'
+        SnapsToDevicePixels='True'
+        TextOptions.TextFormattingMode='Display'
+        TextOptions.TextRenderingMode='ClearType'
         FontFamily='Microsoft YaHei UI, Segoe UI'>
   <Window.Resources>
     <Style x:Key='MilkCheckBox' TargetType='CheckBox'>
-      <Setter Property='Foreground' Value='#243D36'/>
-      <Setter Property='FontSize' Value='13.5'/>
+      <Setter Property='Foreground' Value='#28433B'/>
+      <Setter Property='FontSize' Value='12.5'/>
       <Setter Property='Cursor' Value='Hand'/>
       <Setter Property='VerticalContentAlignment' Value='Center'/>
       <Setter Property='Template'>
         <Setter.Value>
           <ControlTemplate TargetType='CheckBox'>
             <StackPanel Orientation='Horizontal' VerticalAlignment='Center'>
-              <Border x:Name='Box' Width='20' Height='20' CornerRadius='6'
-                      Background='#FCFBF3' BorderBrush='#C6D6CB' BorderThickness='1.5'
-                      Margin='0,0,10,0' VerticalAlignment='Center'>
-                <Path x:Name='CheckMark' Data='M4,10 L8,14 L15,5'
-                      Stroke='White' StrokeThickness='2.2' StrokeStartLineCap='Round'
+              <Border x:Name='Box' Width='17' Height='17' CornerRadius='5'
+                      Background='#FFFFFF' BorderBrush='#C2D4C8' BorderThickness='1.2'
+                      Margin='0,0,8,0' VerticalAlignment='Center'>
+                <Path x:Name='CheckMark' Data='M3.5,8.5 L7,12 L13,4.5'
+                      Stroke='White' StrokeThickness='2' StrokeStartLineCap='Round'
                       StrokeEndLineCap='Round' StrokeLineJoin='Round' Visibility='Collapsed'/>
               </Border>
               <ContentPresenter VerticalAlignment='Center'/>
@@ -450,25 +473,25 @@ namespace SoulbandSetup
 
     <Style x:Key='PrimaryButton' TargetType='Button'>
       <Setter Property='Background' Value='#21594C'/>
-      <Setter Property='Foreground' Value='#FFFDF6'/>
-      <Setter Property='FontSize' Value='14.5'/>
+      <Setter Property='Foreground' Value='#FFFFFF'/>
+      <Setter Property='FontSize' Value='15'/>
       <Setter Property='FontWeight' Value='SemiBold'/>
-      <Setter Property='Padding' Value='26,11'/>
+      <Setter Property='Padding' Value='36,12'/>
       <Setter Property='Cursor' Value='Hand'/>
       <Setter Property='BorderThickness' Value='0'/>
       <Setter Property='Template'>
         <Setter.Value>
           <ControlTemplate TargetType='Button'>
-            <Border x:Name='Bd' Background='{TemplateBinding Background}' CornerRadius='14'
+            <Border x:Name='Bd' Background='{TemplateBinding Background}' CornerRadius='22'
                     Padding='{TemplateBinding Padding}'>
               <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property='IsMouseOver' Value='True'>
-                <Setter TargetName='Bd' Property='Background' Value='#164638'/>
+                <Setter TargetName='Bd' Property='Background' Value='#18493D'/>
               </Trigger>
               <Trigger Property='IsPressed' Value='True'>
-                <Setter TargetName='Bd' Property='Background' Value='#11372C'/>
+                <Setter TargetName='Bd' Property='Background' Value='#12382F'/>
               </Trigger>
               <Trigger Property='IsEnabled' Value='False'>
                 <Setter TargetName='Bd' Property='Opacity' Value='0.5'/>
@@ -485,16 +508,16 @@ namespace SoulbandSetup
       <Setter Property='Template'>
         <Setter.Value>
           <ControlTemplate TargetType='Button'>
-            <Border x:Name='Bd' Background='{TemplateBinding Background}' CornerRadius='14'
+            <Border x:Name='Bd' Background='{TemplateBinding Background}' CornerRadius='22'
                     Padding='{TemplateBinding Padding}'>
               <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property='IsMouseOver' Value='True'>
-                <Setter TargetName='Bd' Property='Background' Value='#FFD048'/>
+                <Setter TargetName='Bd' Property='Background' Value='#FFD14D'/>
               </Trigger>
               <Trigger Property='IsPressed' Value='True'>
-                <Setter TargetName='Bd' Property='Background' Value='#F4BE2B'/>
+                <Setter TargetName='Bd' Property='Background' Value='#F3BE2B'/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -502,24 +525,48 @@ namespace SoulbandSetup
       </Setter>
     </Style>
 
-    <Style x:Key='SecondaryButton' TargetType='Button'>
-      <Setter Property='Background' Value='#EBF4EE'/>
+    <Style x:Key='SoftButton' TargetType='Button'>
+      <Setter Property='Background' Value='#EAF4EE'/>
       <Setter Property='Foreground' Value='#1E5345'/>
-      <Setter Property='FontSize' Value='13'/>
+      <Setter Property='FontSize' Value='12.5'/>
       <Setter Property='FontWeight' Value='SemiBold'/>
-      <Setter Property='Padding' Value='16,9'/>
+      <Setter Property='Padding' Value='14,7'/>
       <Setter Property='Cursor' Value='Hand'/>
       <Setter Property='BorderThickness' Value='0'/>
       <Setter Property='Template'>
         <Setter.Value>
           <ControlTemplate TargetType='Button'>
-            <Border x:Name='Bd' Background='{TemplateBinding Background}' CornerRadius='12'
+            <Border x:Name='Bd' Background='{TemplateBinding Background}' CornerRadius='10'
                     Padding='{TemplateBinding Padding}'>
               <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property='IsMouseOver' Value='True'>
-                <Setter TargetName='Bd' Property='Background' Value='#DCEDE2'/>
+                <Setter TargetName='Bd' Property='Background' Value='#DAEBE0'/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key='LinkButton' TargetType='Button'>
+      <Setter Property='Background' Value='Transparent'/>
+      <Setter Property='Foreground' Value='#4A6D60'/>
+      <Setter Property='FontSize' Value='12.5'/>
+      <Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='BorderThickness' Value='0'/>
+      <Setter Property='Padding' Value='6,4'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='Button'>
+            <Border x:Name='Bd' Background='{TemplateBinding Background}' CornerRadius='8' Padding='{TemplateBinding Padding}'>
+              <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property='IsMouseOver' Value='True'>
+                <Setter TargetName='Bd' Property='Background' Value='#EEF4EC'/>
+                <Setter Property='Foreground' Value='#1C4D3F'/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -528,18 +575,19 @@ namespace SoulbandSetup
     </Style>
 
     <Style x:Key='DangerButton' TargetType='Button' BasedOn='{StaticResource PrimaryButton}'>
-      <Setter Property='Background' Value='#C44D36'/>
+      <Setter Property='Background' Value='#C8513A'/>
       <Setter Property='Foreground' Value='White'/>
+      <Setter Property='Padding' Value='26,10'/>
       <Setter Property='Template'>
         <Setter.Value>
           <ControlTemplate TargetType='Button'>
-            <Border x:Name='Bd' Background='{TemplateBinding Background}' CornerRadius='14'
+            <Border x:Name='Bd' Background='{TemplateBinding Background}' CornerRadius='20'
                     Padding='{TemplateBinding Padding}'>
               <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property='IsMouseOver' Value='True'>
-                <Setter TargetName='Bd' Property='Background' Value='#A63B27'/>
+                <Setter TargetName='Bd' Property='Background' Value='#AA3F2A'/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -548,22 +596,23 @@ namespace SoulbandSetup
     </Style>
 
     <Style x:Key='WinIconBtn' TargetType='Button'>
-      <Setter Property='Width' Value='30'/>
-      <Setter Property='Height' Value='30'/>
-      <Setter Property='Foreground' Value='#E8F5ED'/>
-      <Setter Property='Background' Value='#22FFFFFF'/>
-      <Setter Property='FontSize' Value='13'/>
+      <Setter Property='Width' Value='28'/>
+      <Setter Property='Height' Value='28'/>
+      <Setter Property='Foreground' Value='#587368'/>
+      <Setter Property='Background' Value='Transparent'/>
+      <Setter Property='FontSize' Value='12'/>
       <Setter Property='Cursor' Value='Hand'/>
       <Setter Property='BorderThickness' Value='0'/>
       <Setter Property='Template'>
         <Setter.Value>
           <ControlTemplate TargetType='Button'>
-            <Border x:Name='Bd' Background='{TemplateBinding Background}' CornerRadius='15'>
+            <Border x:Name='Bd' Background='{TemplateBinding Background}' CornerRadius='14'>
               <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property='IsMouseOver' Value='True'>
-                <Setter TargetName='Bd' Property='Background' Value='#44FFFFFF'/>
+                <Setter TargetName='Bd' Property='Background' Value='#EAF2EC'/>
+                <Setter Property='Foreground' Value='#1C4D3F'/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -572,205 +621,158 @@ namespace SoulbandSetup
     </Style>
   </Window.Resources>
 
-  <Border Margin='14' CornerRadius='26' Background='#F8F7EF' BorderBrush='#E0E3D7' BorderThickness='1'>
-    <Border.Effect>
-      <DropShadowEffect BlurRadius='24' ShadowDepth='6' Direction='270' Opacity='0.22' Color='#163329'/>
-    </Border.Effect>
-    <Grid>
-      <Grid.RowDefinitions>
-        <RowDefinition Height='178'/>
-        <RowDefinition Height='*'/>
-      </Grid.RowDefinitions>
+  <!-- Separate shadow sibling layer so the content Border is NEVER bitmap-cached/blurred! -->
+  <Grid Margin='16'>
+    <Border CornerRadius='24' Background='#FAF9F3'>
+      <Border.Effect>
+        <DropShadowEffect BlurRadius='22' ShadowDepth='5' Direction='270' Opacity='0.16' Color='#1B3D32'/>
+      </Border.Effect>
+    </Border>
 
-      <!-- Hero Banner matching Soulband Home Banner -->
-      <Border x:Name='DragHeader' Grid.Row='0' CornerRadius='25,25,0,0' ClipToBounds='True'>
-        <Border.Background>
-          <LinearGradientBrush StartPoint='0,0' EndPoint='1,1'>
-            <GradientStop Color='#1B4C3E' Offset='0'/>
-            <GradientStop Color='#24614F' Offset='0.62'/>
-            <GradientStop Color='#34765E' Offset='1'/>
-          </LinearGradientBrush>
-        </Border.Background>
-        <Grid>
-          <!-- Soft hills & sunlit halo -->
-          <Canvas IsHitTestVisible='False'>
-            <Ellipse Width='210' Height='210' Canvas.Left='410' Canvas.Top='8' Fill='#457F64' Opacity='0.78'/>
-            <Ellipse Width='166' Height='166' Canvas.Left='432' Canvas.Top='30' Fill='#669B78' Opacity='0.72'/>
-            <Path Fill='#36715A' Data='M0,178 Q150,104 330,142 T680,98 L680,178 Z'/>
-            <Path Fill='#5E9174' Data='M170,178 Q290,130 430,154 T680,134 L680,178 Z'/>
-            <!-- Golden 4-point sparkles -->
-            <Path Fill='#FFE590' Data='M416,42 Q416,50 424,50 Q416,50 416,58 Q416,50 408,50 Q416,50 416,42 Z'/>
-            <Path Fill='#FFE590' Data='M594,58 Q594,64 600,64 Q594,64 594,70 Q594,64 588,64 Q594,64 594,58 Z'/>
-            <Ellipse Width='5' Height='5' Canvas.Left='398' Canvas.Top='96' Fill='#FFE590'/>
-            <Ellipse Width='6' Height='6' Canvas.Left='612' Canvas.Top='102' Fill='#FFE590' Opacity='0.85'/>
-          </Canvas>
-
-          <!-- Frog hero art -->
-          <Image x:Name='HeroFrog' Width='164' Height='164' HorizontalAlignment='Right' VerticalAlignment='Bottom'
-                 Margin='0,0,66,-8' Stretch='Uniform' RenderOptions.BitmapScalingMode='HighQuality'/>
-
-          <!-- Window control buttons -->
-          <StackPanel Orientation='Horizontal' HorizontalAlignment='Right' VerticalAlignment='Top' Margin='0,14,16,0'>
-            <Button x:Name='BtnMin' Content='—' Style='{StaticResource WinIconBtn}' Margin='0,0,8,0' ToolTip='最小化'/>
+    <Border CornerRadius='24' Background='#FAF9F3' BorderBrush='#E4E8DD' BorderThickness='1' ClipToBounds='True'>
+      <StackPanel>
+        <!-- Crisp minimal top bar (draggable) -->
+        <Grid x:Name='DragHeader' Height='50' Background='Transparent'>
+          <StackPanel Orientation='Horizontal' VerticalAlignment='Center' Margin='22,0,0,0'>
+            <Border Background='#E6F3EA' CornerRadius='8' Padding='8,3' Margin='0,0,7,0'>
+              <TextBlock Text='宿伴 Soulband' Foreground='#1E5546' FontSize='12' FontWeight='SemiBold'/>
+            </Border>
+            <Border Background='#FFF2C6' CornerRadius='8' Padding='7,3'>
+              <TextBlock Text='v0.8.2' Foreground='#7A5A17' FontSize='11.5' FontWeight='SemiBold'/>
+            </Border>
+          </StackPanel>
+          <StackPanel Orientation='Horizontal' HorizontalAlignment='Right' VerticalAlignment='Center' Margin='0,0,14,0'>
+            <Button x:Name='BtnMin' Content='—' Style='{StaticResource WinIconBtn}' Margin='0,0,4,0' ToolTip='最小化'/>
             <Button x:Name='BtnClose' Content='✕' Style='{StaticResource WinIconBtn}' ToolTip='关闭'/>
           </StackPanel>
+        </Grid>
 
-          <!-- Brand copy -->
-          <StackPanel Margin='34,22,220,20' VerticalAlignment='Center'>
-            <StackPanel Orientation='Horizontal' VerticalAlignment='Center' Margin='0,0,0,10'>
-              <Border Background='#28FFFFFF' CornerRadius='10' Padding='9,3' Margin='0,0,8,0'>
-                <TextBlock Text='宿伴 SOULBAND' Foreground='#FFF5D6' FontSize='11.5' FontWeight='Bold'/>
-              </Border>
-              <Border Background='#FFDE78' CornerRadius='10' Padding='8,3'>
-                <TextBlock Text='v0.8.2' Foreground='#164638' FontSize='11.5' FontWeight='Bold'/>
-              </Border>
-            </StackPanel>
-            <TextBlock x:Name='HeroTitle' Text='欢迎安装 宿伴 Soulband'
-                       Foreground='#FFFFFF' FontSize='25' FontWeight='Bold'/>
-            <TextBlock x:Name='HeroSub' Text='寝室的第五位伙伴 · 桌面宠物、公约定时广播与多端互通'
-                       Foreground='#E4F3EA' FontSize='13.5' Margin='0,8,0,0' TextWrapping='Wrap'/>
+        <!-- Fresh pastel-mint frog spotlight -->
+        <Grid Margin='26,2,26,0'>
+          <StackPanel HorizontalAlignment='Center'>
+            <Grid Width='136' Height='136' HorizontalAlignment='Center'>
+              <Ellipse Width='132' Height='132' HorizontalAlignment='Center' VerticalAlignment='Center'>
+                <Ellipse.Fill>
+                  <LinearGradientBrush StartPoint='0,0' EndPoint='1,1'>
+                    <GradientStop Color='#E7F5EC' Offset='0'/>
+                    <GradientStop Color='#D5ECDD' Offset='1'/>
+                  </LinearGradientBrush>
+                </Ellipse.Fill>
+              </Ellipse>
+              <!-- Crisp golden sparkles -->
+              <Path Fill='#F2C75C' Data='M116,18 Q116,24 122,24 Q116,24 116,30 Q116,24 110,24 Q116,24 116,18 Z'/>
+              <Ellipse Width='6' Height='6' HorizontalAlignment='Left' VerticalAlignment='Top' Margin='12,30,0,0' Fill='#F5D275'/>
+              <Image x:Name='HeroFrog' Width='116' Height='116' HorizontalAlignment='Center' VerticalAlignment='Center'
+                     Stretch='Uniform' RenderOptions.BitmapScalingMode='HighQuality'/>
+            </Grid>
+
+            <TextBlock x:Name='HeroTitle' Text='宿伴 Soulband'
+                       HorizontalAlignment='Center' Foreground='#194538' FontSize='22' FontWeight='Bold' Margin='0,14,0,0'/>
+            <TextBlock x:Name='HeroSub' Text='寝室里的温柔 AI 伴侣与桌面宠物'
+                       HorizontalAlignment='Center' Foreground='#60786E' FontSize='13' Margin='0,6,0,0'/>
           </StackPanel>
         </Grid>
-      </Border>
 
-      <!-- Main Body Area -->
-      <Grid Grid.Row='1' Margin='28,22,28,22'>
-        <!-- VIEW 1: Welcome & Options -->
-        <Grid x:Name='ViewWelcome' Visibility='Visible'>
-          <Grid.RowDefinitions>
-            <RowDefinition Height='Auto'/>
-            <RowDefinition Height='Auto'/>
-            <RowDefinition Height='*'/>
-            <RowDefinition Height='Auto'/>
-          </Grid.RowDefinitions>
+        <!-- Dynamic Views -->
+        <Grid Margin='28,22,28,24'>
+          <!-- VIEW 1: Fresh Minimal Welcome -->
+          <StackPanel x:Name='ViewWelcome' Visibility='Visible'>
+            <Button x:Name='BtnInstall' Content='一键安装' Style='{StaticResource PrimaryButton}'
+                    HorizontalAlignment='Center' MinWidth='216'/>
 
-          <!-- Card 1: Install Directory -->
-          <Border Grid.Row='0' Background='White' CornerRadius='20' BorderBrush='#EBEDE4' BorderThickness='1' Padding='20,16'>
-            <StackPanel>
-              <DockPanel Margin='0,0,0,10'>
-                <TextBlock Text='安装位置' FontSize='15' FontWeight='SemiBold' Foreground='#1D3D35'/>
-                <TextBlock x:Name='TxtDiskSpace' DockPanel.Dock='Right' HorizontalAlignment='Right'
-                           Text='约需 850 MB 空间' FontSize='12.5' Foreground='#627368' VerticalAlignment='Center'/>
-              </DockPanel>
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width='*'/>
-                  <ColumnDefinition Width='10'/>
-                  <ColumnDefinition Width='Auto'/>
-                </Grid.ColumnDefinitions>
-                <Border Grid.Column='0' Background='#FCFBF3' BorderBrush='#DFDFCE' BorderThickness='1' CornerRadius='12' Padding='12,8'>
-                  <TextBox x:Name='TxtInstallDir' Background='Transparent' BorderThickness='0'
-                           Foreground='#243D36' FontSize='13.5' VerticalAlignment='Center'/>
-                </Border>
-                <Button x:Name='BtnBrowse' Grid.Column='2' Content='更改目录' Style='{StaticResource SecondaryButton}'/>
-              </Grid>
+            <StackPanel Orientation='Horizontal' HorizontalAlignment='Center' Margin='0,14,0,0'>
+              <TextBlock x:Name='TxtShortPath' Text='安装至 LocalAppData\Programs\Soulband'
+                         Foreground='#7A8D83' FontSize='12' VerticalAlignment='Center' Margin='0,0,6,0'/>
+              <Button x:Name='BtnToggleOptions' Content='自定义选项 ▾' Style='{StaticResource LinkButton}'/>
             </StackPanel>
-          </Border>
 
-          <!-- Card 2: Shortcuts & Tasks -->
-          <Border Grid.Row='1' Background='White' CornerRadius='20' BorderBrush='#EBEDE4' BorderThickness='1' Padding='20,16' Margin='0,14,0,0'>
+            <!-- Collapsible clean white options card -->
+            <Border x:Name='OptionsCard' Visibility='Collapsed' Background='#FFFFFF'
+                    CornerRadius='16' BorderBrush='#E7EBE1' BorderThickness='1'
+                    Padding='18,16' Margin='0,14,0,0'>
+              <StackPanel>
+                <DockPanel Margin='0,0,0,8'>
+                  <TextBlock Text='安装位置' FontSize='13' FontWeight='SemiBold' Foreground='#1E4439'/>
+                  <TextBlock x:Name='TxtDiskSpace' DockPanel.Dock='Right' HorizontalAlignment='Right'
+                             Text='约需 850 MB' FontSize='11.5' Foreground='#788B81' VerticalAlignment='Center'/>
+                </DockPanel>
+                <Grid Margin='0,0,0,14'>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width='*'/>
+                    <ColumnDefinition Width='8'/>
+                    <ColumnDefinition Width='Auto'/>
+                  </Grid.ColumnDefinitions>
+                  <Border Grid.Column='0' Background='#FAF9F3' BorderBrush='#DCE2D8' BorderThickness='1' CornerRadius='10' Padding='10,6'>
+                    <TextBox x:Name='TxtInstallDir' Background='Transparent' BorderThickness='0'
+                             Foreground='#243D36' FontSize='12.5' VerticalAlignment='Center'/>
+                  </Border>
+                  <Button x:Name='BtnBrowse' Grid.Column='2' Content='更改' Style='{StaticResource SoftButton}'/>
+                </Grid>
+
+                <WrapPanel Orientation='Horizontal'>
+                  <CheckBox x:Name='ChkDesktop' Content='桌面快捷方式' IsChecked='True' Style='{StaticResource MilkCheckBox}' Margin='0,0,18,8'/>
+                  <CheckBox x:Name='ChkDevShortcut' Content='开发者版快捷方式' IsChecked='False' Style='{StaticResource MilkCheckBox}' Margin='0,0,18,8'/>
+                  <CheckBox x:Name='ChkAutoStart' Content='开机自启' IsChecked='False' Style='{StaticResource MilkCheckBox}' Margin='0,0,0,8'/>
+                </WrapPanel>
+                <TextBlock Text='存档独立保存在 %LOCALAPPDATA%\Soulband，覆盖升级不丢数据'
+                           FontSize='11.5' Foreground='#86978D' Margin='0,4,0,0'/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <!-- VIEW 2: Crisp Progress -->
+          <Border x:Name='ViewProgress' Visibility='Collapsed' Background='#FFFFFF'
+                  CornerRadius='18' BorderBrush='#E7EBE1' BorderThickness='1' Padding='22,20'>
             <StackPanel>
-              <TextBlock Text='快捷方式与启动项' FontSize='15' FontWeight='SemiBold' Foreground='#1D3D35' Margin='0,0,0,12'/>
-              <CheckBox x:Name='ChkDesktop' Content='创建桌面快捷方式（推荐）' IsChecked='True' Style='{StaticResource MilkCheckBox}' Margin='0,0,0,10'/>
-              <CheckBox x:Name='ChkDevShortcut' Content='同时创建「开发者版」快捷方式（含体验演示面板）' IsChecked='False' Style='{StaticResource MilkCheckBox}' Margin='0,0,0,10'/>
-              <CheckBox x:Name='ChkAutoStart' Content='开机自动启动 宿伴 Soulband' IsChecked='False' Style='{StaticResource MilkCheckBox}'/>
-            </StackPanel>
-          </Border>
-
-          <!-- Footer Actions -->
-          <DockPanel Grid.Row='3' VerticalAlignment='Bottom'>
-            <TextBlock Text='用户存档保存于 %LOCALAPPDATA%\Soulband，覆盖升级不丢数据'
-                       FontSize='12' Foreground='#6D7E74' VerticalAlignment='Center'/>
-            <StackPanel DockPanel.Dock='Right' Orientation='Horizontal' HorizontalAlignment='Right'>
-              <Button x:Name='BtnInstall' Content='立即安装' Style='{StaticResource PrimaryButton}' MinWidth='136'/>
-            </StackPanel>
-          </DockPanel>
-        </Grid>
-
-        <!-- VIEW 2: Progress -->
-        <Grid x:Name='ViewProgress' Visibility='Collapsed'>
-          <Border Background='White' CornerRadius='22' BorderBrush='#EBEDE4' BorderThickness='1' Padding='28,28' VerticalAlignment='Center'>
-            <StackPanel>
-              <DockPanel Margin='0,0,0,14'>
+              <DockPanel Margin='0,0,0,12'>
                 <TextBlock x:Name='TxtProgressTitle' Text='正在为奶蛙布置桌面小屋…'
-                           FontSize='18' FontWeight='Bold' Foreground='#1A473A' VerticalAlignment='Center'/>
+                           FontSize='14.5' FontWeight='SemiBold' Foreground='#1B473A' VerticalAlignment='Center'/>
                 <TextBlock x:Name='TxtPercent' DockPanel.Dock='Right' HorizontalAlignment='Right'
-                           Text='0%' FontSize='22' FontWeight='Bold' Foreground='#21594C'/>
+                           Text='0%' FontSize='16' FontWeight='Bold' Foreground='#21594C'/>
               </DockPanel>
-              <!-- Custom rounded progress track -->
-              <Border Height='14' CornerRadius='7' Background='#EFEEE6' ClipToBounds='True'>
-                <Border x:Name='ProgressFill' HorizontalAlignment='Left' Width='0' CornerRadius='7'>
+              <Border Height='10' CornerRadius='5' Background='#EFF1E8' ClipToBounds='True'>
+                <Border x:Name='ProgressFill' HorizontalAlignment='Left' Width='0' CornerRadius='5'>
                   <Border.Background>
                     <LinearGradientBrush StartPoint='0,0' EndPoint='1,0'>
-                      <GradientStop Color='#7AC19E' Offset='0'/>
+                      <GradientStop Color='#7EC7A4' Offset='0'/>
                       <GradientStop Color='#21594C' Offset='1'/>
                     </LinearGradientBrush>
                   </Border.Background>
                 </Border>
               </Border>
               <TextBlock x:Name='TxtProgressDetail' Text='正在准备安装文件…'
-                         FontSize='13' Foreground='#627368' Margin='0,14,0,0'/>
-              <TextBlock Text='无需额外下载 Python 或运行库，安装很快完成'
-                         FontSize='12' Foreground='#8A9990' Margin='0,6,0,0'/>
+                         FontSize='12' Foreground='#72857B' Margin='0,10,0,0'/>
             </StackPanel>
           </Border>
-        </Grid>
 
-        <!-- VIEW 3: Complete -->
-        <Grid x:Name='ViewComplete' Visibility='Collapsed'>
-          <Grid.RowDefinitions>
-            <RowDefinition Height='*'/>
-            <RowDefinition Height='Auto'/>
-          </Grid.RowDefinitions>
-          <Border Grid.Row='0' Background='White' CornerRadius='22' BorderBrush='#EBEDE4' BorderThickness='1' Padding='28,26' VerticalAlignment='Center'>
+          <!-- VIEW 3: Fresh Complete -->
+          <StackPanel x:Name='ViewComplete' Visibility='Collapsed' HorizontalAlignment='Center'>
+            <CheckBox x:Name='ChkLaunchNow' Content='立即启动 宿伴 Soulband' IsChecked='True'
+                      Style='{StaticResource MilkCheckBox}' HorizontalAlignment='Center' Margin='0,0,0,16'/>
+            <Button x:Name='BtnFinish' Content='完成并启动' Style='{StaticResource WarmButton}'
+                    HorizontalAlignment='Center' MinWidth='208'/>
+            <TextBlock x:Name='TxtInstalledPath' HorizontalAlignment='Center' FontSize='11.5'
+                       Foreground='#819389' Margin='0,12,0,0' TextTrimming='CharacterEllipsis' MaxWidth='440'/>
+          </StackPanel>
+
+          <!-- VIEW 4: Fresh Uninstall -->
+          <Border x:Name='ViewUninstall' Visibility='Collapsed' Background='#FFFFFF'
+                  CornerRadius='18' BorderBrush='#E7EBE1' BorderThickness='1' Padding='22,18'>
             <StackPanel>
-              <StackPanel Orientation='Horizontal' Margin='0,0,0,12'>
-                <Border Width='36' Height='36' CornerRadius='18' Background='#E3F3E9' Margin='0,0,12,0'>
-                  <Path Data='M10,18 L15.5,23.5 L26,12.5' Stroke='#21594C' StrokeThickness='3'
-                        StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round'/>
-                </Border>
-                <TextBlock x:Name='TxtDoneTitle' Text='安装完成，奶蛙已就位！' FontSize='20' FontWeight='Bold'
-                           Foreground='#184538' VerticalAlignment='Center'/>
+              <TextBlock x:Name='TxtUninstallDir' Text='安装目录：' FontSize='12' Foreground='#657A70'
+                         TextWrapping='Wrap' Margin='0,0,0,14'/>
+              <CheckBox x:Name='ChkDeleteData' Content='同时删除本机寝室与宠物存档（默认保留）'
+                        IsChecked='False' Style='{StaticResource MilkCheckBox}' Margin='0,0,0,18'/>
+              <StackPanel Orientation='Horizontal' HorizontalAlignment='Right'>
+                <Button x:Name='BtnCancelUninstall' Content='取消' Style='{StaticResource SoftButton}' MinWidth='82' Margin='0,0,10,0'/>
+                <Button x:Name='BtnConfirmUninstall' Content='确认卸载' Style='{StaticResource DangerButton}' MinWidth='112'/>
               </StackPanel>
-              <TextBlock x:Name='TxtDoneDesc'
-                         Text='宿伴 Soulband 已安装至您的电脑。首次打开后，可跟着奶蛙的「修炼手册」快速体验公约、待办与多端联机。'
-                         FontSize='13.5' Foreground='#4A6156' TextWrapping='Wrap' LineHeight='22' Margin='0,0,0,16'/>
-              <CheckBox x:Name='ChkLaunchNow' Content='立即启动 宿伴 Soulband' IsChecked='True' Style='{StaticResource MilkCheckBox}'/>
             </StackPanel>
           </Border>
-          <DockPanel Grid.Row='1' Margin='0,14,0,0'>
-            <TextBlock x:Name='TxtInstalledPath' FontSize='12' Foreground='#6D7E74' VerticalAlignment='Center' TextTrimming='CharacterEllipsis' MaxWidth='420'/>
-            <Button x:Name='BtnFinish' DockPanel.Dock='Right' HorizontalAlignment='Right'
-                    Content='完成并启动' Style='{StaticResource WarmButton}' MinWidth='148'/>
-          </DockPanel>
         </Grid>
-
-        <!-- VIEW 4: Uninstall -->
-        <Grid x:Name='ViewUninstall' Visibility='Collapsed'>
-          <Grid.RowDefinitions>
-            <RowDefinition Height='*'/>
-            <RowDefinition Height='Auto'/>
-          </Grid.RowDefinitions>
-          <Border Grid.Row='0' Background='White' CornerRadius='22' BorderBrush='#EBEDE4' BorderThickness='1' Padding='26,24' VerticalAlignment='Center'>
-            <StackPanel>
-              <TextBlock Text='确定要卸载 宿伴 Soulband 吗？' FontSize='19' FontWeight='Bold' Foreground='#184538' Margin='0,0,0,10'/>
-              <TextBlock x:Name='TxtUninstallDir' Text='安装目录：' FontSize='13' Foreground='#566B60' TextWrapping='Wrap' Margin='0,0,0,16'/>
-              <CheckBox x:Name='ChkDeleteData' Content='同时删除本机保存的寝室数据与宠物存档（默认保留）'
-                        IsChecked='False' Style='{StaticResource MilkCheckBox}'/>
-              <TextBlock Text='保留存档后，下次重新安装宿伴仍可找回您的奶家伙伴与寝室记录。'
-                         FontSize='12' Foreground='#7A8B81' Margin='30,6,0,0'/>
-            </StackPanel>
-          </Border>
-          <DockPanel Grid.Row='1' Margin='0,14,0,0'>
-            <StackPanel DockPanel.Dock='Right' Orientation='Horizontal' HorizontalAlignment='Right'>
-              <Button x:Name='BtnCancelUninstall' Content='取消' Style='{StaticResource SecondaryButton}' MinWidth='96' Margin='0,0,10,0'/>
-              <Button x:Name='BtnConfirmUninstall' Content='确认卸载' Style='{StaticResource DangerButton}' MinWidth='126'/>
-            </StackPanel>
-          </DockPanel>
-        </Grid>
-      </Grid>
-    </Grid>
-  </Border>
+      </StackPanel>
+    </Border>
+  </Grid>
 </Window>";
 
         private static BitmapImage LoadEmbeddedImage(string resourceName)
@@ -798,16 +800,25 @@ namespace SoulbandSetup
                 {
                     var di = new DriveInfo(root);
                     double gb = di.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0);
-                    return string.Format("约需 850 MB · 当前盘剩余 {0:0.1} GB", gb);
+                    return string.Format("约需 850 MB · 剩余 {0:0.1} GB", gb);
                 }
             }
             catch { }
-            return "约需 850 MB 空间";
+            return "约需 850 MB";
+        }
+
+        private static string FormatShortPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return "";
+            if (path.Length <= 34) return "安装至 " + path;
+            return "安装至 …" + path.Substring(path.Length - 28);
         }
 
         [STAThread]
         public static int Main(string[] args)
         {
+            NativeDpi.EnableCrispHighDpi();
+
             bool silent = false;
             bool uninstall = false;
             bool noIcons = false;
@@ -849,7 +860,6 @@ namespace SoulbandSetup
             }
             if (!string.IsNullOrWhiteSpace(customDir)) defaultDir = customDir;
 
-            // Silent CLI mode (for automated verification & unattended deployment)
             if (silent)
             {
                 try
@@ -872,22 +882,24 @@ namespace SoulbandSetup
                 }
             }
 
-            // Interactive Soulband-themed WPF Wizard
             var app = new Application();
             var win = (Window)XamlReader.Parse(WindowXaml);
 
             var heroFrog = (Image)win.FindName("HeroFrog");
-            var dragHeader = (Border)win.FindName("DragHeader");
+            var dragHeader = (Grid)win.FindName("DragHeader");
             var heroTitle = (TextBlock)win.FindName("HeroTitle");
             var heroSub = (TextBlock)win.FindName("HeroSub");
             var btnMin = (Button)win.FindName("BtnMin");
             var btnClose = (Button)win.FindName("BtnClose");
 
-            var viewWelcome = (Grid)win.FindName("ViewWelcome");
-            var viewProgress = (Grid)win.FindName("ViewProgress");
-            var viewComplete = (Grid)win.FindName("ViewComplete");
-            var viewUninstall = (Grid)win.FindName("ViewUninstall");
+            var viewWelcome = (StackPanel)win.FindName("ViewWelcome");
+            var viewProgress = (Border)win.FindName("ViewProgress");
+            var viewComplete = (StackPanel)win.FindName("ViewComplete");
+            var viewUninstall = (Border)win.FindName("ViewUninstall");
 
+            var optionsCard = (Border)win.FindName("OptionsCard");
+            var btnToggleOptions = (Button)win.FindName("BtnToggleOptions");
+            var txtShortPath = (TextBlock)win.FindName("TxtShortPath");
             var txtInstallDir = (TextBox)win.FindName("TxtInstallDir");
             var txtDiskSpace = (TextBlock)win.FindName("TxtDiskSpace");
             var btnBrowse = (Button)win.FindName("BtnBrowse");
@@ -901,8 +913,6 @@ namespace SoulbandSetup
             var progressFill = (Border)win.FindName("ProgressFill");
             var txtProgressDetail = (TextBlock)win.FindName("TxtProgressDetail");
 
-            var txtDoneTitle = (TextBlock)win.FindName("TxtDoneTitle");
-            var txtDoneDesc = (TextBlock)win.FindName("TxtDoneDesc");
             var chkLaunchNow = (CheckBox)win.FindName("ChkLaunchNow");
             var txtInstalledPath = (TextBlock)win.FindName("TxtInstalledPath");
             var btnFinish = (Button)win.FindName("BtnFinish");
@@ -915,6 +925,7 @@ namespace SoulbandSetup
             heroFrog.Source = LoadEmbeddedImage("frog.png");
             txtInstallDir.Text = defaultDir;
             txtDiskSpace.Text = FormatDiskSpace(defaultDir);
+            txtShortPath.Text = FormatShortPath(defaultDir);
 
             bool busy = false;
             string installedFinalDir = defaultDir;
@@ -924,13 +935,20 @@ namespace SoulbandSetup
                 if (e.ButtonState == MouseButtonState.Pressed) win.DragMove();
             };
             btnMin.Click += (s, e) => win.WindowState = WindowState.Minimized;
-            btnClose.Click += (s, e) =>
+            btnClose.Click += (s, e) => { if (!busy) win.Close(); };
+
+            btnToggleOptions.Click += (s, e) =>
             {
-                if (busy) return;
-                win.Close();
+                bool show = optionsCard.Visibility != Visibility.Visible;
+                optionsCard.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                btnToggleOptions.Content = show ? "收起选项 ▴" : "自定义选项 ▾";
             };
 
-            txtInstallDir.TextChanged += (s, e) => txtDiskSpace.Text = FormatDiskSpace(txtInstallDir.Text);
+            txtInstallDir.TextChanged += (s, e) =>
+            {
+                txtDiskSpace.Text = FormatDiskSpace(txtInstallDir.Text);
+                txtShortPath.Text = FormatShortPath(txtInstallDir.Text);
+            };
 
             btnBrowse.Click += (s, e) =>
             {
@@ -948,7 +966,7 @@ namespace SoulbandSetup
                 }
             };
 
-            Action<Grid> showView = target =>
+            Action<UIElement> showView = target =>
             {
                 viewWelcome.Visibility = target == viewWelcome ? Visibility.Visible : Visibility.Collapsed;
                 viewProgress.Visibility = target == viewProgress ? Visibility.Visible : Visibility.Collapsed;
@@ -964,7 +982,7 @@ namespace SoulbandSetup
                     txtProgressTitle.Text = title;
                     txtProgressDetail.Text = detail;
                     double maxW = ((FrameworkElement)progressFill.Parent).ActualWidth;
-                    if (maxW <= 0) maxW = 560;
+                    if (maxW <= 0) maxW = 416;
                     progressFill.Width = Math.Max(0, maxW * pct / 100.0);
                 });
             };
@@ -984,8 +1002,8 @@ namespace SoulbandSetup
 
                 busy = true;
                 btnClose.IsEnabled = false;
-                heroTitle.Text = "正在安装 宿伴 Soulband";
-                heroSub.Text = "请稍候片刻，奶蛙正在整理行李住进你的电脑…";
+                heroTitle.Text = "正在安装 宿伴";
+                heroSub.Text = "奶蛙正在整理行李，很快就好…";
                 showView(viewProgress);
                 updateProgress(2, CoreInstaller.FriendlyTips[0], "正在校验安装包…");
 
@@ -994,9 +1012,9 @@ namespace SoulbandSetup
                     await Task.Run(() => CoreInstaller.RunInstall(selfExe, targetDir, desktop, dev, autoStart, true, updateProgress));
                     busy = false;
                     btnClose.IsEnabled = true;
-                    heroTitle.Text = "欢迎来到奶家寝室！";
-                    heroSub.Text = "宿伴 Soulband 已准备就绪，随时陪伴你的寝室日常";
-                    txtInstalledPath.Text = "安装目录：" + targetDir;
+                    heroTitle.Text = "安装完成，奶蛙已就位！";
+                    heroSub.Text = "点右下角「修炼手册」即可轻松上手";
+                    txtInstalledPath.Text = targetDir;
                     showView(viewComplete);
                 }
                 catch (Exception ex)
@@ -1004,8 +1022,8 @@ namespace SoulbandSetup
                     busy = false;
                     btnClose.IsEnabled = true;
                     MessageBox.Show("安装过程中出现错误：\n" + ex.Message, "安装失败", MessageBoxButton.OK, MessageBoxImage.Error);
-                    heroTitle.Text = "欢迎安装 宿伴 Soulband";
-                    heroSub.Text = "寝室的第五位伙伴 · 桌面宠物、公约定时广播与多端互通";
+                    heroTitle.Text = "宿伴 Soulband";
+                    heroSub.Text = "寝室里的温柔 AI 伴侣与桌面宠物";
                     showView(viewWelcome);
                 }
             };
@@ -1035,14 +1053,13 @@ namespace SoulbandSetup
                 win.Close();
             };
 
-            // Uninstall mode setup
             string uninstallTargetDir = !string.IsNullOrWhiteSpace(customDir) ? customDir : Path.GetDirectoryName(selfExe);
             if (uninstall)
             {
                 win.Title = "卸载 宿伴 Soulband";
                 heroTitle.Text = "卸载 宿伴 Soulband";
-                heroSub.Text = "奶蛙会想你的，随时欢迎再次相伴";
-                txtUninstallDir.Text = "将从此位置移除程序文件：" + uninstallTargetDir;
+                heroSub.Text = "奶蛙会想你的，随时欢迎回来";
+                txtUninstallDir.Text = "移除位置：" + uninstallTargetDir;
                 showView(viewUninstall);
             }
 
@@ -1052,7 +1069,8 @@ namespace SoulbandSetup
                 bool delData = chkDeleteData.IsChecked == true;
                 busy = true;
                 btnClose.IsEnabled = false;
-                heroTitle.Text = "正在卸载 宿伴 Soulband";
+                heroTitle.Text = "正在卸载…";
+                heroSub.Text = "请稍候片刻";
                 showView(viewProgress);
                 updateProgress(10, "正在卸载宿伴…", "正在移除程序组件…");
 
@@ -1061,12 +1079,8 @@ namespace SoulbandSetup
                     await Task.Run(() => CoreInstaller.RunUninstall(uninstallTargetDir, delData, (p, d) => updateProgress(p, "正在卸载宿伴…", d)));
                     busy = false;
                     btnClose.IsEnabled = true;
-                    heroTitle.Text = "卸载已完成";
-                    heroSub.Text = delData ? "程序与本地存档均已清理干净" : "程序已移除，本地存档已为您安全保留";
-                    txtDoneTitle.Text = "已成功卸载 宿伴 Soulband";
-                    txtDoneDesc.Text = delData
-                        ? "宿伴程序及本机存档均已从您的电脑中移除。"
-                        : "宿伴程序已移除；您的寝室与宠物存档仍保留在 %LOCALAPPDATA%\\Soulband 中。";
+                    heroTitle.Text = "已成功卸载";
+                    heroSub.Text = delData ? "程序与本地存档均已清理" : "程序已移除，本地存档已为您保留";
                     chkLaunchNow.Visibility = Visibility.Collapsed;
                     btnFinish.Content = "完成";
                     txtInstalledPath.Text = "";
@@ -1081,28 +1095,32 @@ namespace SoulbandSetup
                 }
             };
 
-            // Preview / screenshot verification mode (renders target page to PNG and exits cleanly)
             if (!string.IsNullOrEmpty(previewPage))
             {
-                if (previewPage == "progress")
+                if (previewPage == "expanded")
                 {
-                    heroTitle.Text = "正在安装 宿伴 Soulband";
-                    heroSub.Text = "请稍候片刻，奶蛙正在整理行李住进你的电脑…";
+                    optionsCard.Visibility = Visibility.Visible;
+                    btnToggleOptions.Content = "收起选项 ▴";
+                }
+                else if (previewPage == "progress")
+                {
+                    heroTitle.Text = "正在安装 宿伴";
+                    heroSub.Text = "奶蛙正在整理行李，很快就好…";
                     showView(viewProgress);
-                    win.Loaded += (s, e) => updateProgress(68, "正在为奶蛙布置桌面小屋…", "正在释放文件 (1840 / 2710)");
+                    win.Loaded += (s, e) => updateProgress(68, "正在为奶蛙布置桌面小屋…", "正在释放文件 1840 / 2710");
                 }
                 else if (previewPage == "done")
                 {
-                    heroTitle.Text = "欢迎来到奶家寝室！";
-                    heroSub.Text = "宿伴 Soulband 已准备就绪，随时陪伴你的寝室日常";
-                    txtInstalledPath.Text = "安装目录：" + defaultDir;
+                    heroTitle.Text = "安装完成，奶蛙已就位！";
+                    heroSub.Text = "点右下角「修炼手册」即可轻松上手";
+                    txtInstalledPath.Text = defaultDir;
                     showView(viewComplete);
                 }
                 else if (previewPage == "uninstall")
                 {
                     heroTitle.Text = "卸载 宿伴 Soulband";
-                    heroSub.Text = "奶蛙会想你的，随时欢迎再次相伴";
-                    txtUninstallDir.Text = "将从此位置移除程序文件：" + defaultDir;
+                    heroSub.Text = "奶蛙会想你的，随时欢迎回来";
+                    txtUninstallDir.Text = "移除位置：" + defaultDir;
                     showView(viewUninstall);
                 }
 
@@ -1119,7 +1137,10 @@ namespace SoulbandSetup
                             timer.Stop();
                             try
                             {
-                                var rtb = new RenderTargetBitmap((int)win.ActualWidth, (int)win.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                                var dpi = VisualTreeHelper.GetDpi(win);
+                                int pw = (int)Math.Ceiling(win.ActualWidth * dpi.DpiScaleX);
+                                int ph = (int)Math.Ceiling(win.ActualHeight * dpi.DpiScaleY);
+                                var rtb = new RenderTargetBitmap(pw, ph, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
                                 rtb.Render(win);
                                 var enc = new PngBitmapEncoder();
                                 enc.Frames.Add(BitmapFrame.Create(rtb));
