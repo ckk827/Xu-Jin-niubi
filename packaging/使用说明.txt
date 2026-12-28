@@ -29,5 +29,5 @@
 - 正式安装版的用户存档与配置保存在：
   %LOCALAPPDATA%\Soulband\data\
   升级或覆盖安装时会自动保留您的全部存档、宠物进度与寝室记录。
-- 如需卸载，可在 Windows「设置 → 应用 → 已安装的应用」中找到「宿伴 Soulband」
-  一键卸载。
+- 如需卸载，可直接双击安装目录中的「一键卸载 宿伴 Soulband」或「Uninstall.exe」，
+  也可在开始菜单「宿伴 Soulband」或 Windows「设置 → 应用 → 已安装的应用」中一键卸载。

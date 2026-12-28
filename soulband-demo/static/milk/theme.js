@@ -1400,11 +1400,57 @@ function netConnectPanel(host,s){
     <p class="fineprint" style="margin-bottom:10px">无需云端服务器，室友连接同一宿舍 Wi-Fi 后，填写房主电脑的局域网地址与 10 位配对码即可直接联机。</p>
   </section>${connectionPage(true,memberSettings(s))}`;
 }
+async function copyPlainText(text){
+  const value=String(text||'');
+  if(!value)return false;
+  if(window.qt&&window.QWebChannel){
+    try{
+      const ok=await new Promise(resolve=>{
+        const timer=setTimeout(()=>resolve(false),1500);
+        try{
+          new QWebChannel(qt.webChannelTransport,channel=>{
+            const chooser=channel?.objects?.cacheChooser;
+            if(!chooser||typeof chooser.copyText!=='function'){clearTimeout(timer);resolve(false);return;}
+            chooser.copyText(value,res=>{clearTimeout(timer);resolve(res!==false);});
+          });
+        }catch(_){clearTimeout(timer);resolve(false);}
+      });
+      if(ok)return true;
+    }catch(_){}
+  }
+  if(navigator.clipboard&&typeof navigator.clipboard.writeText==='function'){
+    try{await navigator.clipboard.writeText(value);return true;}catch(_){}
+  }
+  try{
+    const ta=document.createElement('textarea');
+    ta.value=value;
+    ta.setAttribute('readonly','');
+    ta.style.cssText='position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.focus();ta.select();
+    const ok=document.execCommand('copy');
+    ta.remove();
+    if(ok)return true;
+  }catch(_){}
+  return false;
+}
 async function handleCloudAction(action){
   if(cloudUi.busy)return;
   if(action==='cloud-room-copy'){
     const code=cloudUi.room?.room_code||'';
-    if(code){navigator.clipboard?.writeText(code).catch(()=>{});toast('已复制寝室房间号：'+code);}
+    if(!code)return;
+    const ok=await copyPlainText(code);
+    if(ok){
+      toast('已复制寝室房间号：'+code);
+      const btn=document.querySelector('[data-action="cloud-room-copy"]');
+      if(btn){
+        const old=btn.textContent;
+        btn.textContent='已复制 ✓';
+        setTimeout(()=>{if(btn.isConnected&&btn.textContent==='已复制 ✓')btn.textContent=old;},1600);
+      }
+    }else{
+      toast('自动复制受限，请手动选中房间号：'+code,true);
+    }
     return;
   }
   if(action==='cloud-push'&&!window.confirm('确认将当前电脑本地存档上传为该账号的云端存档吗？云端原有存档将被本机数据覆盖。'))return;

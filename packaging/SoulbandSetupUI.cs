@@ -326,6 +326,12 @@ namespace SoulbandSetup
             string mainExe = Path.Combine(installDir, "Soulband.exe");
             string iconLoc = mainExe + ",0";
 
+            // Always place an intuitive one-click Chinese uninstall shortcut right inside the install folder.
+            SystemIntegration.CreateShortcut(
+                Path.Combine(installDir, "一键卸载 " + SystemIntegration.AppName + ".lnk"),
+                uninstExe, "--uninstall", installDir, iconLoc, "一键卸载 宿伴 Soulband"
+            );
+
             if (createStartMenu)
             {
                 string startDir = Path.Combine(
@@ -371,8 +377,43 @@ namespace SoulbandSetup
             if (progress != null) progress(100, "安装完成，奶蛙已就位！", "全部组件已准备就绪");
         }
 
+        private static void StopRunningAppProcesses(string installDir)
+        {
+            if (string.IsNullOrWhiteSpace(installDir)) return;
+            string normDir = Path.GetFullPath(installDir).TrimEnd('\\') + "\\";
+            int selfPid = Process.GetCurrentProcess().Id;
+            string[] names = new[] { "Soulband", "python", "pythonw", "QtWebEngineProcess" };
+            foreach (string name in names)
+            {
+                Process[] procs;
+                try { procs = Process.GetProcessesByName(name); } catch { continue; }
+                foreach (Process p in procs)
+                {
+                    try
+                    {
+                        if (p.Id == selfPid) continue;
+                        string exe = p.MainModule != null ? p.MainModule.FileName : null;
+                        if (string.IsNullOrEmpty(exe)) continue;
+                        if (Path.GetFullPath(exe).StartsWith(normDir, StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { p.CloseMainWindow(); } catch { }
+                            if (!p.WaitForExit(1200))
+                            {
+                                try { p.Kill(); p.WaitForExit(2000); } catch { }
+                            }
+                        }
+                    }
+                    catch { }
+                    finally { try { p.Dispose(); } catch { } }
+                }
+            }
+        }
+
         public static void RunUninstall(string installDir, bool removeUserData, Action<int, string> progress)
         {
+            if (progress != null) progress(12, "正在关闭运行中的宿伴进程…");
+            StopRunningAppProcesses(installDir);
+
             if (progress != null) progress(25, "正在移除快捷方式与系统注册信息…");
             SystemIntegration.CleanUninstallRegistryAndShortcuts(installDir);
 
@@ -849,6 +890,18 @@ namespace SoulbandSetup
             }
 
             string selfExe = Assembly.GetExecutingAssembly().Location;
+            if (!uninstall && string.IsNullOrEmpty(previewPage))
+            {
+                string selfName = Path.GetFileName(selfExe) ?? "";
+                long tmpOff, tmpLen;
+                bool hasPayload = PayloadReader.TryFindPayload(selfExe, out tmpOff, out tmpLen);
+                if (selfName.IndexOf("uninstall", StringComparison.OrdinalIgnoreCase) >= 0
+                    || selfName.IndexOf("卸载", StringComparison.OrdinalIgnoreCase) >= 0
+                    || !hasPayload)
+                {
+                    uninstall = true;
+                }
+            }
             string defaultDir = SystemIntegration.GetInstalledLocationFromRegistry();
             if (string.IsNullOrWhiteSpace(defaultDir))
             {

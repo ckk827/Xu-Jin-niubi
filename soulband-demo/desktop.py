@@ -131,6 +131,9 @@ def main():
         download.accept()
     profile.downloadRequested.connect(handle_download)
     view.setPage(QWebEnginePage(profile, view))
+    from PySide6.QtWebEngineCore import QWebEngineSettings
+    view.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
+    view.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanPaste, True)
     stack = QStackedWidget()
     from startup_intro import StartupIntro
     loading = StartupIntro()
