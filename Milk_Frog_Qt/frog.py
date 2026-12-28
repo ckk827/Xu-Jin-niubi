@@ -159,12 +159,12 @@ class Footsteps:
     def __init__(self):
         self.last = -1
 
-    def update(self, elapsed, duration, pet):
+    def update(self, elapsed, duration, pet, *, force=False):
         # The alternating feet meet the floor halfway through each stride.
         index = (elapsed - STEP_MS//2)//STEP_MS
         if index > self.last and elapsed < duration-70:
             self.last = index
-            pet.play_effect("step"+str(index % 2))
+            pet.play_effect("step"+str(index % 2), force=force)
 
 
 class Frog(QWidget):

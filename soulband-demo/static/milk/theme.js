@@ -223,9 +223,8 @@ function memberSettings(s){
     <div class="resident-person">${avatar(m)}<div class="resident-meta">
       <div class="resident-name"><strong>${esc(m.name)}</strong>${m.id===ui.member?'<span class="resident-me">我</span>':''}</div>
     </div></div>
-    ${button('管理设备','member-devices','small secondary resident-devices','',`data-member="${esc(m.id)}"`)}
   </article>`).join('');
-  return `<section class="panel member-panel"><div class="panel-title">寝室成员<span class="tag">${s.members.length} / ${limit} 人</span></div>
+  return `<section class="panel wide member-panel"><div class="panel-title">局域网寝室成员<span class="tag">${s.members.length} / ${limit} 人</span></div>
     <div class="resident-list">${cards}</div>
     ${reason?`<p class="resident-reason fineprint">${reason}</p>`:`<div class="resident-add">${s.proposals.some(p=>p.status==='draft')?'<p class="fineprint">添加成员会归档当前草案，之后需重新生成。</p>':''}${memberForm()}</div>`}</section>`;
 }

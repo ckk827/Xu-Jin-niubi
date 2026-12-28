@@ -1192,7 +1192,7 @@ class FrogRoom(QWidget):
         if self.timer.interval() != interval:
             self.timer.setInterval(interval)
         if self.action == "walk":
-            self.steps.update(now-self.start, self.duration, self.pet)
+            self.steps.update(now-self.start, self.duration, self.pet, force=self.isVisible())
             u = max(0, min(1, (now-self.start-125)/(self.duration-250)))
             self.x = self.origin + (self.target-self.origin)*u
             self.y = self.from_y + (self.to_y-self.from_y)*u
