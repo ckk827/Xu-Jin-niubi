@@ -1,5 +1,6 @@
 """Cloud account sync: server-side merge endpoint + PC local-to-cloud sync client."""
 from pathlib import Path
+import ssl
 import time
 
 import httpx
@@ -18,14 +19,20 @@ router = APIRouter(tags=["CloudSync"])
 
 
 def _ca_verify():
+    ctx = ssl.create_default_context()
     for candidate in (
+        ROOT / "certs/cloud_ca.pem",
         ROOT / "data/editions/user/tls/ca.pem",
         ROOT / "data/editions/user/tls/soulband-ca.crt",
         ROOT / "data/tls/ca.pem",
         ROOT / "data/tls/soulband-ca.crt",
     ):
         if candidate.exists():
-            return str(candidate)
+            try:
+                ctx.load_verify_locations(cafile=str(candidate))
+                return ctx
+            except (ssl.SSLError, OSError):
+                continue
     return True
 
 

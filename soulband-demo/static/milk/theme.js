@@ -87,12 +87,16 @@ function welcome(){
   }
   return `<main class="model-onboarding welcome">
     <section class="milk-hero"><img class="milk-art" src="/static/milk/icons/connect.png" alt="">
-    <h1>欢迎来到宿伴</h1><p>${id.guided?esc(me().name)+'，我们来安个家吧！有室友发来的邀请，就直接加入。':'和室友一起定公约、排值日、记账，桌面上还有奶蛙陪你。'}</p></section>
+    <h1>欢迎来到宿伴</h1><p>${id.guided?esc(me().name)+'，我们来安个家吧！可以创建自己的寝室，或直接加入室友的寝室。':'和室友一起定公约、排值日、记账，桌面上还有奶蛙陪你。'}</p></section>
     <div class="welcome-options">
-    <section class="panel"><h2>创建寝室</h2><p>用这台电脑管理寝室，选择人数后开启局域网联机。</p>
-      ${button('创建寝室','connection-create')}</section>
-    <section class="panel"><h2>加入已有寝室</h2><p>${window.qt?'从室友那里复制邀请，在这里粘贴并加入。':'在宿伴桌面端粘贴邀请，或在浏览器打开室友的联机地址。'}</p>
-      ${window.qt?button('粘贴邀请并加入','connection-join','secondary'):button('设备联机','to-connection','secondary')}</section>
+    <section class="panel"><h2>创建寝室</h2><p>在这台电脑建立你的个人与寝室空间（支持离线本地使用，后续随时可开启云端房间号或局域网联机）。</p>
+      ${button('创建我的寝室','connection-create')}</section>
+    <section class="panel"><h2>加入已有寝室</h2><p>支持跨网使用 6 位云端房间号加入（推荐），或在同一宿舍 Wi-Fi 下通过局域网配对加入。</p>
+      <div class="inline-actions" style="margin-top:8px;flex-wrap:wrap">
+        <button type="button" class="btn" data-action="welcome-join-cloud">☁️ 云端房间号加入（推荐）</button>
+        <button type="button" class="btn secondary" data-action="welcome-join-lan">📡 局域网加入（同 Wi-Fi）</button>
+      </div>
+    </section>
     </div>${ui.error?`<p role="alert">${esc(ui.error)}</p>`:''}
   </main>`;
 }
@@ -1264,6 +1268,50 @@ document.addEventListener('click',event=>{
   if(goAcc){
     event.preventDefault();
     ui.page='settings';ui.settingsSection='account';render();
+    return;
+  }
+  const welcomeJoin=event.target.closest('[data-action="welcome-join-cloud"],[data-action="welcome-join-lan"]');
+  if(welcomeJoin){
+    event.preventDefault();
+    const isCloud=welcomeJoin.dataset.action==='welcome-join-cloud';
+    act(async()=>{
+      if(ui.state?.room_setup_pending){
+        await api('/room/setup','PUT',{member_count:Math.max(2,ui.state?.members?.length||2)});
+      }
+      ui.skipModelSetup=true;
+      cloudUi.netTab=isCloud?'cloud':'lan';
+      if(isCloud){
+        if(!cloudUi.loaded)await loadCloudStatus();
+        if(cloudUi.linked){
+          ui.page='connection';
+        }else{
+          ui.page='settings';
+          ui.settingsSection='account';
+        }
+      }else{
+        ui.page='connection';
+        loadConnection();
+      }
+    },isCloud?(cloudUi.linked?'请输入室友发来的 6 位寝室房间号加入。':'请先登录或注册云端账号，再输入 6 位房间号加入寝室。'):'已切换到局域网联机，点击「加入其他局域网寝室」即可粘贴邀请加入。');
+    return;
+  }
+  const skipModel=event.target.closest('[data-action="skip-model-setup"]');
+  if(skipModel){
+    event.preventDefault();
+    ui.skipModelSetup=true;
+    ui.page='overview';
+    render();
+    toast('已进入宿伴，后续可随时在「设置 → 模型与存储」配置大模型。');
+    return;
+  }
+  const onboardConn=event.target.closest('[data-action="onboarding-to-connection"]');
+  if(onboardConn){
+    event.preventDefault();
+    ui.skipModelSetup=true;
+    cloudUi.netTab='cloud';
+    ui.page='connection';
+    render();
+    loadConnection();
     return;
   }
   const cloudBtn=event.target.closest('[data-action^="cloud-"]');

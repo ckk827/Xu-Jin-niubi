@@ -17,7 +17,7 @@ function modelPanel(firstRun=false){
     ${mode?`<div class="field"><label for="model-name">${external?'模型名称（Model ID，不是网址）':'模型名称'}</label><input id="model-name" value="${esc(name)}" required maxlength="100" ${external?'pattern="(?![Hh][Tt][Tt][Pp][Ss]?://).*" title="这里填写服务商的模型 ID，例如 deepseek-chat，网址请填在 API 地址中。"':''} placeholder="${local?'qwen3:8b':external?'例如：deepseek-chat':'演示模型标记'}">${external?'<small class="model-field-help">请从服务商的模型列表复制模型 ID；https:// 开头的网址应填在上面的 API 地址中。</small>':''}</div>`:''}
     ${external?`${/^https?:\/\//i.test(name)?'<div class="notice amber">当前保存的模型名称是网址，请改成服务商提供的模型 ID 后再保存。</div>':''}
       <div class="field"><label for="model-api-key">API Key</label><input id="model-api-key" type="password" autocomplete="new-password" ${ui.state.api_key_saved?'':'required'} placeholder="${ui.state.api_key_saved?'已保存；留空保留该地址的密钥':'填写服务商提供的 API Key'}"></div>
-      <div class="notice amber">模型任务所需的诉求、设备摘要和私密表达会发送到你选择的服务商，可能产生 API 费用。密钥仅保存在宿主本机，不回显给成员端。</div>
+      <div class="notice amber">模型任务所需的诉求、聊天与私密表达会发送到你选择的服务商，可能产生 API 费用。密钥仅保存在宿主本机，不回显给成员端。</div>
       <p class="fineprint">支持 OpenAI Chat Completions 兼容接口和 JSON 输出。Base URL 应包含服务商要求的路径（如 /v1）；也可填写完整 /chat/completions 地址。</p>`:''}
     ${local?'<div class="notice">保存后自动补齐缺少的组件。首次下载 Qwen3 8B 需数 GB 空间。</div>':''}
     <div class="model-actions"><button class="btn small" type="submit" ${!mode?'disabled':''}>${local?'保存并准备本地模型':'保存模型连接'}</button>
@@ -36,7 +36,11 @@ function modelsPage(){
 function modelSetupPage(){
   if(!ui.state.identity?.local_demo)return `<main class="model-onboarding"><h1>等待宿主配置模型</h1><p class="panel-sub">请在宿主电脑选择本地模型或外部 API。</p></main>`;
   if(window.milkTheme)return `<main class="model-onboarding"><h1>为寝室选择 AI</h1>
-    ${modelPanel(true)}${button('设备联机','to-connection','secondary')}</main>`;
+    ${modelPanel(true)}
+    <div class="inline-actions" style="justify-content:center;margin-top:12px;flex-wrap:wrap">
+      <button type="button" class="btn small secondary" data-action="skip-model-setup">暂不配置模型，先进入宿伴</button>
+      <button type="button" class="btn small secondary" data-action="onboarding-to-connection">前往寝室联机（云端 / 局域网）</button>
+    </div></main>`;
   return `<main class="model-onboarding"><h1>选择你的大模型</h1>${modelPanel(true)}${button('设备联机','to-connection','secondary')}</main>`;
 }
 
@@ -61,15 +65,16 @@ document.addEventListener('submit',event=>{
   if(event.target.id!=='settings-form')return;
   event.preventDefault();event.stopImmediatePropagation();
   const payload=modelFormPayload();
-  ui.page='models';
-  const first=window.milkTheme&&ui.state.identity.guided&&ui.state.mode==='unconfigured';
+  const wasOnboarding=window.milkTheme&&ui.state.mode==='unconfigured'&&!ui.skipModelSetup;
+  ui.page=wasOnboarding?'overview':'models';
   act(async()=>{
     if(payload.mode==='ollama'&&!ui.state.cache_settings?.managed){ui.state.cache_settings=await api('/cache/settings','PUT',{directory:ui.state.cache_settings.directory});}
     await api('/settings','PUT',payload);
-    if(first)ui.page='overview';
+    ui.skipModelSetup=false;
+    if(wasOnboarding)ui.page='overview';
     const input=document.getElementById('model-api-key');if(input)input.value='';
     if(payload.mode==='ollama')ui.localSetup=await api('/settings/local-setup','POST');
-  },first?'':payload.mode==='ollama'?'已选择本地模型，准备进度见下方。':'模型连接已保存。');
+  },wasOnboarding?'':payload.mode==='ollama'?'已选择本地模型，准备进度见下方。':'模型连接已保存。');
 });
 
 document.addEventListener('click',async event=>{

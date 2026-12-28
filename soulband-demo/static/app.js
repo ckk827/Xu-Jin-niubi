@@ -258,7 +258,7 @@ async function refresh(force=true){
     return;
   }
   // Device sampling and room activity must not replace an open connection form.
-  const connectionView=ui.page==='models'||(ui.state.mode==='unconfigured'&&ui.state.identity?.local_demo);
+  const connectionView=ui.page==='models'||(ui.state.mode==='unconfigured'&&ui.state.identity?.local_demo&&!ui.skipModelSetup);
   const sameConnection=previousConnection===JSON.stringify([ui.state.mode,ui.state.model,ui.state.api_base_url,ui.state.api_key_saved,ui.state.identity?.local_demo,ui.state.room_setup_pending]);
   if(!force&&connectionView&&sameConnection&&ui.page!=='connection')return;
   const typing=!!document.querySelector('#password-form[open],details[open] #password-form')||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)||!!document.querySelector('.signal-menu:not([hidden])');
@@ -331,7 +331,7 @@ function paint(){
   if(window.milkTheme&&ui.state.room_setup_pending&&ui.state.identity?.local_demo&&ui.page!=='connection'){
     patchApplication(milkTheme.welcome());return;
   }
-  if(ui.state.mode==='unconfigured'&&ui.state.identity?.local_demo&&ui.page!=='connection'){
+  if(ui.state.mode==='unconfigured'&&ui.state.identity?.local_demo&&!ui.skipModelSetup&&ui.page!=='connection'){
     patchApplication(modelSetupPage());return;
   }
   const current=me();const unread=ui.state.reminders.filter(n=>!n.read).length;
@@ -350,7 +350,7 @@ function paint(){
     ${window.milkTheme?'':`    <div class="top-actions"><button class="btn small secondary model-connection-shortcut" data-action="to-models">${icon('spark',15)}切换模型来源</button>${modeTag()}${ui.state.identity?.seat?`<span class="tag" title="这台电脑上的独立演示座位 ${esc(ui.member)}">同机座位 · ${esc(current.name)}</span>`:''}<button class="inbox-button" type="button" data-action="inbox" title="我的提醒" aria-label="我的提醒">${icon('bell',20)}${unread?`<span class="count">${unread}</span>`:''}</button><div class="identity">${avatar(current)}<select id="identity-select" aria-label="切换演示成员身份">${ui.state.members.map(m=>`<option value="${m.id}" ${m.id===ui.member?'selected':''}>${m.name} · 演示身份</option>`).join('')}</select></div></div>`}
 
   </header><div class="content ${!ui.inbox&&['agreement','affairs'].includes(ui.page)?'reading-page':''}" data-page-view="${ui.inbox?'inbox':esc(ui.page)}">${ui.error?`<div class="error-bar">${esc(ui.error)}</div>`:''}${ui.state.runtime.error?`<div class="error-bar">${esc(ui.state.runtime.error)}</div>`:''}
-  ${ui.inbox?inboxPage():({room:()=>heading((typeof activeManualPet==='function'?activeManualPet(ui.state.identity?.growth)?.name:'奶蛙')+'的小屋')+'<div id="frog-room-slot"></div>',overview:overviewPage,models:modelsPage,agreement:agreementPage,affairs:affairsPage,workflows:workflowPage,private:()=>window.milkTheme?(heading((typeof activeManualPet==='function'?activeManualPet(ui.state.identity?.growth)?.name:'奶蛙')+'的小屋')+'<div id="frog-room-slot"></div>'):privatePage(),settings:settingsPage,connection:connectionPage}[ui.page])()}
+  ${ui.inbox?inboxPage():({room:()=>heading((typeof activeManualPet==='function'?activeManualPet(ui.state.identity?.growth)?.name:'奶蛙')+'的小屋')+'<div id="frog-room-slot"></div>',overview:overviewPage,models:modelsPage,agreement:agreementPage,affairs:affairsPage,workflows:()=>window.milkTheme?agreementPage():workflowPage(),private:()=>window.milkTheme?(heading((typeof activeManualPet==='function'?activeManualPet(ui.state.identity?.growth)?.name:'奶蛙')+'的小屋')+'<div id="frog-room-slot"></div>'):privatePage(),settings:settingsPage,connection:connectionPage}[ui.page])()}
   </div></main></div><div id="starter-slot">${guide}</div>`);
   syncGuide();
   if(!window.milkTheme&&!ui.state.identity?.local_demo){const picker=document.getElementById('identity-select');picker.disabled=true;picker.options.length=0;picker.add(new Option(current.name+(ui.state.identity?.seat?' · 同机座位':' · 已配对'),current.id));}

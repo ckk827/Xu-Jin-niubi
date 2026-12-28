@@ -21,6 +21,7 @@ output/
 *.log
 *.key
 *.pem
+!/soulband-demo/certs/cloud_ca.pem
 *.crt
 *.cer
 *.pfx

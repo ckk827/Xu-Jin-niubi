@@ -5,10 +5,10 @@ function roomSetupModal(replacing=false){
  const options=Array.from({length:max-min+1},(_,i)=>i+min).map(count=>`<option value="${count}" ${count===current?'selected':''}>${count} 人</option>`).join('');
  const title=replacing?'创建新寝室':'创建寝室';
  const notice=replacing?'<p class="panel-sub">确认后会关闭原寝室的联机，归档原有记录，并打开新寝室。原成员需要新的邀请才能加入。</p>':'';
- openModal(`<div class="modal-header"><h2>${title}</h2><button type="button" class="close" data-action="close-modal" aria-label="关闭">×</button></div><form id="room-setup-form" data-replacing="${replacing}">${notice}${!replacing&&ui.state.identity.guided?'<p class="guide-tip"><img src="/static/milk/brand.svg" alt="奶蛙">把你自己也算上哦。建好寝室后，到「成员与联机」邀请室友。</p>':''}<div class="field"><label for="room-member-count">寝室人数（包含房主）</label><select id="room-member-count" required><option value="" disabled ${current===null?'selected':''}>请选择寝室人数</option>${options}</select></div><div class="modal-footer"><button class="btn secondary" type="button" data-action="close-modal">取消</button><button class="btn" type="submit">${replacing?'归档旧寝室并创建':'创建并开启联机'}</button></div></form>`);
+ openModal(`<div class="modal-header"><h2>${title}</h2><button type="button" class="close" data-action="close-modal" aria-label="关闭">×</button></div><form id="room-setup-form" data-replacing="${replacing}">${notice}${!replacing&&ui.state.identity.guided?'<p class="guide-tip"><img src="/static/milk/brand.svg" alt="奶蛙">把你自己也算上哦。建好寝室后，可随时在「设置 → 寝室联机」选择云端或局域网邀请室友。</p>':''}<div class="field"><label for="room-member-count">寝室人数（包含房主）</label><select id="room-member-count" required><option value="" disabled ${current===null?'selected':''}>请选择寝室人数</option>${options}</select></div><div class="modal-footer"><button class="btn secondary" type="button" data-action="close-modal">取消</button><button class="btn" type="submit">${replacing?'归档旧寝室并创建':window.milkTheme?'创建寝室':'创建并开启联机'}</button></div></form>`);
 }
 function connectionPage(embedded=false,members=''){
- if(window.milkTheme&&!embedded&&!ui.state.room_setup_pending&&ui.state.mode!=='unconfigured')return milkTheme.settings();
+ if(window.milkTheme&&!embedded)return milkTheme.settings();
  const title=embedded?'':heading('设备联机','');
  if(!ui.state.identity?.local_demo)return title+`<section class="panel"><h2>已连接宿主</h2><p>${esc(me().name)} · 已配对身份</p><p class="fineprint">局域网联机及设备授权由宿主电脑管理。</p></section>`;
  const c=ui.connection,member=ui.connectionMember||ui.member,kind=connectionKind();
@@ -72,9 +72,13 @@ document.addEventListener('submit',event=>{
   }
   ui.connectionMember=null;ui.connectionCode=null;
   closeModal();
-  ui.connection=await api(ui.connection?.enabled?'/connection/status':'/connection/start',ui.connection?.enabled?'GET':'POST');
+  if(!window.milkTheme||replacing){
+   ui.connection=await api(ui.connection?.enabled?'/connection/status':'/connection/start',ui.connection?.enabled?'GET':'POST');
+  }else{
+   try{ui.connection=await api('/connection/status');}catch(_){}
+  }
   ui.connectionError=null;
- },`${count} 人寝室已创建，联机已开启。`);
+ },!window.milkTheme||replacing?`${count} 人寝室已创建，联机已开启。`:`${count} 人寝室已创建。`);
 });
 document.addEventListener('click',event=>{
  const b=event.target.closest('[data-action]');if(!b||b.disabled||ui.busy)return;
@@ -92,7 +96,7 @@ document.addEventListener('click',event=>{
  if(a==='connection-create')return roomSetupModal();
  if(a==='connection-new-room')return roomSetupModal(true);
  if(a==='connection-join'){
-  if(!window.qt||!window.QWebChannel)return toast('当前是浏览器模式。加入并采集电脑状态请使用宿伴桌面窗口。');
+  if(!window.qt||!window.QWebChannel)return toast('当前是浏览器模式，请使用宿伴桌面窗口粘贴局域网邀请。');
   new QWebChannel(qt.webChannelTransport,channel=>{
    if(!channel.objects.memberMode)return toast('请重启宿伴桌面窗口以加载加入功能。');
    channel.objects.memberMode.open(value=>{const result=JSON.parse(value);if(!result.ok)toast(result.error);});
