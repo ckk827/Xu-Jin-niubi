@@ -34,7 +34,7 @@ swap=申请和某人换班，demand=明确要求提交公开诉求或提出修�
 day按当前原话，没指定选不限。mine只问我自己的任务或分摊时为true，pending只查未完成或未结清时为true。
 person是原文提及的室友昵称，subject是原文中的物品名或任务名（值日泛称留空），无则空字符串。
 上轮问题只用于理解省略的查询，不继承写入请求。只返回JSON。"""
-CUES = re.compile(r'值日|值班|换班|互换|调班|轮到|轮值|排班|任务|待办|打扫|拖地|扫地|扫完地|倒垃圾|搞卫生|谁负责|还有什么|还有啥|没做|公约|约定|规定|规矩|规则|制度|寝室.*要求|宿舍.*要求|安静|静音|外放|几点.*(?:吵|唱歌|休息|睡)|诉求|账|分摊|平摊|AA|欠|花了|元|块钱|买.*块|报销|归档|标记完成|结清|还清|安排|草案|谁还没确认|谁没确认', re.I)
+CUES = re.compile(r'值日|值班|换班|互换|调班|轮到|轮值|排班|任务|待办|打扫|拖地|扫地|扫完地|倒垃圾|搞卫生|谁负责|还有什么|还有啥|没做|公约|约定|规定|规矩|规则|制度|寝室.*要求|宿舍.*要求|安静|静音|外放|几点.*(?:吵|唱歌|休息|睡)|诉求|账|分摊|平摊|AA|欠|花了|元|块|毛钱?|角钱?|¥|￥|rmb|\d+\s*[rR米]|大洋|报销|归档|标记完成|结清|还清|安排|草案|谁还没确认|谁没确认', re.I)
 FOLLOWUP = re.compile(r'^(?:那|那么)?(?:明天|后天|昨天|今天|我|我的|他|她|谁|.{1,5}呢)[呢吗呀啊？?。]*$')
 
 
@@ -103,6 +103,211 @@ REVIEW = re.compile("确认|审核|进度|通过了吗|生效了吗|草案状态
 AMOUNT = re.compile(r"(?<![\d.\-负])([0-9]{1,6}(?:\.[0-9]{1,2})?)\s*(?:元|块|人民币)")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}|今天|明天|后天|昨天|(?:上|下|这|本)?(?:周|星期)[一二三四五六日天]")
 
+_CN_DIGIT = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "俩": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_CN_UNIT = {"十": 10, "百": 100, "千": 1000, "万": 10000}
+_FUZZY_AMOUNT = re.compile(
+    r"(?:大约|大概|差不多|左右|上下|来块|多块|来元|多元|几块|几元|十几|几十|几百|一两|两三|三四|四五|五六|六七|七八|八九)"
+    r"|\d+\s*(?:多|来)\s*(?:块|元)|[一二两三四五六七八九十百千]+\s*(?:多|来)\s*(?:块|元)|\d+\s*[~～\-—到至]\s*\d+\s*(?:块|元)"
+)
+
+
+def _cn_to_int(text: str) -> int | None:
+    """Parse standard and colloquial Chinese integers (e.g. 二十四, 一百二, 两百五, 一千零五)."""
+    s = (text or "").strip()
+    if not s:
+        return None
+    if s.isdigit():
+        return int(s)
+    # Reject ambiguous range-like phrases such as 二三十 or 五六十
+    if re.search(r"[一二两三四五六七八九]{2,}", s) and not re.fullmatch(r"[零〇一二两三四五六七八九]+", s):
+        return None
+    if re.fullmatch(r"[零〇一二两三四五六七八九]+", s):
+        if len(s) == 1:
+            return _CN_DIGIT[s]
+        return None
+    total = 0
+    current = 0
+    last_unit = 0
+    seen_zero = False
+    for idx, ch in enumerate(s):
+        if ch in _CN_DIGIT:
+            d = _CN_DIGIT[ch]
+            if d == 0:
+                seen_zero = True
+                continue
+            current = d
+        elif ch in _CN_UNIT:
+            u = _CN_UNIT[ch]
+            if u == 10000:
+                total = (total + (current or (1 if total == 0 else 0))) * u
+                current = 0
+                last_unit = u
+                seen_zero = False
+            else:
+                if current == 0:
+                    if u == 10 and (idx == 0 or seen_zero):
+                        current = 1
+                    else:
+                        return None
+                total += current * u
+                current = 0
+                last_unit = u
+                seen_zero = False
+        else:
+            return None
+    if current:
+        # Colloquial shorthand: 一百二 -> 120, 两百五 -> 250, 一千五 -> 1500
+        if last_unit >= 100 and not seen_zero:
+            total += current * (last_unit // 10)
+        else:
+            total += current
+    return total
+
+
+def _single_digit(ch: str) -> int | None:
+    if not ch:
+        return None
+    if ch.isdigit() and len(ch) == 1:
+        return int(ch)
+    return _CN_DIGIT.get(ch)
+
+
+def _format_cents(cents: int) -> str | None:
+    if cents <= 0 or cents > 99999999:
+        return None
+    d = Decimal(cents) / Decimal(100)
+    return f"{d:.2f}" if cents % 100 else str(cents // 100)
+
+
+_SPOKEN_PATTERNS = (
+    # 1. Currency prefix: ¥24, ￥24.5, ¥24.50
+    re.compile(r"(?<![\d.\-－负])[¥￥]\s*([0-9]{1,6}(?:\.[0-9]{1,2})?)"),
+    # 2. Arabic major + optional colloquial jiao/fen or half: 24块5, 24块5毛8分, 24块半, 24块零5分, 24.5元, 24块钱, 24r, 24rmb, 24米, 24大洋
+    re.compile(
+        r"(?<![\d.\-－负])(?P<num>[0-9]{1,6}(?:\.[0-9]{1,2})?)\s*"
+        r"(?:(?P<unit>块钱?|元|人民币|rmb|r|米|大洋)(?!\s*[多来]))"
+        r"(?:\s*(?P<half>半)"
+        r"|\s*(?:零|0)\s*(?P<zfen>[0-9一二两三四五六七八九])\s*分?"
+        r"|\s*(?P<jiao>[0-9一二两三四五六七八九])\s*(?:[毛角]\s*(?:(?P<fen>[0-9一二两三四五六七八九])\s*分?)?)?)?",
+        re.I,
+    ),
+    # 3. Chinese numeral major + optional jiao/fen or half: 二十四元, 三十五块五, 十二块八毛五, 一块五, 三块半, 五块零八分
+    re.compile(
+        r"(?<![\-－负零〇一二两三四五六七八九十百千万])(?P<cn>[零〇一二两三四五六七八九十百千万]{1,10})\s*"
+        r"(?:块钱?|元)(?!\s*[多来])"
+        r"(?:\s*(?P<half>半)"
+        r"|\s*(?:零|0)\s*(?P<zfen>[0-9一二两三四五六七八九])\s*分?"
+        r"|\s*(?P<jiao>[0-9一二两三四五六七八九])\s*(?:[毛角]\s*(?:(?P<fen>[0-9一二两三四五六七八九])\s*分?)?)?)?"
+    ),
+    # 4. Standalone half yuan or jiao/mao: 半块, 半块钱, 5毛, 五毛钱, 八角, 5毛8, 九毛九
+    re.compile(
+        r"(?<![\d.\-负一二两三四五六七八九十百千万块元])"
+        r"(?:(?P<halfonly>半)\s*(?:块钱?|元)"
+        r"|(?P<jonly>[0-9一二两三四五六七八九])\s*[毛角]钱?(?:\s*(?P<fonly>[0-9一二两三四五六七八九])\s*分?)?)"
+    ),
+)
+
+
+def extract_amounts(message: str) -> list[str]:
+    """Extract unambiguous monetary amounts from standard and spoken Chinese text."""
+    text = (message or "").strip()
+    if not text or _FUZZY_AMOUNT.search(text):
+        return []
+    found: list[tuple[int, int, str]] = []
+
+    def overlaps(s: int, e: int) -> bool:
+        return any(not (e <= a or s >= b) for a, b, _ in found)
+
+    for idx, pat in enumerate(_SPOKEN_PATTERNS):
+        for m in pat.finditer(text):
+            start, end = m.span()
+            if overlaps(start, end):
+                continue
+            if start > 0 and text[start - 1] in "-－负":
+                continue
+            cents: int | None = None
+            if idx == 0:
+                val = Decimal(m.group(1))
+                cents = int(val * 100)
+            elif idx == 1:
+                num_s = m.group("num")
+                unit = (m.group("unit") or "").lower()
+                if unit == "r" and end < len(text) and text[end].isalpha():
+                    continue
+                val = Decimal(num_s)
+                if "." in num_s and (m.group("half") or m.group("zfen") or m.group("jiao")):
+                    cents = int(val * 100)
+                else:
+                    cents = int(val * 100)
+                    if m.group("half"):
+                        cents += 50
+                    elif m.group("zfen"):
+                        f = _single_digit(m.group("zfen"))
+                        if f is not None:
+                            cents += f
+                    elif m.group("jiao"):
+                        j = _single_digit(m.group("jiao"))
+                        if j is not None:
+                            cents += j * 10
+                        if m.group("fen"):
+                            f = _single_digit(m.group("fen"))
+                            if f is not None:
+                                cents += f
+            elif idx == 2:
+                whole = _cn_to_int(m.group("cn"))
+                if whole is None:
+                    continue
+                cents = whole * 100
+                if m.group("half"):
+                    cents += 50
+                elif m.group("zfen"):
+                    f = _single_digit(m.group("zfen"))
+                    if f is not None:
+                        cents += f
+                elif m.group("jiao"):
+                    j = _single_digit(m.group("jiao"))
+                    if j is not None:
+                        cents += j * 10
+                    if m.group("fen"):
+                        f = _single_digit(m.group("fen"))
+                        if f is not None:
+                            cents += f
+            else:
+                if m.group("halfonly"):
+                    cents = 50
+                elif m.group("jonly"):
+                    j = _single_digit(m.group("jonly"))
+                    if j is None:
+                        continue
+                    cents = j * 10
+                    if m.group("fonly"):
+                        f = _single_digit(m.group("fonly"))
+                        if f is not None:
+                            cents += f
+            formatted = _format_cents(cents or 0)
+            if formatted:
+                found.append((start, end, formatted))
+
+    found.sort(key=lambda item: item[0])
+    return [val for _, _, val in found]
+
+
+def parse_single_amount(text: str) -> str | None:
+    """Parse a standalone amount expression (used when amending a bill preview)."""
+    clean = (text or "").strip(" 。！!，,")
+    if not clean or _FUZZY_AMOUNT.search(clean):
+        return None
+    if re.search(r"均摊|平摊|分摊|AA", clean, re.I):
+        return None
+    amounts = extract_amounts(clean)
+    if len(amounts) == 1:
+        stripped = clean
+        for pat in _SPOKEN_PATTERNS:
+            stripped = pat.sub("", stripped)
+        if not stripped.strip(" 人民币元块钱毛角分半"):
+            return amounts[0]
+    return None
+
 
 def task_date(message, today, default):
     matches = DATE.findall(message)
@@ -135,7 +340,11 @@ def participant_ids(message, names, me):
         return []
     split = re.search(r"([^，,。；：:\s]+?)(?:均摊|平摊|分摊|AA)[。！! ]*$", message, re.I)
     if split:
-        group = re.split(r"(?:元|块钱?)", split[1])[-1]
+        group = re.split(
+            r"(?:(?:元|块钱?|人民币|rmb|米|大洋|[rR])(?:\s*(?:半|(?:零|0)?[0-9一二两三四五六七八九]\s*(?:[毛角](?:\s*[0-9一二两三四五六七八九]\s*分?)?|分?)))?|[毛角]钱?(?:\s*[0-9一二两三四五六七八九]\s*分?)?)",
+            split[1],
+            flags=re.I,
+        )[-1]
         group = re.sub(r"^(?:只|由|让|改成|改为)+", "", group)
         if group.startswith(("和", "跟")):
             group = "我" + group
@@ -178,13 +387,13 @@ def amend(form, message, fetch):
         return "寝室记录有变化，请重新说一遍，我再帮你核对。", None
     value = edit[1].strip()
     if tool == "bill":
-        match = AMOUNT.fullmatch(value)
-        if match and Decimal(match[1]) > 0:
-            return bill_preview(room, form["title"], match[1], form["participants"])
+        parsed = parse_single_amount(value)
+        if parsed and Decimal(parsed) > 0:
+            return bill_preview(room, form["title"], parsed, form["participants"])
         if re.search("均摊|平摊|分摊|AA", value, re.I):
             return bill_preview(room, form["title"], form["amount"],
                                 participant_ids(value, room["members"], room["owner"]))
-        return "请一次改一项，比如“改成 25 元”或“改成我和阿泽平摊”。请重新提供完整账单。", None
+        return "请一次改一项，比如“改成 25 元”“改成三十五块五”或“改成我和阿泽平摊”。请重新提供完整账单。", None
     if tool == "demand":
         return public_preview(room, value)
     if DATE.fullmatch(value):
@@ -329,9 +538,9 @@ def resolve(plan, message, room):
         return public_preview(room, "" if re.fullmatch(r"吧?[。！!]*", text) else text)
 
     if tool == "bill":
-        amounts = AMOUNT.findall(message)
+        amounts = extract_amounts(message)
         if len(amounts) != 1 or Decimal(amounts[0]) <= 0 or not plan.subject or plan.subject not in message:
-            return "请告诉我物品和一笔明确的金额，比如“帮我记垃圾袋 20 元”。", None
+            return "请告诉我物品和一笔明确的金额，比如“帮我记垃圾袋 20 元”或“垃圾袋三十五块五”。", None
         return bill_preview(room, plan.subject, amounts[0], participant_ids(message, names, me))
 
     if tool == "settle":

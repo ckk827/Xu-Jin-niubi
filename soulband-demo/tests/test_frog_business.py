@@ -458,3 +458,104 @@ class FrogBusiness(unittest.TestCase):
             result = asyncio.run(ft.plan({},history,"那我呢？"))
         room = self.host.get(self.path+"tasks").json()
         self.assertNotIn("小林", ft.resolve(result, "那我呢？", room)[0])
+
+    def test_spoken_amounts_and_amend(self):
+        cases = [
+            ("买垃圾袋花了二十四元", "24"),
+            ("买垃圾袋三十五块五", "35.50"),
+            ("买垃圾袋十二块八毛五", "12.85"),
+            ("买垃圾袋一块五", "1.50"),
+            ("买垃圾袋三块半", "3.50"),
+            ("买垃圾袋五块零八分", "5.08"),
+            ("买垃圾袋24块5", "24.50"),
+            ("买垃圾袋24块5毛8分", "24.58"),
+            ("买垃圾袋24块半", "24.50"),
+            ("买垃圾袋24块零5分", "24.05"),
+            ("买垃圾袋¥24.5", "24.50"),
+            ("买垃圾袋￥18", "18"),
+            ("买垃圾袋24r", "24"),
+            ("买垃圾袋24RMB", "24"),
+            ("买垃圾袋24米", "24"),
+            ("买垃圾袋两百五块钱", "250"),
+            ("买垃圾袋一千二百元", "1200"),
+            ("买垃圾袋5毛", "0.50"),
+            ("买垃圾袋九毛九", "0.99"),
+            ("买垃圾袋半块钱", "0.50"),
+        ]
+        for msg, expected in cases:
+            self.assertEqual(ft.extract_amounts(msg), [expected], msg)
+            self.assertIsNotNone(ft.CUES.search(msg), msg)
+            _, form = self.query("bill", msg, subject="垃圾袋")
+            self.assertIsNotNone(form, msg)
+            self.assertEqual(form["amount"], expected, msg)
+
+        # Spoken amount directly followed by participant split
+        reply, form = self.query("bill", "垃圾袋三十五块五我和阿泽平摊", subject="垃圾袋")
+        self.assertIsNotNone(form, reply)
+        self.assertEqual(form["amount"], "35.50")
+        self.assertEqual(form["participants"], ["m1", "m2"])
+        self.assertIn("小林  ¥17.75", reply)
+
+        # Amending preview with spoken amounts
+        reply, form = self.amend(form, "改成二十八块五")
+        self.assertIsNotNone(form, reply)
+        self.assertEqual(form["amount"], "28.50")
+        reply, form = self.amend(form, "改成¥19.8")
+        self.assertIsNotNone(form, reply)
+        self.assertEqual(form["amount"], "19.80")
+
+        # Safety boundaries: negatives, fuzzy ranges, multiple amounts, non-money words must be rejected
+        for bad in (
+            "垃圾袋-20元",
+            "垃圾袋-25元",
+            "垃圾袋负二十元",
+            "垃圾袋负二十五元",
+            "垃圾袋二十多块",
+            "垃圾袋大概20块",
+            "垃圾袋20~30元",
+            "垃圾袋二三十块",
+            "垃圾袋20元，纸巾15元",
+            "垃圾袋24rooms",
+        ):
+            self.assertIsNone(self.query("bill", bad, subject="垃圾袋")[1], bad)
+
+    def test_editable_memory_suggestion(self):
+        from PySide6.QtWidgets import QApplication
+        import frog_chat
+
+        QApplication.instance() or QApplication([])
+        saved = []
+
+        def fake_fetch(method, suffix, body=None):
+            saved.append((method, suffix, body))
+            return {"ok": True}
+
+        chat = Mock(spec=frog_chat.Chat)
+        chat._mem_hint = ""
+        chat._mem_seen = set()
+        chat.fetch = fake_fetch
+        chat.pet = Mock()
+        chat.mem_label = Mock()
+        chat.mem_save = Mock()
+        chat.mem_bar = Mock()
+        chat.status = Mock()
+        from PySide6.QtWidgets import QLineEdit
+        chat.mem_input = QLineEdit()
+
+        frog_chat.Chat.show_suggested_memory(chat, "下周三考试")
+        self.assertEqual(chat.mem_input.text(), "下周三考试")
+        chat.mem_bar.show.assert_called_once()
+
+        # Empty edited text must be rejected without calling POST
+        chat.mem_input.setText("   ")
+        frog_chat.Chat.save_suggested_memory(chat)
+        self.assertEqual(saved, [])
+
+        # Editing the suggestion before clicking save submits the user's revised wording
+        chat.mem_input.setText("下周三上午9点高数期中考试")
+        with patch.object(frog_chat, "Thread") as worker:
+            frog_chat.Chat.save_suggested_memory(chat)
+            worker.return_value.start.assert_called_once()
+            worker.call_args.kwargs["target"]()
+        self.assertEqual(saved, [("POST", "", {"kind": "personal", "text": "下周三上午9点高数期中考试"})])
+        chat.mem_bar.hide.assert_called_once()

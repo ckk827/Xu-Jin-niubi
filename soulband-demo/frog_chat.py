@@ -1012,7 +1012,7 @@ class Chat(QDialog):
         self.status = QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        # Auto-discovered memory suggestion capsule
+        # Auto-discovered memory suggestion capsule (editable before saving)
         self.mem_bar = QWidget()
         self.mem_bar.setObjectName("memBar")
         self.mem_bar.setStyleSheet(
@@ -1021,10 +1021,20 @@ class Chat(QDialog):
         mem_row = QHBoxLayout(self.mem_bar)
         mem_row.setContentsMargins(10, 6, 8, 6)
         mem_row.setSpacing(6)
-        self.mem_label = QLabel()
-        self.mem_label.setWordWrap(True)
-        self.mem_label.setStyleSheet("font-size:12px;color:#5a4917;background:transparent")
-        mem_row.addWidget(self.mem_label, 1)
+        self.mem_label = QLabel("记下来？")
+        self.mem_label.setStyleSheet("font-size:12px;font-weight:600;color:#5a4917;background:transparent")
+        mem_row.addWidget(self.mem_label)
+        self.mem_input = QLineEdit()
+        self.mem_input.setMaxLength(120)
+        self.mem_input.setFixedHeight(28)
+        self.mem_input.setPlaceholderText("可修改后再记住…")
+        self.mem_input.setStyleSheet(
+            "QLineEdit{background:#fffdf5;color:#2b3b34;border:1px solid #e6d59c;border-radius:8px;"
+            "padding:2px 8px;font-size:12px}"
+            "QLineEdit:focus{border:1px solid #21634f;background:#ffffff}"
+        )
+        self.mem_input.returnPressed.connect(self.save_suggested_memory)
+        mem_row.addWidget(self.mem_input, 1)
         self.mem_save = QPushButton("记住")
         self.mem_save.setProperty("role", "chip")
         self.mem_save.setFixedHeight(26)
@@ -1275,7 +1285,9 @@ class Chat(QDialog):
         if not clean or clean in self._mem_seen or not self.fetch:
             return
         self._mem_hint = clean
-        self.mem_label.setText(f"记下来吗？「{clean}」")
+        self.mem_label.setText("记下来？")
+        self.mem_input.setText(clean)
+        self.mem_input.setCursorPosition(len(clean))
         self.mem_save.setEnabled(True)
         self.mem_save.setText("记住")
         self.mem_bar.show()
@@ -1284,28 +1296,38 @@ class Chat(QDialog):
         if getattr(self, "_mem_hint", ""):
             self._mem_seen.add(self._mem_hint)
         self._mem_hint = ""
+        if hasattr(self, "mem_input"):
+            self.mem_input.clear()
         if hasattr(self, "mem_bar"):
             self.mem_bar.hide()
 
     def save_suggested_memory(self):
-        hint = self._mem_hint
+        edited = self.mem_input.text().strip() if hasattr(self, "mem_input") else self._mem_hint
+        if not edited:
+            self.status.setText("记忆内容不能为空，可修改后再记住或点击忽略。")
+            if hasattr(self, "mem_input"):
+                self.mem_input.setFocus()
+            return
         fetch = self.fetch or memory_ui.connection(self.pet.companion)
-        if not hint or not fetch:
+        if not fetch:
             self.dismiss_suggested_memory()
             return
-        self._mem_seen.add(hint)
+        if self._mem_hint:
+            self._mem_seen.add(self._mem_hint)
+        self._mem_seen.add(edited)
         self.mem_save.setEnabled(False)
         self.mem_save.setText("保存中…")
 
         def _worker():
             try:
-                fetch("POST", "", {"kind": "personal", "text": hint})
+                fetch("POST", "", {"kind": "personal", "text": edited})
             except Exception:
                 pass
 
         Thread(target=_worker, daemon=True).start()
-        self.status.setText(f"已帮你在个人记忆里记下：「{hint}」")
+        self.status.setText(f"已帮你在个人记忆里记下：「{edited}」")
         self._mem_hint = ""
+        self.mem_input.clear()
         self.mem_bar.hide()
 
     def add_covenant(self, rows):
